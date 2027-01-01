@@ -51,6 +51,7 @@ pub mod blob_places;
 pub mod json_object;
 pub mod page_call;
 pub mod page_read;
+pub mod program;
 
 /// The most states the automaton of `var`'s regular expression has
 /// ([`StaticField::regexp_states`]); `None` for a variable of any other type.

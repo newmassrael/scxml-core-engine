@@ -27,6 +27,7 @@ use super::{
 };
 use crate::forge::ring_ops::{self, TotalOp};
 use crate::forge::types::InferredType;
+use crate::test_component::Verdict;
 
 /// The type a value of a program is computed and held at.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -92,6 +93,82 @@ pub enum Instr {
     /// `floor(x)`: toward negative infinity.
     Floor(Box<Instr>),
     Call(Box<Instr>, Vec<Instr>),
+    /// The empty list.
+    EmptyList,
+    /// A record made whole, one member for each field of its type.
+    Record(Vec<(String, Instr)>),
+    /// A text or a byte string held to at most the bytes given, which fails
+    /// where it is longer.
+    Bounded(Box<Instr>, u32),
+    /// A condition that can fail: its value, or `false` once the statements
+    /// have run.
+    Guarded(Box<Instr>, Vec<Stmt>),
+}
+
+/// One statement of a program, in its place among the statements of its block.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Stmt {
+    /// Write `value` into `place`, a variable or a member of one.
+    Assign(Instr, Instr),
+    /// Append `value` to the list at `place` while it holds fewer than
+    /// `capacity` elements, or run `full` and end the block.
+    Append {
+        place: Instr,
+        capacity: u32,
+        value: Instr,
+        full: Vec<Stmt>,
+    },
+    /// Empty the list at `place`.
+    Clear(Instr),
+    /// Record a `<log>` of a test component: its label and the value it writes.
+    Log(String, Option<Instr>),
+    SetVerdict(Verdict, Option<Instr>),
+    StartTimer(String, TimerStart),
+    StopTimer(String),
+    /// A dynamic error (P13) with the runtime's prose.
+    DynamicError(String),
+    /// Raise `error.execution`: the reason the engine names and the message.
+    Raise(String, String),
+    /// Run `statement`; where an expression of it fails, write nothing of it,
+    /// run `failed` and end the block.
+    Receiving {
+        statement: Vec<Stmt>,
+        failed: Vec<Stmt>,
+    },
+    /// A condition of the `<if>` numbered here failed, so its block ends after
+    /// the chain.
+    ConditionFailed(u32),
+    /// Hold the message the branch takes as the `_event.data` its content reads.
+    BindMessage,
+}
+
+/// What must hold of a transition for the round to take it: its `cond`, and for
+/// a receive branch the values its template is matched with, in this order.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Guard {
+    pub condition: Option<Instr>,
+    pub matched: Option<Vec<Instr>>,
+}
+
+/// How long a `<sce:start-timer>` starts its timer for.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum TimerStart {
+    /// The timer's own duration.
+    Default,
+    /// Microseconds the document wrote.
+    Micros(u64),
+    /// A quotient of seconds read as the timer starts: the runtime divides,
+    /// and a division by zero or a negative duration is a dynamic error.
+    Seconds(Instr, Instr),
+}
+
+/// The value a `<send>` of a test component carries: the specific template and
+/// the values bound to its formal parameters.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Message {
+    pub unit: String,
+    pub event: String,
+    pub args: Vec<Instr>,
 }
 
 fn refused(construct: impl Into<String>) -> ExprError {
@@ -538,7 +615,117 @@ impl fmt::Display for Instr {
                 }
                 f.write_str(")")
             }
+            Self::EmptyList => f.write_str("(empty)"),
+            Self::Record(fields) => {
+                f.write_str("(record")?;
+                for (name, value) in fields {
+                    f.write_str(" (")?;
+                    quoted(f, name)?;
+                    write!(f, " {value})")?;
+                }
+                f.write_str(")")
+            }
+            Self::Bounded(value, capacity) => write!(f, "(bounded {capacity} {value})"),
+            Self::Guarded(value, failed) => {
+                write!(f, "(guarded {value} ")?;
+                block(f, failed)?;
+                f.write_str(")")
+            }
         }
+    }
+}
+
+/// `statements` as one form, which [`Reader::block`] reads back.
+fn block(f: &mut fmt::Formatter<'_>, statements: &[Stmt]) -> fmt::Result {
+    f.write_str("(seq")?;
+    for statement in statements {
+        write!(f, " {statement}")?;
+    }
+    f.write_str(")")
+}
+
+impl fmt::Display for Stmt {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Assign(place, value) => write!(f, "(assign {place} {value})"),
+            Self::Append {
+                place,
+                capacity,
+                value,
+                full,
+            } => {
+                write!(f, "(append {capacity} {place} {value} ")?;
+                block(f, full)?;
+                f.write_str(")")
+            }
+            Self::Clear(place) => write!(f, "(clear {place})"),
+            Self::Log(label, value) => {
+                f.write_str("(log ")?;
+                quoted(f, label)?;
+                if let Some(value) = value {
+                    write!(f, " {value}")?;
+                }
+                f.write_str(")")
+            }
+            Self::SetVerdict(verdict, reason) => {
+                write!(f, "(setverdict {}", verdict.as_attr())?;
+                if let Some(reason) = reason {
+                    write!(f, " {reason}")?;
+                }
+                f.write_str(")")
+            }
+            Self::StartTimer(timer, start) => {
+                f.write_str("(start-timer ")?;
+                quoted(f, timer)?;
+                match start {
+                    TimerStart::Default => {}
+                    TimerStart::Micros(micros) => write!(f, " (micros {micros})")?,
+                    TimerStart::Seconds(numerator, denominator) => {
+                        write!(f, " (seconds {numerator} {denominator})")?;
+                    }
+                }
+                f.write_str(")")
+            }
+            Self::StopTimer(timer) => {
+                f.write_str("(stop-timer ")?;
+                quoted(f, timer)?;
+                f.write_str(")")
+            }
+            Self::DynamicError(why) => {
+                f.write_str("(dynamic-error ")?;
+                quoted(f, why)?;
+                f.write_str(")")
+            }
+            Self::Raise(reason, message) => {
+                f.write_str("(raise ")?;
+                quoted(f, reason)?;
+                f.write_str(" ")?;
+                quoted(f, message)?;
+                f.write_str(")")
+            }
+            Self::Receiving { statement, failed } => {
+                f.write_str("(receiving ")?;
+                block(f, statement)?;
+                f.write_str(" ")?;
+                block(f, failed)?;
+                f.write_str(")")
+            }
+            Self::ConditionFailed(ordinal) => write!(f, "(condition-failed {ordinal})"),
+            Self::BindMessage => f.write_str("(bind-message)"),
+        }
+    }
+}
+
+impl fmt::Display for Message {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("(message ")?;
+        quoted(f, &self.unit)?;
+        f.write_str(" ")?;
+        quoted(f, &self.event)?;
+        for arg in &self.args {
+            write!(f, " {arg}")?;
+        }
+        f.write_str(")")
     }
 }
 
@@ -644,6 +831,92 @@ impl<'t> Reader<'t> {
         }
     }
 
+    /// One `(seq …)` form.
+    fn block(&mut self, depth: usize) -> Option<Vec<Stmt>> {
+        self.eat('(')?;
+        if self.word()? != "seq" {
+            return None;
+        }
+        let mut statements = Vec::new();
+        loop {
+            self.skip_space();
+            if self.rest.starts_with(')') {
+                break;
+            }
+            statements.push(self.statement(depth)?);
+        }
+        self.eat(')')?;
+        Some(statements)
+    }
+
+    /// An instruction before the `)` of a form, `None` inside where the form
+    /// holds none.
+    fn optional(&mut self, depth: usize) -> Option<Option<Instr>> {
+        self.skip_space();
+        if self.rest.starts_with(')') {
+            return Some(None);
+        }
+        self.instr(depth).map(Some)
+    }
+
+    fn statement(&mut self, depth: usize) -> Option<Stmt> {
+        if depth > MAX_DEPTH {
+            return None;
+        }
+        let depth = depth + 1;
+        self.eat('(')?;
+        let read = match self.word()? {
+            "assign" => Stmt::Assign(self.instr(depth)?, self.instr(depth)?),
+            "append" => {
+                let capacity = self.word()?.parse().ok()?;
+                Stmt::Append {
+                    capacity,
+                    place: self.instr(depth)?,
+                    value: self.instr(depth)?,
+                    full: self.block(depth)?,
+                }
+            }
+            "clear" => Stmt::Clear(self.instr(depth)?),
+            "log" => {
+                let label = self.quoted()?;
+                Stmt::Log(label, self.optional(depth)?)
+            }
+            "setverdict" => {
+                let verdict = Verdict::from_attr(self.word()?)?;
+                Stmt::SetVerdict(verdict, self.optional(depth)?)
+            }
+            "start-timer" => {
+                let timer = self.quoted()?;
+                self.skip_space();
+                let start = if self.rest.starts_with(')') {
+                    TimerStart::Default
+                } else {
+                    self.eat('(')?;
+                    let start = match self.word()? {
+                        "micros" => TimerStart::Micros(self.word()?.parse().ok()?),
+                        "seconds" => TimerStart::Seconds(self.instr(depth)?, self.instr(depth)?),
+                        _ => return None,
+                    };
+                    self.eat(')')?;
+                    start
+                };
+                Stmt::StartTimer(timer, start)
+            }
+            "stop-timer" => Stmt::StopTimer(self.quoted()?),
+            "dynamic-error" => Stmt::DynamicError(self.quoted()?),
+            "raise" => Stmt::Raise(self.quoted()?, self.quoted()?),
+            "receiving" => Stmt::Receiving {
+                statement: self.block(depth)?,
+                failed: self.block(depth)?,
+            },
+            "condition-failed" => Stmt::ConditionFailed(self.word()?.parse().ok()?),
+            "bind-message" => Stmt::BindMessage,
+            _ => return None,
+        };
+        self.eat(')')?;
+        Some(read)
+    }
+
     fn instr(&mut self, depth: usize) -> Option<Instr> {
         if depth > MAX_DEPTH {
             return None;
@@ -735,6 +1008,30 @@ impl<'t> Reader<'t> {
                 let callee = self.boxed(depth)?;
                 Instr::Call(callee, self.operands(depth)?)
             }
+            "empty" => Instr::EmptyList,
+            "record" => {
+                let mut fields = Vec::new();
+                loop {
+                    self.skip_space();
+                    if self.rest.starts_with(')') {
+                        break;
+                    }
+                    self.eat('(')?;
+                    let name = self.quoted()?;
+                    let value = self.instr(depth)?;
+                    self.eat(')')?;
+                    fields.push((name, value));
+                }
+                Instr::Record(fields)
+            }
+            "bounded" => {
+                let capacity = self.word()?.parse().ok()?;
+                Instr::Bounded(self.boxed(depth)?, capacity)
+            }
+            "guarded" => {
+                let value = self.boxed(depth)?;
+                Instr::Guarded(value, self.block(depth)?)
+            }
             _ => return None,
         };
         self.eat(')')?;
@@ -750,6 +1047,102 @@ fn is_name(text: &str) -> bool {
         .next()
         .is_some_and(|c| c.is_alphabetic() || c == '_' || c == '$')
         && chars.all(|c| c.is_alphanumeric() || c == '_' || c == '$')
+}
+
+impl Stmt {
+    /// The statements `text` is written as, one after another, or `None` where
+    /// it is no program. The empty text is no statement.
+    pub fn parse_all(text: &str) -> Option<Vec<Self>> {
+        let mut reader = Reader { rest: text };
+        let mut statements = Vec::new();
+        loop {
+            reader.skip_space();
+            if reader.rest.is_empty() {
+                return Some(statements);
+            }
+            statements.push(reader.statement(0)?);
+        }
+    }
+}
+
+impl Guard {
+    /// The guard `text` is written as: empty for a transition with none, an
+    /// instruction for a `cond`, `(match …)` for a branch's match, and
+    /// `(then cond (match …))` for both. `None` where it is none of those.
+    pub fn parse(text: &str) -> Option<Self> {
+        if text.is_empty() {
+            return Some(Self::default());
+        }
+        let mut reader = Reader { rest: text };
+        let guard = reader.guard()?;
+        reader.skip_space();
+        reader.rest.is_empty().then_some(guard)
+    }
+}
+
+impl Reader<'_> {
+    fn matched(&mut self) -> Option<Vec<Instr>> {
+        self.eat('(')?;
+        if self.word()? != "match" {
+            return None;
+        }
+        let values = self.operands(0)?;
+        self.eat(')')?;
+        Some(values)
+    }
+
+    fn guard(&mut self) -> Option<Guard> {
+        let mut ahead = Reader { rest: self.rest };
+        ahead.eat('(')?;
+        match ahead.word()? {
+            "match" => Some(Guard {
+                condition: None,
+                matched: Some(self.matched()?),
+            }),
+            "then" => {
+                self.eat('(')?;
+                self.word()?;
+                let condition = self.instr(0)?;
+                let matched = self.matched()?;
+                self.eat(')')?;
+                Some(Guard {
+                    condition: Some(condition),
+                    matched: Some(matched),
+                })
+            }
+            _ => Some(Guard {
+                condition: Some(self.instr(0)?),
+                matched: None,
+            }),
+        }
+    }
+}
+
+impl Message {
+    /// The message `text` is written as, or `None` where it is none.
+    pub fn parse(text: &str) -> Option<Self> {
+        let mut reader = Reader { rest: text };
+        reader.eat('(')?;
+        if reader.word()? != "message" {
+            return None;
+        }
+        let unit = reader.quoted()?;
+        let event = reader.quoted()?;
+        let args = reader.operands(0)?;
+        reader.eat(')')?;
+        reader.skip_space();
+        reader.rest.is_empty().then_some(Self { unit, event, args })
+    }
+}
+
+/// `text` between double quotes, for a writer of a program's forms.
+pub fn quoted_text(text: &str) -> String {
+    Instr::Text(text.to_string())
+        .to_string()
+        .strip_prefix("(text ")
+        .and_then(|rest| rest.strip_suffix(')'))
+        .map(str::to_string)
+        .unwrap_or_default()
 }
 
 impl Instr {
