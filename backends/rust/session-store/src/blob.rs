@@ -483,6 +483,110 @@ pub trait BlobStore: Send + Sync {
     ) -> Result<bool, Failure>;
 }
 
+/// A shared store is the store: what streams a blob holds it for longer than the call that began it.
+impl<S: BlobStore + ?Sized> BlobStore for std::sync::Arc<S> {
+    fn stage_blob(&self, holder: Holder<'_>, bound: u64, until_ms: u64) -> Result<u64, Failure> {
+        (**self).stage_blob(holder, bound, until_ms)
+    }
+
+    fn keep_chunk(
+        &self,
+        place: ChunkPlace,
+        chunk: &Chunk,
+        now_ms: u64,
+        until_ms: u64,
+    ) -> Result<bool, Failure> {
+        (**self).keep_chunk(place, chunk, now_ms, until_ms)
+    }
+
+    fn finish_blob(&self, finishing: &Finishing<'_>) -> Result<bool, Failure> {
+        (**self).finish_blob(finishing)
+    }
+
+    fn change_grants(&self, changes: &[GrantChange<'_>]) -> Result<bool, Failure> {
+        (**self).change_grants(changes)
+    }
+
+    fn held_blob(
+        &self,
+        holder: Holder<'_>,
+        handle: &str,
+        now_ms: u64,
+    ) -> Result<Option<HeldBlob>, Failure> {
+        (**self).held_blob(holder, handle, now_ms)
+    }
+
+    fn blob_usage(&self, holder: Holder<'_>, now_ms: u64) -> Result<BlobUsage, Failure> {
+        (**self).blob_usage(holder, now_ms)
+    }
+
+    fn chunk_digests(&self, chunks: u64) -> Result<Vec<ChunkDigest>, Failure> {
+        (**self).chunk_digests(chunks)
+    }
+
+    fn chunk(&self, place: ChunkPlace) -> Result<Option<Chunk>, Failure> {
+        (**self).chunk(place)
+    }
+
+    fn mark_corrupt(&self, chunks: u64) -> Result<bool, Failure> {
+        (**self).mark_corrupt(chunks)
+    }
+
+    fn sweep_blobs(&self, now_ms: u64, limit: usize) -> Result<bool, Failure> {
+        (**self).sweep_blobs(now_ms, limit)
+    }
+
+    fn blobs_after(&self, after: Option<u64>, limit: usize) -> Result<Vec<BlobRow>, Failure> {
+        (**self).blobs_after(after, limit)
+    }
+
+    fn reseal_blob(&self, blob: u64, held: &BlobForm, sealed: &BlobForm) -> Result<bool, Failure> {
+        (**self).reseal_blob(blob, held, sealed)
+    }
+
+    fn chunks_after(
+        &self,
+        after: Option<ChunkPlace>,
+        limit: usize,
+    ) -> Result<Vec<ChunkPlace>, Failure> {
+        (**self).chunks_after(after, limit)
+    }
+
+    fn reseal_chunk(
+        &self,
+        place: ChunkPlace,
+        held: &Chunk,
+        sealed: &Chunk,
+    ) -> Result<bool, Failure> {
+        (**self).reseal_chunk(place, held, sealed)
+    }
+
+    fn blob_grants_after(
+        &self,
+        after: Option<&GrantPlace>,
+        limit: usize,
+    ) -> Result<Vec<GrantRow>, Failure> {
+        (**self).blob_grants_after(after, limit)
+    }
+
+    fn blob_grants_of(&self, holder: Holder<'_>) -> Result<Vec<GrantRow>, Failure> {
+        (**self).blob_grants_of(holder)
+    }
+
+    fn blob_grant(&self, place: &GrantPlace) -> Result<Option<GrantRow>, Failure> {
+        (**self).blob_grant(place)
+    }
+
+    fn reseal_blob_grant(
+        &self,
+        place: &GrantPlace,
+        held: &[u8],
+        sealed: &[u8],
+    ) -> Result<bool, Failure> {
+        (**self).reseal_blob_grant(place, held, sealed)
+    }
+}
+
 /// What a write is refused for that names a blob the store keeps none of: its last grant ended since
 /// its address was read. [`SessionStore::write`](crate::SessionStore::write) answers it as
 /// [`Conflict::Collected`](crate::Conflict::Collected); a call that is no write of a session, as

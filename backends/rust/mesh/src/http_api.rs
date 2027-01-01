@@ -589,6 +589,8 @@ impl Door {
 }
 
 impl Behind for Door {
+    type Body = Full<Bytes>;
+
     fn front(&self) -> &Arc<Front> {
         &self.shared.front
     }

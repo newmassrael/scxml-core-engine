@@ -91,8 +91,9 @@ use super::principal::{
 use super::rate::{retry_seconds, Cidr, Edge, Verdict};
 pub use super::signature::ResponseSigner;
 use super::signature::{
-    content_digest, digest_matches, key_of_offer, target_uri, Answered, Field, RequestSignature,
-    CONTENT_DIGEST_HEADER, DEFAULT_MAX_SKEW_MS, KEY_HEADER, KEY_SCHEME, NONCE_HEADER,
+    content_digest, digest_matches, key_of_offer, target_uri, Answered, BlobAsk, Field,
+    RequestSignature, CONTENT_DIGEST_HEADER, DEFAULT_MAX_SKEW_MS, KEY_HEADER, KEY_SCHEME,
+    NONCE_HEADER,
 };
 use super::{
     decode_install_secret, draw_epoch, entity_tag, incarnation_of, install_digest, is_epoch,
@@ -1513,6 +1514,8 @@ impl HttpsServer {
 }
 
 impl front::Behind for HttpsServer {
+    type Body = Full<Bytes>;
+
     fn front(&self) -> &Arc<Front> {
         &self.shared.front
     }
@@ -2114,14 +2117,124 @@ enum Admission {
 /// (docs/adr/0248, D1): it reads the pins of a store, or runs the program's own check.
 struct Claim {
     name: String,
-    method: RequestMethod,
     headers: HeaderMap,
     /// The client's certificate, DER, under `mtls`.
     certificate: Option<Arc<Vec<u8>>>,
-    /// The request's target URI, which a request signature covers.
-    target: Option<String>,
+    signing: Signing,
     /// How far a request signature's `created` may lie from the server's clock.
     max_skew: Duration,
+}
+
+/// What a request's signature covers beside its headers, and by which of the binding's two tables.
+enum Signing {
+    /// An exchange's: its method and its target URI, `None` of a request that names none.
+    Exchange {
+        method: RequestMethod,
+        target: Option<String>,
+    },
+    /// A blob route's; `None` of a request whose target names no URI.
+    Blob(Option<BlobAsk>),
+}
+
+/// A request that was let in, nothing of its body read yet: what [`Admission::Admitted`] says.
+struct Entered {
+    pin: Option<Vec<u8>>,
+    holds: Option<String>,
+    new: bool,
+    key: Option<String>,
+}
+
+/// Why a request was not.
+enum Barred {
+    Shed(ServerShed, ResponseStatus, Duration),
+    /// The name is not proved: `401`.
+    Unproved,
+    /// It signed a value of the freshness step that is taken no more: `401` with the present one.
+    Stale(String),
+}
+
+/// Let in the request `claim` makes from `address`, or say why not (§mesh-22.5; docs/adr/0109, D2;
+/// docs/adr/0117, D4): what every request in a client's name is held to, an exchange and a request
+/// of a blob route alike.
+async fn let_in(
+    shared: &Arc<Shared>,
+    claim: Claim,
+    address: Option<IpAddr>,
+) -> Result<Entered, Barred> {
+    let name = claim.name.clone();
+    let fresh = header_field(&claim.headers, FRESH_HEADER);
+    let limited = |wait| Barred::Shed(ServerShed::Rate, ResponseStatus::TooManyRequests, wait);
+    // docs/adr/0109, D2: while the failed authentications of the name or of the address are past
+    // their rate, the authenticator is not run, so a guess costs the guesser the rate and the
+    // server no check. Asked once the request has its place among the names being proved, so that
+    // the failures of those before it count.
+    let place = Arc::clone(&shared.proving)
+        .acquire_owned()
+        .await
+        .expect("the places are never closed");
+    if let Verdict::Refused { wait } =
+        shared.edge(|edge, now| edge.may_authenticate(Some(&name), address, now))
+    {
+        return Err(limited(wait));
+    }
+    // A check of the program's that panicked judged nothing, so the client is not at fault then
+    // either; the panic is the program's to see in its own log.
+    let admission = tokio::task::spawn_blocking({
+        let shared = Arc::clone(shared);
+        move || {
+            // The place is held, and a failure counted, for as long as the proof is judged and not
+            // the request waited for: a client gone meanwhile has made its guess all the same.
+            let _place = place;
+            let admission = admit(&shared.authenticator, shared.members.get(), &claim);
+            if matches!(admission, Admission::Refused) {
+                shared.edge(|edge, now| edge.failed(Some(&claim.name), address, now));
+            }
+            admission
+        }
+    })
+    .await
+    .unwrap_or(Admission::Unavailable);
+    let entered = match admission {
+        Admission::Refused => return Err(Barred::Unproved),
+        Admission::Admitted {
+            pin,
+            holds,
+            new,
+            key,
+        } => Entered {
+            pin,
+            holds,
+            new,
+            key,
+        },
+        // A store that failed is no failed authentication of the client's: it counts against no
+        // rate.
+        Admission::Unavailable => {
+            return Err(Barred::Shed(
+                ServerShed::Store,
+                ResponseStatus::ServiceUnavailable,
+                shared.settings.retry_after,
+            ))
+        }
+    };
+    if let Verdict::Refused { wait } = shared.edge(|edge, now| edge.client(&name, now)) {
+        return Err(limited(wait));
+    }
+    // docs/adr/0117, D4: under the `key` authenticator a request signs a value of the freshness
+    // step this server gave the name, of the present step or of the one before. One that signs an
+    // older value, or none, is refused before anything of it is taken in (no pin, no body), and
+    // given the present value to sign again. Its signature verified, so it is no failed
+    // authentication and counts against no rate of failures.
+    if let Some(present) = shared.refusing(&name, fresh.as_deref()) {
+        return Err(Barred::Stale(present));
+    }
+    // A name taken for the first time is held to the rate at which its address takes new names.
+    if entered.new {
+        if let Verdict::Refused { wait } = shared.edge(|edge, now| edge.new_name(address, now)) {
+            return Err(limited(wait));
+        }
+    }
+    Ok(entered)
 }
 
 /// Whose a name is that a server takes for whoever brought it first, against what a request brings.
@@ -2264,22 +2377,29 @@ fn admit_key(keys: &KeyPins, members: Option<&OpenMembers>, claim: &Claim) -> Ad
     // §mesh-22.9: a signature of the profile by the key the name is pinned to, or under trust on
     // first use by the key the request offers, made within `max_skew` of the server's clock.
     let field = |header: &str| header_field(&claim.headers, header);
-    let (Ok(signature), Some(target)) = (RequestSignature::read(&field), claim.target.as_deref())
-    else {
+    let read = match &claim.signing {
+        Signing::Exchange { .. } => RequestSignature::read(&field),
+        Signing::Blob(Some(asked)) => RequestSignature::read_blob(asked),
+        Signing::Blob(None) => return Admission::Refused,
+    };
+    let Ok(signature) = read else {
         return Admission::Refused;
     };
     let max_skew_s = claim.max_skew.as_secs();
     let verifies = |public_key: &[u8; PUBLIC_KEY_BYTES]| {
-        signature
-            .verify(
-                public_key,
-                claim.method,
-                target,
-                &field,
-                unix_seconds(),
-                max_skew_s,
-            )
-            .is_ok()
+        let now = unix_seconds();
+        match &claim.signing {
+            Signing::Exchange {
+                method,
+                target: Some(target),
+            } => signature
+                .verify(public_key, *method, target, &field, now, max_skew_s)
+                .is_ok(),
+            Signing::Blob(Some(asked)) => signature
+                .verify_blob(public_key, asked, now, max_skew_s)
+                .is_ok(),
+            Signing::Exchange { target: None, .. } | Signing::Blob(None) => false,
+        }
     };
     let offered = || field(KEY_HEADER).and_then(|offer| key_of_offer(&offer));
     if let Some(members) = members.filter(|_| keys.first_use) {
@@ -2373,19 +2493,6 @@ async fn exchange(shared: Arc<Shared>, request: Request<Incoming>, came: Came) -
             settings.retry_after,
         );
     };
-    // docs/adr/0109, D2: while the failed authentications of the name or of the address are past
-    // their rate, the authenticator is not run, so a guess costs the guesser the rate and the
-    // server no check. Asked once the exchange has its place among the names being proved, so that
-    // the failures of those before it count.
-    let place = Arc::clone(&shared.proving)
-        .acquire_owned()
-        .await
-        .expect("the places are never closed");
-    if let Verdict::Refused { wait } =
-        shared.edge(|edge, now| edge.may_authenticate(Some(&name), address, now))
-    {
-        return shared.shed(ServerShed::Rate, ResponseStatus::TooManyRequests, wait);
-    }
     // §mesh-22.9: what a signature covers of the request, read before its body
     // takes it: the target URI, and the acknowledgement and nonce a response's signature answers.
     let target = request_target(&request, came.scheme);
@@ -2408,67 +2515,22 @@ async fn exchange(shared: Arc<Shared>, request: Request<Incoming>, came: Came) -
     let signed_digest = header_field(request.headers(), CONTENT_DIGEST_HEADER);
     let claim = Claim {
         name: name.clone(),
-        method,
         headers: request.headers().clone(),
         certificate: came.certificate,
-        target,
+        signing: Signing::Exchange { method, target },
         max_skew: settings.max_skew,
     };
-    // A check of the program's that panicked judged nothing, so the client is not at fault then
-    // either; the panic is the program's to see in its own log.
-    let admission = tokio::task::spawn_blocking({
-        let shared = Arc::clone(&shared);
-        move || {
-            // The place is held, and a failure counted, for as long as the proof is judged and not
-            // the exchange waited for: a client gone meanwhile has made its guess all the same.
-            let _place = place;
-            let admission = admit(&shared.authenticator, shared.members.get(), &claim);
-            if matches!(admission, Admission::Refused) {
-                shared.edge(|edge, now| edge.failed(Some(&claim.name), address, now));
-            }
-            admission
-        }
-    })
-    .await
-    .unwrap_or(Admission::Unavailable);
-    let (pin, holds, new, signed_by) = match admission {
-        Admission::Refused => return shared.unauthorized(),
-        Admission::Admitted {
-            pin,
-            holds,
-            new,
-            key,
-        } => (pin, holds, new, key),
-        // A store that failed is no failed authentication of the client's: it counts against no
-        // rate.
-        Admission::Unavailable => {
-            return shared.shed(
-                ServerShed::Store,
-                ResponseStatus::ServiceUnavailable,
-                settings.retry_after,
-            )
-        }
+    let Entered {
+        pin,
+        holds,
+        new: _,
+        key: signed_by,
+    } = match let_in(&shared, claim, address).await {
+        Ok(entered) => entered,
+        Err(Barred::Shed(reason, status, wait)) => return shared.shed(reason, status, wait),
+        Err(Barred::Unproved) => return shared.unauthorized(),
+        Err(Barred::Stale(present)) => return stale(settings, &present, answered.as_ref()),
     };
-    if let Verdict::Refused { wait } = shared.edge(|edge, now| edge.client(&name, now)) {
-        return shared.shed(ServerShed::Rate, ResponseStatus::TooManyRequests, wait);
-    }
-    // docs/adr/0117, D4: under the `key` authenticator a request signs a value of the freshness
-    // step this server gave the name, of the present step or of the one before. One that signs an
-    // older value, or none, is refused before anything of it is taken in (no pin, no body), and
-    // given the present value to sign again. Its signature verified, so it is no failed
-    // authentication and counts against no rate of failures.
-    if let Some(present) = shared.refusing(
-        &name,
-        header_field(request.headers(), FRESH_HEADER).as_deref(),
-    ) {
-        return stale(settings, &present, answered.as_ref());
-    }
-    // A name taken for the first time is held to the rate at which its address takes new names.
-    if new {
-        if let Verdict::Refused { wait } = shared.edge(|edge, now| edge.new_name(address, now)) {
-            return shared.shed(ServerShed::Rate, ResponseStatus::TooManyRequests, wait);
-        }
-    }
     let (Some(ack), Some(hold_ms), Some(acked_in)) = (
         number_header(&request, ACK_HEADER),
         number_header(&request, HOLD_HEADER),

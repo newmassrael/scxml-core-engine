@@ -27,8 +27,8 @@ use std::sync::Mutex;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use bytes::Bytes;
-use http_body_util::{BodyExt, Full, LengthLimitError, Limited};
-use hyper::body::Incoming;
+use http_body_util::{BodyExt, LengthLimitError, Limited};
+use hyper::body::{Body, Incoming};
 use hyper::header::{HeaderMap, AUTHORIZATION, CONTENT_LENGTH};
 use hyper::{Request, Response};
 use hyper_util::rt::{TokioExecutor, TokioIo, TokioTimer};
@@ -77,7 +77,7 @@ pub(crate) struct Front {
     /// The connections open, and how many come from each address ([`address_key`]).
     connections: Mutex<Connections>,
     /// The requests in flight.
-    exchanges: AtomicUsize,
+    exchanges: Arc<AtomicUsize>,
     /// The edge's limiters (docs/adr/0109, D2), and the moment their clock counts from.
     edge: Mutex<Edge>,
     started: Instant,
@@ -95,7 +95,7 @@ impl Front {
         Front {
             bounds,
             connections: Mutex::new(Connections::default()),
-            exchanges: AtomicUsize::new(0),
+            exchanges: Arc::new(AtomicUsize::new(0)),
             edge: Mutex::new(edge),
             started: Instant::now(),
             stopping: AtomicBool::new(false),
@@ -137,14 +137,15 @@ impl Front {
         })
     }
 
-    /// Count a request in flight for as long as the answer lives; `None` when as many as
+    /// Count a request in flight for as long as the answer lives, which may be longer than the call
+    /// that answered it: a stream holds it until its last byte. `None` when as many as
     /// `max_exchanges` already are.
-    pub(crate) fn enter(&self) -> Option<Counted<'_>> {
+    pub(crate) fn enter(&self) -> Option<Counted> {
         if self.exchanges.fetch_add(1, Ordering::AcqRel) >= self.bounds.max_exchanges {
             self.exchanges.fetch_sub(1, Ordering::AcqRel);
             return None;
         }
-        Some(Counted(&self.exchanges))
+        Some(Counted(Arc::clone(&self.exchanges)))
     }
 
     /// How many requests are in flight.
@@ -188,9 +189,9 @@ impl Front {
 }
 
 /// Counts a request in flight, server-wide, for as long as it lives.
-pub(crate) struct Counted<'a>(&'a AtomicUsize);
+pub(crate) struct Counted(Arc<AtomicUsize>);
 
-impl Drop for Counted<'_> {
+impl Drop for Counted {
     fn drop(&mut self) {
         self.0.fetch_sub(1, Ordering::AcqRel);
     }
@@ -279,6 +280,10 @@ pub(crate) struct Came {
 
 /// A server behind a front: what makes an answer of a request.
 pub(crate) trait Behind: Clone + Send + Sync + 'static {
+    /// What its answers carry. One that fails ends the answer short of the length it said, by
+    /// closing the connection or, on HTTP/2, resetting the stream.
+    type Body: Body<Data = Bytes, Error: core::error::Error + Send + Sync> + Send;
+
     /// The front it stands behind.
     fn front(&self) -> &Arc<Front>;
 
@@ -287,7 +292,7 @@ pub(crate) trait Behind: Clone + Send + Sync + 'static {
         self,
         request: Request<Incoming>,
         came: Came,
-    ) -> impl Future<Output = Response<Full<Bytes>>> + Send;
+    ) -> impl Future<Output = Response<Self::Body>> + Send;
 }
 
 /// Accept on `listener` until it fails, or until the server is stopped ([`Front::stop`]), which
