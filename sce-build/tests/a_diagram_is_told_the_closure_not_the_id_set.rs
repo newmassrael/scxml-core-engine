@@ -189,3 +189,32 @@ fn the_overlay_is_the_reports_closure_and_not_a_second_one() {
         "no fragments at all would make every comparison above vacuous"
     );
 }
+
+/// The documents of the ledger's row S2: one top-level script that claims a
+/// requirement, and one that claims none. `<scxml>` takes one script, so each
+/// half has a document of its own.
+fn script_document(attributes: &str) -> String {
+    format!(
+        r#"<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" initial="only" datamodel="ecmascript" name="s2_probe">
+  <script{attributes}>var held = 1;</script>
+  <state id="only"/>
+</scxml>"#
+    )
+}
+
+#[test]
+fn a_top_level_script_carries_its_own_claim_into_the_overlay() {
+    for (attributes, claimed) in [(r#" sce:req="REQ-S2""#, vec!["REQ-S2"]), ("", Vec::new())] {
+        let model = SCXMLParser::new()
+            .parse_string(&script_document(attributes), "s2_probe")
+            .expect("the probe document parses");
+        let ov = overlay(sce_build::GENERATOR_SOURCE_DIGEST, &model);
+        let script = ov
+            .nodes
+            .iter()
+            .find(|n| n.node_path == "global_scripts[0]")
+            .expect("the walk reaches the top-level script");
+        assert_eq!(script.requirements, claimed, "{attributes:?}");
+    }
+}

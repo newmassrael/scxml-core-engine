@@ -753,15 +753,20 @@ row_S1() {
 # ASKED, not named, as rows G2 to G4 are. The predicate was twice a search of the
 # source for the words of the day, and read the row as open, or as closed, when a
 # function had moved or was named otherwise and nothing it asks had changed. The
-# overlay prints every node of the shared walk with what it claims, so one document
-# shows both halves.
+# overlay prints every node of the shared walk with what it claims, so a document
+# shows what its script claims.
 #
-# Two scripts, because a walk that gave every script a claim would answer the
-# first alone.
+# Two documents, because a walk that gave every script a claim would answer the
+# stamped one alone, and `<scxml>` takes one `<script>`.
 S2_PROBE='<?xml version="1.0" encoding="UTF-8"?>
 <scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
        version="1.0" initial="only" datamodel="ecmascript" name="s2_probe">
   <script sce:req="REQ-S2">var claimed = 1;</script>
+  <state id="only"/>
+</scxml>'
+S2_PLAIN_PROBE='<?xml version="1.0" encoding="UTF-8"?>
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       version="1.0" initial="only" datamodel="ecmascript" name="s2_plain_probe">
   <script>var unclaimed = 1;</script>
   <state id="only"/>
 </scxml>'
@@ -777,18 +782,24 @@ row_S2() {
     dir="$(mktemp -d)"
     sce_gate_on_exit "rm -rf '$dir'"
     printf '%s\n' "$S2_PROBE" >"$dir/probe.scxml"
+    printf '%s\n' "$S2_PLAIN_PROBE" >"$dir/plain.scxml"
 
-    # The control, and the only outcome here that stops the gate.
+    # The controls, and the only outcome here that stops the gate.
     "$bin" annotation-overlay "$dir/probe.scxml" >"$dir/overlay.json" 2>/dev/null || sce_gate_fail \
         "row S2's control was refused: the overlay producer rejected a document this gate wrote.
   Either the probe in $0 owes an update, or the producer now refuses what it should accept. Until
   that is settled the check below says nothing, so no verdict is given for the row."
+    "$bin" annotation-overlay "$dir/plain.scxml" >"$dir/plain.json" 2>/dev/null || sce_gate_fail \
+        "row S2's second control was refused: the overlay producer rejected the plain document this
+  gate wrote. Until that is settled the check below says nothing, so no verdict is given."
 
-    python3 -I - "$dir/overlay.json" <<'PY'
+    python3 -I - "$dir/overlay.json" "$dir/plain.json" <<'PY'
 import json, sys
-nodes = json.load(open(sys.argv[1], encoding="utf-8"))["nodes"]
-claims = {node["node_path"]: node["requirements"] for node in nodes}
-sys.exit(claims.get("global_scripts[0]") != ["REQ-S2"] or claims.get("global_scripts[1]") != [])
+def script_claims(path):
+    nodes = json.load(open(path, encoding="utf-8"))["nodes"]
+    return {n["node_path"]: n["requirements"] for n in nodes}.get("global_scripts[0]")
+stamped, plain = sys.argv[1:]
+sys.exit(script_claims(stamped) != ["REQ-S2"] or script_claims(plain) != [])
 PY
 }
 
