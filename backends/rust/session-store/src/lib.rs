@@ -68,8 +68,9 @@
 //! [`ExchangeStore`] (ADR 0150, D6; module [`exchanges`]), by the identity of its invocation, or
 //! of the entry of a journal a follower's call carries out (ADR 0243, D6), so a repeat sends the
 //! bytes the first sent: [`MemoryStore`] in memory, beside its sessions, and `SqliteStore` in the
-//! same file (layouts 20 and 22), held to [`exchange_conformance`]. The write that keeps
-//! a session past the end of an invocation deletes its request ([`Write::over`]), the one that
+//! same file (layouts 20, 22 and 31), held to [`exchange_conformance`]. An invocation that makes a
+//! blob keeps its result there too, which a repeat is answered with. The write that keeps
+//! a session past the end of an invocation deletes what it kept ([`Write::over`]), the one that
 //! keeps a session past an entry, or removes it, the ones kept for that entry ([`Write::left`]),
 //! and a removal those of the sessions it ends ([`Write::sessions`]). A process keeps one only
 //! while it holds the session, under the lease of its tenure (module [`tenure`]).
@@ -206,7 +207,8 @@ pub use credentials::{
     CredentialStore, Digest, MemoryCredentials, PinRow, PinStore, Revoked, TokenRow, TokenStore,
 };
 pub use exchanges::{
-    ExchangeStore, FactIdentity, Keeping, KeptIdentity, KeptRequest, OperationIdentity,
+    ExchangeStore, FactIdentity, Keeping, KeepingResult, KeptIdentity, KeptRequest,
+    OperationIdentity,
 };
 pub use journal::{
     Actor, ActorName, AsOf, AsOfCursor, AsOfError, AtPosition, Fact, FactData, Journal,

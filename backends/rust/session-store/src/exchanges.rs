@@ -32,8 +32,19 @@
 //! - **The store never reads it**: the request is the host's bytes, which a sealing store seals
 //!   (`sce_rust_crypto::sealed`). It holds no secret, since a credential is named and its header
 //!   written at each attempt (ADR 0150, D5).
+//! - **An invocation that made a blob keeps its result too** ([`ExchangeStore::keep_result`]): a
+//!   repeat is answered with what the first start came to, since the bytes a server sends again, or
+//!   a document evaluates again, need not be the ones before (ADR 0153, "What ADR 0150 must
+//!   change"). It is kept and deleted as a request is, and a put of a blob keeps it alone.
+//! - **What is kept holds the blobs it names**: the transaction that keeps a request or a result
+//!   gives the invocation a grant of each blob it is said to name
+//!   ([`HolderKind::Invocation`](crate::blob::HolderKind::Invocation), under
+//!   [`crate::blob::invocation`]), and the one that deletes it ends them. So no process that lost the
+//!   session gives a grant nobody ends, and the blob of a result is held until the write that keeps
+//!   the session past the invocation, which gives the session its own.
 
 use crate::kv::Identity;
+use crate::values::Address;
 use crate::{Failure, HeldLease};
 
 /// The identity of a call a follower makes for the entry of a journal it took last (ADR 0243, D6):
@@ -98,6 +109,18 @@ pub enum Keeping {
     /// The lease the keep was made under is not the one held on its key: another process holds the
     /// session, or none does. Nothing was kept, whether the identity holds a request was not said,
     /// and the start is to send nothing.
+    Superseded,
+}
+
+/// What a keep of an invocation's result came to ([`ExchangeStore::keep_result`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum KeepingResult {
+    /// None was kept under the identity: the one given is now, and is the operation's.
+    Kept,
+    /// One was kept under the identity before, and is left as it was: it is the operation's, and
+    /// the one given is nobody's.
+    Held(Vec<u8>),
+    /// As [`Keeping::Superseded`].
     Superseded,
 }
 
@@ -197,6 +220,50 @@ pub trait ExchangeStore: Send + Sync {
         under: Option<HeldLease<'_>>,
         request: &KeptRequest,
     ) -> Result<Keeping, Failure>;
+
+    /// [`Self::keep_request`] of an invocation whose request names the blobs at `blobs`: the
+    /// transaction that keeps it gives the invocation a grant of each, and refuses the keep, as
+    /// [`CollectedBlob`](crate::blob::CollectedBlob), where the store keeps none at one. A request
+    /// that is answered, and not kept, has given its own.
+    fn keep_request_holding(
+        &self,
+        identity: &Identity<'_>,
+        under: Option<HeldLease<'_>>,
+        request: &KeptRequest,
+        blobs: &[Address],
+    ) -> Result<Keeping, Failure>;
+
+    /// Keep `result`, what the invocation `identity` completes with, and give it a grant of each
+    /// blob the result names, unless a result is kept under it already, which is answered and left
+    /// as it was; one transaction decides which, under the lease and with the refusal of
+    /// [`Self::keep_request_holding`]. It is deleted where a request of the identity would be,
+    /// whether or not one is kept.
+    fn keep_result(
+        &self,
+        identity: &Identity<'_>,
+        under: Option<HeldLease<'_>>,
+        result: &[u8],
+        blobs: &[Address],
+    ) -> Result<KeepingResult, Failure>;
+
+    /// The result kept under `identity`, or `None` where none is.
+    fn kept_result(&self, identity: &Identity<'_>) -> Result<Option<Vec<u8>>, Failure>;
+
+    /// At most `limit` of the results the store keeps, as [`Self::requests_after`] lists the
+    /// requests. All are invocations', so none is after a fact's identity.
+    fn results_after(
+        &self,
+        after: Option<&KeptIdentity>,
+        limit: usize,
+    ) -> Result<Vec<(KeptIdentity, Vec<u8>)>, Failure>;
+
+    /// Replace the result kept under `identity`, as [`Self::reseal_request`] does a request.
+    fn reseal_result(
+        &self,
+        identity: &Identity<'_>,
+        held: &[u8],
+        result: &[u8],
+    ) -> Result<bool, Failure>;
 
     /// The request kept under `identity`, or `None` for an identity under which none is.
     fn kept_request(

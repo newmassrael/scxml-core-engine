@@ -216,6 +216,19 @@ impl BlobRecords {
         }
     }
 
+    /// End every grant of the holders of `kind` whose ids are `from` to `to`.
+    pub(super) fn put_down_between(&mut self, kind: HolderKind, from: &str, to: &str) {
+        let held: Vec<GrantPlace> = self
+            .grants
+            .keys()
+            .filter(|place| place.kind == kind && (from..=to).contains(&place.holder.as_str()))
+            .cloned()
+            .collect();
+        for place in held {
+            self.end(&place);
+        }
+    }
+
     fn finish(&mut self, finishing: &Finishing<'_>) -> bool {
         let Some(upload) = self
             .uploads

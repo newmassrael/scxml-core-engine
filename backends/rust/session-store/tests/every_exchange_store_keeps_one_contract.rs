@@ -21,6 +21,8 @@ macro_rules! kit {
                 a_write_that_leaves_an_entry_deletes_its_requests,
                 a_write_deletes_the_requests_of_the_operations_it_names,
                 a_request_is_kept_only_under_the_lease_held,
+                a_result_is_kept_once_under_its_invocation,
+                what_an_invocation_keeps_holds_the_blobs_it_names,
             ]
         );
     };

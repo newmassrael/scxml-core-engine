@@ -31,14 +31,23 @@
 //! * [`a_write_that_leaves_an_entry_deletes_its_requests`]: for a store that keeps the sessions and
 //!   the journal's identity, the write that leaves an entry deletes the requests its machine's calls
 //!   for that entry of this store kept, and no other.
+//! * [`a_result_is_kept_once_under_its_invocation`]: the first result kept under an invocation is
+//!   its result, which a later keep answers, beside its request and apart from it; the results are
+//!   listed and replaced as the requests are.
+//! * [`what_an_invocation_keeps_holds_the_blobs_it_names`]: for a store that keeps the sessions and
+//!   blobs too, the keep of a request or a result gives its invocation a grant of each blob it is
+//!   said to name, in its transaction, and the write that deletes them ends the grants.
 //!
 //! Each function needs a harness whose store holds nothing when it starts.
 
+use crate::blob::{invocation, named_by, GrantChange, Holder, HolderKind};
+use crate::blob_conformance::keep_one;
 use crate::exchanges::{
-    ExchangeStore, FactIdentity, Keeping, KeptIdentity, KeptRequest, OperationIdentity,
+    ExchangeStore, FactIdentity, Keeping, KeepingResult, KeptIdentity, KeptRequest,
+    OperationIdentity,
 };
 use crate::kv::Identity;
-use crate::{HeldLease, QueueStore, SessionStore, Write, LATEST_MOMENT};
+use crate::{Address, BlobStore, HeldLease, QueueStore, SessionStore, Write, LATEST_MOMENT};
 
 /// What gives the functions of this module their store.
 pub trait ExchangeHarness {
@@ -301,6 +310,204 @@ pub fn a_request_is_replaced_only_from_the_bytes_it_holds(harness: &impl Exchang
         .reseal_request(&entry, b"held", b"new")
         .expect("a replacement over the bytes it read"));
     assert_eq!(kept(&store, &entry), Some(request(b"new", 6_000)));
+}
+
+/// The invocation of start `start` of `put` in the session `session`.
+fn put<'a>(session: &'a str, start: u64) -> Identity<'a> {
+    Identity {
+        session,
+        incarnation: Some(&MADE_AGAIN),
+        invoke: "put",
+        start,
+    }
+}
+
+/// The result `store` keeps under `identity`.
+fn result_of(store: &impl ExchangeStore, identity: &Identity<'_>) -> Option<Vec<u8>> {
+    store.kept_result(identity).expect("reading a kept result")
+}
+
+/// The first result kept under an invocation is its result, whatever a repeat comes to; it is
+/// another thing than the request kept under the same identity, and is listed and replaced as that
+/// one is.
+pub fn a_result_is_kept_once_under_its_invocation(harness: &impl ExchangeHarness) {
+    let store = harness.handle();
+    let (first, second) = (put("s", 1), put("s", 2));
+    assert_eq!(result_of(&store, &first), None);
+    let keep = |of: &Identity<'_>, result: &[u8]| {
+        store
+            .keep_result(of, None, result, &[])
+            .expect("the keep of a result")
+    };
+    assert_eq!(keep(&first, b"one"), KeepingResult::Kept);
+    assert_eq!(keep(&first, b"two"), KeepingResult::Held(b"one".to_vec()));
+    assert_eq!(
+        result_of(&harness.handle(), &first).as_deref(),
+        Some(&b"one"[..])
+    );
+    assert_eq!(result_of(&store, &second), None, "another start");
+    let without = Identity {
+        incarnation: None,
+        ..first
+    };
+    assert_eq!(result_of(&store, &without), None, "another incarnation");
+    assert_eq!(kept(&store, &first.into()), None, "it is no request");
+    store
+        .keep_request(&second.into(), None, &request(b"POST", 1))
+        .expect("the keep of a request");
+    assert_eq!(result_of(&store, &second), None, "a request is no result");
+
+    assert_eq!(keep(&put("a", 1), b"a"), KeepingResult::Kept);
+    assert_eq!(keep(&second, b"2"), KeepingResult::Kept);
+    let named = |of: &Identity<'_>| KeptIdentity::of(&(*of).into());
+    let mut listed = Vec::new();
+    while let Some(next) = store
+        .results_after(listed.last().map(|(of, _)| of), 1)
+        .expect("a page of results")
+        .pop()
+    {
+        listed.push(next);
+    }
+    let all = [(put("a", 1), &b"a"[..]), (first, b"one"), (second, b"2")];
+    assert_eq!(
+        listed,
+        all.map(|(of, result)| (named(&of), result.to_vec()))
+    );
+    let fact = KeptIdentity::of(&carried("s", 1, "a").into());
+    let past = store
+        .results_after(Some(&fact), 9)
+        .expect("a page past every invocation");
+    assert_eq!(past, [], "a call made for an entry keeps no result");
+
+    let reseal = |held: &[u8], result: &[u8]| {
+        store
+            .reseal_result(&first, held, result)
+            .expect("the replacement of a result")
+    };
+    assert!(!reseal(b"two", b"new"));
+    assert!(reseal(b"one", b"new"));
+    assert_eq!(result_of(&store, &first).as_deref(), Some(&b"new"[..]));
+    assert!(!store
+        .reseal_result(&put("s", 3), b"", b"new")
+        .expect("the replacement of none"));
+}
+
+/// An invocation holds the blobs its request and its result name from the transaction that keeps
+/// each to the write that is past the invocation, and a keep that keeps nothing gives nothing.
+pub fn what_an_invocation_keeps_holds_the_blobs_it_names<H>(harness: &H)
+where
+    H: ExchangeHarness,
+    H::Store: SessionStore + BlobStore,
+{
+    const SENT: Address = [0x51; 32];
+    const MADE: Address = [0x52; 32];
+    const NEVER: Address = [0x53; 32];
+    let store = harness.handle();
+    let uploader = Holder {
+        kind: HolderKind::Upload,
+        id: "u",
+    };
+    let upload = |address: &Address| keep_one(&store, address, uploader, &named_by(address));
+    // The grant of whoever uploaded ends: what is kept is what the invocations hold.
+    let let_go = || {
+        let end = GrantChange::EndAll { holder: uploader };
+        assert!(store.change_grants(&[end]).expect("the end of an upload"));
+    };
+    let holds = |of: &Identity<'_>| -> Vec<Address> {
+        let holder = Holder {
+            kind: HolderKind::Invocation,
+            id: &invocation(of),
+        };
+        let held = store.blob_grants_of(holder).expect("the grants");
+        let mut held: Vec<Address> = held.iter().map(|row| row.address).collect();
+        held.sort_unstable();
+        held
+    };
+    let lost = store.acquire("k", "p1", 10, 0).expect("a lease").fence;
+    let held = store
+        .acquire("k", "p2", LATEST_MOMENT, 10)
+        .expect("the lease taken over")
+        .fence;
+    let under = |fence| Some(HeldLease { key: "k", fence });
+    let (first, second) = (put("s", 1), put("s", 2));
+
+    upload(&SENT);
+    upload(&MADE);
+    let asked = request(b"POST", 1);
+    for (answer, fence) in [(Keeping::Superseded, lost), (Keeping::Kept, held)] {
+        let keeping = store.keep_request_holding(&first, under(fence), &asked, &[SENT]);
+        assert_eq!(keeping.expect("the keep of a request"), answer);
+        let given = if fence == held {
+            vec![SENT]
+        } else {
+            Vec::new()
+        };
+        assert_eq!(holds(&first), given);
+    }
+    let again = store.keep_request_holding(&first, under(held), &request(b"other", 2), &[MADE]);
+    assert_eq!(again.expect("a repeat"), Keeping::Held(asked));
+    assert_eq!(holds(&first), [SENT], "what a repeat names is nobody's");
+
+    for (answer, fence) in [
+        (KeepingResult::Superseded, lost),
+        (KeepingResult::Kept, held),
+    ] {
+        let keeping = store.keep_result(&first, under(fence), b"made", &[MADE]);
+        assert_eq!(keeping.expect("the keep of a result"), answer);
+    }
+    let again = store.keep_result(&first, under(held), b"other", &[NEVER]);
+    assert_eq!(
+        again.expect("a repeat"),
+        KeepingResult::Held(b"made".to_vec())
+    );
+    assert_eq!(holds(&first), [SENT, MADE]);
+    let gone = store.keep_result(&second, under(held), b"gone", &[NEVER]);
+    assert!(gone.is_err(), "a blob the store does not keep");
+    assert_eq!(result_of(&store, &second), None, "refused whole");
+    let gone = store.keep_request_holding(&second, under(held), &request(b"POST", 1), &[NEVER]);
+    assert!(gone.is_err(), "a blob the store does not keep");
+    assert_eq!(kept(&store, &second.into()), None, "refused whole");
+
+    let keeping = store.keep_result(&second, under(held), b"second", &[MADE]);
+    assert_eq!(keeping.expect("the second's"), KeepingResult::Kept);
+    let_go();
+    let version = store
+        .write(
+            "k",
+            &Write {
+                over: &[KeptIdentity::of(&first.into())],
+                ..Write::put(b"past the first", None, 0, held)
+            },
+        )
+        .expect("the write past the first")
+        .version;
+    assert_eq!(result_of(&store, &first), None);
+    assert_eq!(kept(&store, &first.into()), None);
+    assert_eq!(holds(&first), [] as [Address; 0]);
+    assert_eq!(holds(&second), [MADE], "the second goes on");
+    while store.sweep_blobs(10, 9).expect("a sweep") {}
+    let left = store.blobs_after(None, 9).expect("the blobs");
+    assert_eq!(
+        left.iter().map(|row| row.address).collect::<Vec<_>>(),
+        [MADE],
+        "what nobody holds is collected"
+    );
+
+    let elsewhere = put("another", 1);
+    let keeping = store.keep_result(&elsewhere, None, b"another's", &[MADE]);
+    assert_eq!(keeping.expect("another session's"), KeepingResult::Kept);
+    store
+        .write(
+            "k",
+            &Write {
+                sessions: &["s"],
+                ..Write::delete(version, held)
+            },
+        )
+        .expect("the removal");
+    assert_eq!(result_of(&store, &second), None);
+    assert_eq!(holds(&second), [] as [Address; 0]);
+    assert_eq!(holds(&elsewhere), [MADE], "another session's");
 }
 
 /// What one handle kept, another reads.

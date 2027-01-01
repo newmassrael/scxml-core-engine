@@ -15,6 +15,10 @@
 //!   the store's identity, the position, and the names of a machine, a seam and an operation, which
 //!   the deployment's documents give and no value of a session is. Its value is the record of the
 //!   payload `[request]`, sealed for the same store and the whole identity ([`fact_entry`]).
+//! - The result of an invocation that made a blob (ADR 0153, "What ADR 0150 must change") is sealed
+//!   as its request is, for the store [`STORE_INVOCATION_RESULTS`], so neither opens for the other;
+//!   the blobs either names are given to the wrapped store by their entries, which holds them under
+//!   the id of the identity it keeps them by.
 //! - The lease a request is kept under is named to the wrapped store by its key's entry, under which
 //!   that store holds it, and an operation a write is done with by the identity its request is kept
 //!   under there.
@@ -29,8 +33,8 @@ use sce_forge_runtime::cbor::{
     read_bytes, read_text, write_array_head, write_bytes, write_text, write_uint,
 };
 use sce_rust_session_store::{
-    ExchangeStore, FactIdentity, Failure, HeldLease, Identity, Keeping, KeptIdentity, KeptRequest,
-    OperationIdentity,
+    Address, ExchangeStore, FactIdentity, Failure, HeldLease, Identity, Keeping, KeepingResult,
+    KeptIdentity, KeptRequest, OperationIdentity,
 };
 use zeroize::Zeroizing;
 
@@ -39,11 +43,13 @@ use crate::cose::put;
 
 /// The name the requests of an `ExchangeStore` are sealed for.
 pub const STORE_EXCHANGE_REQUESTS: &str = "exchange_requests";
+/// The name the results of its invocations are sealed for.
+pub const STORE_INVOCATION_RESULTS: &str = "invocation_results";
 
 /// How many requests one page of a pass over the wrapped store lists.
 const PAGE: usize = 256;
 
-/// The payload of the request `request` kept under `identity`.
+/// The payload of `request`, a request or a result, kept under `identity`.
 fn payload(identity: &Identity<'_>, request: &[u8]) -> Zeroizing<Vec<u8>> {
     encoded(
         identity.session.len() + identity.invoke.len() + request.len() + 27,
@@ -56,7 +62,7 @@ fn payload(identity: &Identity<'_>, request: &[u8]) -> Zeroizing<Vec<u8>> {
     )
 }
 
-/// The session, the invoke and the request a request's payload holds.
+/// The session, the invoke and the request or the result a payload holds.
 fn request_of(plaintext: &[u8]) -> Result<(String, String, Vec<u8>), SealError> {
     decoded(plaintext, |c| {
         expect_items(c, 3)?;
@@ -122,6 +128,37 @@ fn sealed_for(indexed: &OperationIdentity<'_>) -> Vec<u8> {
 }
 
 impl<S> Sealed<S> {
+    /// The result the record `record` kept under `identity` holds, whose identity the wrapped store
+    /// keeps as `indexed`; refused when it was sealed for another identity.
+    fn open_result(
+        &self,
+        identity: &Identity<'_>,
+        indexed: &Identity<'_>,
+        record: &[u8],
+    ) -> Result<Vec<u8>, Failure> {
+        let plaintext = self.open(STORE_INVOCATION_RESULTS, &entry_of(indexed), record)?;
+        let (session, invoke, result) = request_of(&plaintext)?;
+        if session != identity.session || invoke != identity.invoke {
+            return Err(SealError::Refused.into());
+        }
+        Ok(result)
+    }
+
+    /// The record of `result` kept under `identity`, whose identity the wrapped store keeps as
+    /// `indexed`.
+    fn seal_result(
+        &self,
+        identity: &Identity<'_>,
+        indexed: &Identity<'_>,
+        result: &[u8],
+    ) -> Result<Vec<u8>, Failure> {
+        self.seal(
+            STORE_INVOCATION_RESULTS,
+            &entry_of(indexed),
+            &payload(identity, result),
+        )
+    }
+
     /// The identity the wrapped store keeps `identity`'s request under.
     pub(super) fn indexed_operation(&self, identity: &OperationIdentity<'_>) -> KeptIdentity {
         match identity {
@@ -170,6 +207,67 @@ impl<S> Sealed<S> {
 }
 
 impl<S: ExchangeStore> Sealed<S> {
+    /// Every result the wrapped store holds, opened, by its identity.
+    fn opened_results(&self) -> Result<BTreeMap<KeptIdentity, Vec<u8>>, Failure> {
+        let mut results = BTreeMap::new();
+        self.each_result(|indexed, held| {
+            let plaintext = self.open(STORE_INVOCATION_RESULTS, &entry_of(indexed), held)?;
+            let (session, invoke, result) = request_of(&plaintext)?;
+            let identity = Identity {
+                session: &session,
+                incarnation: indexed.incarnation,
+                invoke: &invoke,
+                start: indexed.start,
+            };
+            if self.indexed_identity(&identity).identity() != *indexed {
+                return Err(SealError::Refused.into());
+            }
+            results.insert(
+                KeptIdentity::of(&OperationIdentity::Invocation(identity)),
+                result,
+            );
+            Ok(())
+        })?;
+        Ok(results)
+    }
+
+    /// Call `each` with every result the wrapped store holds and the identity it keeps it under.
+    fn each_result(
+        &self,
+        mut each: impl FnMut(&Identity<'_>, &[u8]) -> Result<(), Failure>,
+    ) -> Result<(), Failure> {
+        let mut after: Option<KeptIdentity> = None;
+        loop {
+            let page = self.inner.results_after(after.as_ref(), PAGE)?;
+            let Some((last, _)) = page.last() else {
+                return Ok(());
+            };
+            after = Some(last.clone());
+            for (indexed, held) in &page {
+                if let OperationIdentity::Invocation(indexed) = indexed.identity() {
+                    each(&indexed, held)?;
+                }
+            }
+        }
+    }
+
+    /// Write every result sealed under a key other than the active one again under the active one,
+    /// as [`Self::reseal_requests`] does the requests.
+    pub fn reseal_results(&self) -> Result<Resealed, Failure> {
+        let mut resealed = Resealed::default();
+        self.each_result(|indexed, held| {
+            match self.reseal_record(STORE_INVOCATION_RESULTS, &entry_of(indexed), held)? {
+                Reseal::Current => {}
+                Reseal::Refused => resealed.refused += 1,
+                Reseal::Record(record) => {
+                    resealed.count(self.inner.reseal_result(indexed, held, &record)?);
+                }
+            }
+            Ok(())
+        })?;
+        Ok(resealed)
+    }
+
     /// Every request the wrapped store holds, opened, by its identity.
     fn opened_requests(&self) -> Result<BTreeMap<KeptIdentity, KeptRequest>, Failure> {
         let mut requests = BTreeMap::new();
@@ -281,6 +379,103 @@ impl<S: ExchangeStore> ExchangeStore for Sealed<S> {
                 kept_ms: held.kept_ms,
             })),
         }
+    }
+
+    fn keep_request_holding(
+        &self,
+        identity: &Identity<'_>,
+        under: Option<HeldLease<'_>>,
+        request: &KeptRequest,
+        blobs: &[Address],
+    ) -> Result<Keeping, Failure> {
+        let operation = OperationIdentity::Invocation(*identity);
+        let indexed = self.indexed_identity(identity);
+        let indexed = indexed.identity();
+        let entry = under.map(|lease| (self.digest_of(lease.key), lease.fence));
+        let under = entry
+            .as_ref()
+            .map(|(key, fence)| HeldLease { key, fence: *fence });
+        let of = OperationIdentity::Invocation(indexed);
+        let sealed = KeptRequest {
+            request: self.seal_request(&operation, &of, &request.request)?,
+            kept_ms: request.kept_ms,
+        };
+        let blobs = self.blob_entries(blobs);
+        match self
+            .inner
+            .keep_request_holding(&indexed, under, &sealed, &blobs)?
+        {
+            Keeping::Kept => Ok(Keeping::Kept),
+            Keeping::Superseded => Ok(Keeping::Superseded),
+            Keeping::Held(held) => Ok(Keeping::Held(KeptRequest {
+                request: self.open_request(&operation, &of, &held.request)?,
+                kept_ms: held.kept_ms,
+            })),
+        }
+    }
+
+    fn keep_result(
+        &self,
+        identity: &Identity<'_>,
+        under: Option<HeldLease<'_>>,
+        result: &[u8],
+        blobs: &[Address],
+    ) -> Result<KeepingResult, Failure> {
+        let indexed = self.indexed_identity(identity);
+        let indexed = indexed.identity();
+        let entry = under.map(|lease| (self.digest_of(lease.key), lease.fence));
+        let under = entry
+            .as_ref()
+            .map(|(key, fence)| HeldLease { key, fence: *fence });
+        let sealed = self.seal_result(identity, &indexed, result)?;
+        let blobs = self.blob_entries(blobs);
+        match self.inner.keep_result(&indexed, under, &sealed, &blobs)? {
+            KeepingResult::Kept => Ok(KeepingResult::Kept),
+            KeepingResult::Superseded => Ok(KeepingResult::Superseded),
+            KeepingResult::Held(held) => Ok(KeepingResult::Held(
+                self.open_result(identity, &indexed, &held)?,
+            )),
+        }
+    }
+
+    fn kept_result(&self, identity: &Identity<'_>) -> Result<Option<Vec<u8>>, Failure> {
+        let indexed = self.indexed_identity(identity);
+        let indexed = indexed.identity();
+        self.inner
+            .kept_result(&indexed)?
+            .map(|held| self.open_result(identity, &indexed, &held))
+            .transpose()
+    }
+
+    fn results_after(
+        &self,
+        after: Option<&KeptIdentity>,
+        limit: usize,
+    ) -> Result<Vec<(KeptIdentity, Vec<u8>)>, Failure> {
+        Ok(self
+            .opened_results()?
+            .into_iter()
+            .filter(|(identity, _)| after.is_none_or(|after| identity > after))
+            .take(limit)
+            .collect())
+    }
+
+    fn reseal_result(
+        &self,
+        identity: &Identity<'_>,
+        held: &[u8],
+        result: &[u8],
+    ) -> Result<bool, Failure> {
+        let indexed = self.indexed_identity(identity);
+        let indexed = indexed.identity();
+        let Some(record) = self.inner.kept_result(&indexed)? else {
+            return Ok(false);
+        };
+        if self.open_result(identity, &indexed, &record)? != held {
+            return Ok(false);
+        }
+        let replacement = self.seal_result(identity, &indexed, result)?;
+        self.inner.reseal_result(&indexed, &record, &replacement)
     }
 
     fn kept_request(

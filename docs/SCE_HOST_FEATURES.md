@@ -984,15 +984,15 @@ These are not built, and nothing here stands in for them:
   health checks, and the metrics port (`sce-rust-metrics`). The reference host
   of these features serves such a program's machine as it serves any other:
   - **Its stores.** One SQLite file holds every store a server keeps
-    (`sce_rust_session_store::SqliteStore`, layout 30): the sessions the pools
+    (`sce_rust_session_store::SqliteStore`, layout 31): the sessions the pools
     keep, each machine's through a handle of its own
     (`SqliteStore::of_machine`), the event journal their sessions say facts
     into and the pools that follow it read (section 16), and the host's
     key-value store (section 3), key ring (section 13), credentials (section
-    14), audit log (section 15), and kept requests and outbound credentials of
-    exchanges (section 5); `SqliteStore` is a `SessionStore`, a `KvStore`, a
+    14), audit log (section 15), and kept requests and results and outbound credentials of
+    exchanges (section 5), and the blobs its sessions hold; `SqliteStore` is a `SessionStore`, a `KvStore`, a
     `KeyStore`, a `CredentialStore`, an `AuditStore`, a `JournalStore`, an
-    `ExchangeStore` and an `OutboundCredentialStore`. A server keeps it
+    `ExchangeStore`, an `OutboundCredentialStore` and a `BlobStore`. A server keeps it
     sealed at rest: `Sealed<S>` (`sce_rust_crypto::sealed`,
     docs/SCE_SEALED_RECORD.md) implements each of those contracts over the
     file, every value a sealed record and every key its keyed digest, under

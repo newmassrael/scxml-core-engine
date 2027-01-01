@@ -1462,6 +1462,8 @@ mod exchanges_in_memory {
             a_write_that_leaves_an_entry_deletes_its_requests,
             a_write_deletes_the_requests_of_the_operations_it_names,
             a_request_is_kept_only_under_the_lease_held,
+            a_result_is_kept_once_under_its_invocation,
+            what_an_invocation_keeps_holds_the_blobs_it_names,
         ]
     );
 }
@@ -1481,6 +1483,8 @@ mod exchanges_on_sqlite {
             a_write_that_leaves_an_entry_deletes_its_requests,
             a_write_deletes_the_requests_of_the_operations_it_names,
             a_request_is_kept_only_under_the_lease_held,
+            a_result_is_kept_once_under_its_invocation,
+            what_an_invocation_keeps_holds_the_blobs_it_names,
         ]
     );
 }
@@ -1512,6 +1516,14 @@ mod exchanges_sealed {
 
     /// The second start of the same exchange.
     const SECOND: OperationIdentity<'static> = of_alice(2);
+
+    /// The invocation `identity` is of.
+    fn invocation_of(identity: &OperationIdentity<'static>) -> Identity<'static> {
+        match identity {
+            OperationIdentity::Invocation(invocation) => *invocation,
+            OperationIdentity::Fact(_) => panic!("the identity of an invocation"),
+        }
+    }
 
     /// The call the machine `order_out` makes for the entry at `position`.
     const fn carried(position: u64) -> OperationIdentity<'static> {
@@ -1700,6 +1712,59 @@ mod exchanges_sealed {
             rotated.reseal_requests().expect("a second pass").resealed,
             0,
             "nothing is left under the retired key"
+        );
+    }
+
+    #[test]
+    fn a_reseal_pass_moves_every_result_to_the_active_key() {
+        let harness = on_sqlite("exchange-reseal-results");
+        let first = harness.sealed();
+        let results = [
+            (invocation_of(&FIRST), &b"1"[..]),
+            (invocation_of(&SECOND), &b"2"[..]),
+        ];
+        for (of, result) in results {
+            first.keep_result(&of, None, result, &[]).expect("a result");
+        }
+        first
+            .keep_request(&FIRST, None, &request(b"3", 10))
+            .expect("a request under the identity of a result");
+        drop(first);
+        let rotated = Sealed::new(
+            SqliteStore::open(harness.0.database()).expect("the store"),
+            keys_of(ID_2, &[(ID_1, KEY_1), (ID_2, KEY_2)]),
+        );
+        let resealed = rotated.reseal_results().expect("a pass");
+        assert_eq!(
+            (resealed.resealed, resealed.left, resealed.refused),
+            (2, 0, 0)
+        );
+        let kept = rotated
+            .inner()
+            .results_after(None, 10)
+            .expect("the wrapped rows");
+        assert_eq!(kept.len(), results.len());
+        for (_, record) in kept {
+            assert_eq!(record_key_id(&record).expect("a record"), ID_2);
+        }
+        for (of, result) in results {
+            assert_eq!(
+                rotated.kept_result(&of).expect("read back").as_deref(),
+                Some(result)
+            );
+        }
+        assert_eq!(
+            rotated.reseal_results().expect("a second pass").resealed,
+            0,
+            "nothing is left under the retired key"
+        );
+        assert_eq!(
+            rotated
+                .reseal_requests()
+                .expect("the requests' pass")
+                .resealed,
+            1,
+            "a request is moved by the pass of its own"
         );
     }
 }

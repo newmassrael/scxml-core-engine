@@ -18,9 +18,11 @@ use crate::audit::{
 };
 use crate::batch::{Batched, Committed, Decided};
 use crate::blob::{
-    journal_entry, rules as blob_rules, session_envelope, CollectedBlob, HolderKind,
+    invocation, journal_entry, rules as blob_rules, session_envelope, CollectedBlob, HolderKind,
 };
-use crate::exchanges::{ExchangeStore, Keeping, KeptIdentity, KeptRequest, OperationIdentity};
+use crate::exchanges::{
+    ExchangeStore, Keeping, KeepingResult, KeptIdentity, KeptRequest, OperationIdentity,
+};
 use crate::journal::{
     recorded, Actor, AsOf, AsOfCursor, AsOfError, Fact, Journal, JournalEntry, JournalPage,
     JournalStore, Observation, Observed, ObservedStream, PastHorizon, SessionsStream, Stream,
@@ -213,6 +215,8 @@ struct Records {
     /// The request each outbound exchange kept, by its identity (module [`crate::exchanges`]), whose
     /// order is the listing's.
     exchange_requests: BTreeMap<KeptIdentity, KeptRequest>,
+    /// The result each invocation that made a blob kept, in the same order.
+    invocation_results: BTreeMap<KeptIdentity, Vec<u8>>,
     /// The credentials of outbound exchanges, by name (module [`crate::outbound_credentials`]).
     outbound: BTreeMap<String, OutboundCredentialRow>,
     /// The audit log (module [`crate::audit`]): each stream's head, its rows and its
@@ -674,10 +678,17 @@ impl Records {
                 self.drop_tables_of(&named);
                 self.first_results
                     .retain(|(session, ..), _| !write.sessions.contains(&session.as_str()));
-                self.exchange_requests.retain(|kept, _| {
-                    !matches!(kept, KeptIdentity::Invocation { session, .. }
+                let removed = |kept: &KeptIdentity| {
+                    matches!(kept, KeptIdentity::Invocation { session, .. }
                         if write.sessions.contains(&session.as_str()))
-                });
+                };
+                self.exchange_requests.retain(|kept, _| !removed(kept));
+                self.invocation_results.retain(|kept, _| !removed(kept));
+                for &session in write.sessions {
+                    let (from, to) = blob_rules::invocations_of(session);
+                    self.blobs
+                        .put_down_between(HolderKind::Invocation, &from, &to);
+                }
                 self.audit_identities
                     .retain(|(session, ..), _| !write.sessions.contains(&session.as_str()));
                 0
@@ -696,6 +707,11 @@ impl Records {
         }
         for operation in write.over {
             self.exchange_requests.remove(operation);
+            self.invocation_results.remove(operation);
+            if let OperationIdentity::Invocation(identity) = operation.identity() {
+                self.blobs
+                    .put_down(HolderKind::Invocation, &invocation(&identity));
+            }
         }
         let appended = self.append(machine, write.outbox, write.now_ms);
         for (observation, each) in observed.iter().zip(write.observed) {
@@ -955,6 +971,17 @@ impl Records {
             read: fact.read.to_vec(),
             data: fact.data.at(position)?.into_owned(),
         })
+    }
+
+    /// Give the invocation `identity` its grants of `blobs`, which something kept under it names, or
+    /// refuse, giving none, where the store keeps no blob at one.
+    fn carry_kept(&mut self, identity: &Identity<'_>, blobs: &[Address]) -> Result<(), Failure> {
+        if blobs.iter().any(|address| !self.blobs.keeps(address)) {
+            return Err(Failure::refused(CollectedBlob));
+        }
+        self.blobs
+            .carry(HolderKind::Invocation, &invocation(identity), blobs);
+        Ok(())
     }
 
     /// Give the entry of the journal at `position` its grants of `blobs`.
@@ -1475,6 +1502,15 @@ impl MemoryStore {
     /// The session of this handle's machine that `key` names.
     fn session(&self, key: &str) -> Session {
         session(&self.machine, key)
+    }
+
+    /// Whether something may be kept in `records` for a start made under the lease `under`, or under
+    /// none.
+    fn admits_keep(&self, records: &Records, under: Option<HeldLease<'_>>) -> bool {
+        under.is_none_or(|lease| {
+            let holding = records.leases.get(&self.session(lease.key));
+            rules::admits_keep(holding, lease.fence)
+        })
     }
 
     /// The records, whatever a thread that panicked while it held them left: nothing, since every
@@ -2244,11 +2280,8 @@ impl ExchangeStore for MemoryStore {
         request: &KeptRequest,
     ) -> Result<Keeping, Failure> {
         let mut records = self.records();
-        if let Some(lease) = under {
-            let holding = records.leases.get(&self.session(lease.key));
-            if !rules::admits_keep(holding, lease.fence) {
-                return Ok(Keeping::Superseded);
-            }
+        if !self.admits_keep(&records, under) {
+            return Ok(Keeping::Superseded);
         }
         Ok(
             match records.exchange_requests.entry(KeptIdentity::of(identity)) {
@@ -2259,6 +2292,83 @@ impl ExchangeStore for MemoryStore {
                 }
             },
         )
+    }
+
+    fn keep_request_holding(
+        &self,
+        identity: &Identity<'_>,
+        under: Option<HeldLease<'_>>,
+        request: &KeptRequest,
+        blobs: &[Address],
+    ) -> Result<Keeping, Failure> {
+        let mut records = self.records();
+        if !self.admits_keep(&records, under) {
+            return Ok(Keeping::Superseded);
+        }
+        let named = KeptIdentity::of(&OperationIdentity::Invocation(*identity));
+        if let Some(held) = records.exchange_requests.get(&named) {
+            return Ok(Keeping::Held(held.clone()));
+        }
+        records.carry_kept(identity, blobs)?;
+        records.exchange_requests.insert(named, request.clone());
+        Ok(Keeping::Kept)
+    }
+
+    fn keep_result(
+        &self,
+        identity: &Identity<'_>,
+        under: Option<HeldLease<'_>>,
+        result: &[u8],
+        blobs: &[Address],
+    ) -> Result<KeepingResult, Failure> {
+        let mut records = self.records();
+        if !self.admits_keep(&records, under) {
+            return Ok(KeepingResult::Superseded);
+        }
+        let named = KeptIdentity::of(&OperationIdentity::Invocation(*identity));
+        if let Some(held) = records.invocation_results.get(&named) {
+            return Ok(KeepingResult::Held(held.clone()));
+        }
+        records.carry_kept(identity, blobs)?;
+        records.invocation_results.insert(named, result.to_vec());
+        Ok(KeepingResult::Kept)
+    }
+
+    fn kept_result(&self, identity: &Identity<'_>) -> Result<Option<Vec<u8>>, Failure> {
+        let named = KeptIdentity::of(&OperationIdentity::Invocation(*identity));
+        Ok(self.records().invocation_results.get(&named).cloned())
+    }
+
+    fn results_after(
+        &self,
+        after: Option<&KeptIdentity>,
+        limit: usize,
+    ) -> Result<Vec<(KeptIdentity, Vec<u8>)>, Failure> {
+        let from = after.map_or(Bound::Unbounded, Bound::Excluded);
+        Ok(self
+            .records()
+            .invocation_results
+            .range::<KeptIdentity, _>((from, Bound::Unbounded))
+            .take(limit)
+            .map(|(kept, result)| (kept.clone(), result.clone()))
+            .collect())
+    }
+
+    fn reseal_result(
+        &self,
+        identity: &Identity<'_>,
+        held: &[u8],
+        result: &[u8],
+    ) -> Result<bool, Failure> {
+        let named = KeptIdentity::of(&OperationIdentity::Invocation(*identity));
+        let mut records = self.records();
+        Ok(match records.invocation_results.get_mut(&named) {
+            Some(kept) if kept == held => {
+                *kept = result.to_vec();
+                true
+            }
+            _ => false,
+        })
     }
 
     fn kept_request(

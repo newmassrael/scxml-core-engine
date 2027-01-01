@@ -24,8 +24,8 @@ use std::fmt;
 use sce_forge_runtime::cbor::{write_array_head, write_bytes, write_text, write_uint};
 use sce_forge_runtime::codec::VecSink;
 use sce_rust_session_store::blob::{
-    BlobHandles, Chunk, ChunkPlace, Finishing, Grant, GrantChange, Holder, HolderKind, CHUNK_BYTES,
-    MAX_BYTES,
+    named_by, BlobHandles, Chunk, ChunkPlace, Finishing, Grant, GrantChange, Holder, HolderKind,
+    CHUNK_BYTES, MAX_BYTES,
 };
 use sce_rust_session_store::{Actor, Address, BlobForm, BlobStore, BlobUsage, Failure, HeldBlob};
 use sha2::{Digest as _, Sha256};
@@ -93,7 +93,8 @@ impl BlobHandles for HandleKey {
 /// has a default.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Leases {
-    /// An upload, from its start and again from each chunk.
+    /// An upload, from its start and again from each chunk; and the grant of one a host made for
+    /// another ([`HolderKind::Upload`]), from when it is a blob until what is to hold it is written.
     pub upload_ms: u64,
     /// The grant of a client, from when it is given and again from when it is given again.
     pub grant_ms: u64,
@@ -101,14 +102,14 @@ pub struct Leases {
 
 impl Leases {
     /// When a grant given to a holder of `kind` at `now_ms` ends by itself. Every grant but a
-    /// client's ends with what holds it, in the write that ends that.
+    /// client's and an upload's ends with what holds it, in the write that ends that.
     fn grant_until(&self, kind: HolderKind, now_ms: u64) -> Option<u64> {
         match kind {
             HolderKind::Client => Some(now_ms.saturating_add(self.grant_ms)),
+            HolderKind::Upload => Some(now_ms.saturating_add(self.upload_ms)),
             HolderKind::Session
             | HolderKind::Invocation
             | HolderKind::JournalEntry
-            | HolderKind::Upload
             | HolderKind::Adapter
             | HolderKind::OutboxEnvelope
             | HolderKind::SessionEnvelope
@@ -230,9 +231,14 @@ impl<S: BlobStore> Blobs<S> {
         &self.store
     }
 
-    /// The handle `holder` has, or would have, for the blob of `address`.
+    /// The handle `holder` has, or would have, for the blob of `address`: for one the store names
+    /// ([`HolderKind::is_the_stores`]), the store's own.
     pub fn handle(&self, holder: Holder<'_>, address: &Address) -> String {
-        self.key.handle(holder, address)
+        if holder.kind.is_the_stores() {
+            named_by(address)
+        } else {
+            self.key.handle(holder, address)
+        }
     }
 
     /// Begin an upload for `holder` of at most `bound` bytes, and never more than [`MAX_BYTES`].
@@ -739,15 +745,21 @@ mod tests {
         assert_eq!(merkle_root(&[a, b, c]), hash(&[&[0x01], &pair, &leaf_c]));
     }
 
-    /// Only a client's grant ends by itself. Red if a journal entry's file is gone with a lease.
+    /// The grant of a client ends by itself, and that of an upload nobody took over. Red if a
+    /// session's file is gone with a lease, or a host that stopped after an upload leaves it held for
+    /// ever.
     #[test]
-    fn only_a_client_holds_a_blob_by_a_lease() {
+    fn a_client_and_an_upload_hold_a_blob_by_a_lease() {
         let leases = Leases {
             upload_ms: 1,
             grant_ms: 10,
         };
         for kind in HolderKind::ALL {
-            let until = (kind == HolderKind::Client).then_some(15);
+            let until = match kind {
+                HolderKind::Client => Some(15),
+                HolderKind::Upload => Some(6),
+                _ => None,
+            };
             assert_eq!(leases.grant_until(kind, 5), until, "{kind:?}");
         }
     }

@@ -19,6 +19,8 @@
 //!   the two entries and the blob's. A grant the wrapped store gives itself, to what it keeps under
 //!   numbers of its own (`HolderKind::is_the_stores`), has no record: its holder is the wrapped
 //!   store's, its handle the blob's entry, and what the holder names is in the holder's own record.
+//!   An invocation's is the id of the identity the wrapped store keeps, whose texts are entries: a
+//!   holder is asked for by its own, and a listing of the grants answers the wrapped store's.
 //! - In the clear: the sizes and the counts, the kinds of holders, whether a chunk is the last, the
 //!   leases and the marks.
 //!
@@ -30,11 +32,12 @@ use sce_forge_runtime::cbor::{
 };
 use sce_forge_runtime::codec::{CodecError, SceCursor};
 use sce_rust_session_store::blob::{
-    address_named, named_by, Chunk, ChunkDigest, ChunkPlace, Finishing, Grant, GrantChange,
-    GrantPlace, GrantRow, Holder, HolderKind,
+    address_named, invocation, invocation_named, named_by, Chunk, ChunkDigest, ChunkPlace,
+    Finishing, Grant, GrantChange, GrantPlace, GrantRow, Holder, HolderKind,
 };
 use sce_rust_session_store::{
     moment, Actor, ActorName, Address, BlobForm, BlobRow, BlobStore, BlobUsage, Failure, HeldBlob,
+    KeptIdentity, OperationIdentity,
 };
 use zeroize::Zeroizing;
 
@@ -284,10 +287,18 @@ impl<S> Sealed<S> {
 
     /// What `holder` is kept as.
     fn holder_entry(&self, holder: Holder<'_>) -> String {
-        if holder.kind.is_the_stores() {
-            holder.id.to_string()
-        } else {
-            self.digest_of(holder.id)
+        if !holder.kind.is_the_stores() {
+            return self.digest_of(holder.id);
+        }
+        let named = match holder.kind {
+            HolderKind::Invocation => invocation_named(holder.id),
+            _ => None,
+        };
+        match named.as_ref().map(KeptIdentity::identity) {
+            Some(OperationIdentity::Invocation(identity)) => {
+                invocation(&self.indexed_identity(&identity).identity())
+            }
+            Some(OperationIdentity::Fact(_)) | None => holder.id.to_string(),
         }
     }
 
@@ -793,7 +804,15 @@ impl<S: BlobStore> BlobStore for Sealed<S> {
         after: Option<&GrantPlace>,
         limit: usize,
     ) -> Result<Vec<GrantRow>, Failure> {
-        let after = after.map(|place| self.grant_entry(holder(place), &place.handle));
+        let after = after.map(|place| GrantPlace {
+            // A listing answers a holder the store names as the store does.
+            holder: if place.kind.is_the_stores() {
+                place.holder.clone()
+            } else {
+                self.holder_entry(holder(place))
+            },
+            ..self.grant_entry(holder(place), &place.handle)
+        });
         let rows = self.inner.blob_grants_after(after.as_ref(), limit)?;
         rows.into_iter().map(|row| self.opened_grant(row)).collect()
     }

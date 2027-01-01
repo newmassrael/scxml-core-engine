@@ -45,12 +45,14 @@ const LAYOUT_1_WITH_A_SESSION: &str = "
 ";
 
 /// The layout this build writes, which a file of an earlier one is brought to when it is opened.
-const LAYOUT: i64 = 30;
+const LAYOUT: i64 = 31;
 
 /// What each layout brought a file to, undone in a file this build made, the latest layout first:
 /// undoing every one after a layout leaves the file as a build of that layout left it
 /// ([`left_by_layout`]). A layout that is not here is undone with the one before it.
-const UNDONE: [(i64, &str); 24] = [
+const UNDONE: [(i64, &str); 25] = [
+    // The results of invocations that made a blob (ADR 0153, "What ADR 0150 must change").
+    (31, "DROP TABLE invocation_results;"),
     // The blobs (ADR 0153, D2 to D4), in whose grants the blobs of a changelog's rows are kept.
     (
         30,

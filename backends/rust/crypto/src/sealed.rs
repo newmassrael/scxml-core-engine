@@ -17,7 +17,8 @@
 //! incarnation acts for (ADR 0116, D7) sealed for that incarnation and found by the entry of their
 //! key, the queues of store bindings of ADR 0182 (`QueueStore`), whose rows are sealed for
 //! their queue and their position, the requests outbound exchanges keep of ADR 0150, D6
-//! (`ExchangeStore`), each sealed for the identity of its invocation, the credentials they
+//! (`ExchangeStore`), each sealed for the identity of its invocation as the result of one that
+//! made a blob is, the credentials they
 //! present of D5 (`OutboundCredentialStore`), each kept under the entry of its name, the changelogs
 //! of published values of ADR 0152 (`ValueStore`), whose rows are kept under the entries of their
 //! keys with a digest the wrapped store compares, and the subscriptions to them
@@ -40,12 +41,12 @@
 //!   re-seal pass ([`Sealed::reseal_sessions`], [`Sealed::reseal_credentials`],
 //!   [`Sealed::reseal_keys`], [`Sealed::reseal_values`], [`Sealed::reseal_outboxes`],
 //!   [`Sealed::reseal_audit`], [`Sealed::reseal_journal`], [`Sealed::reseal_members`],
-//!   [`Sealed::reseal_queues`], [`Sealed::reseal_requests`],
+//!   [`Sealed::reseal_queues`], [`Sealed::reseal_requests`], [`Sealed::reseal_results`],
 //!   [`Sealed::reseal_outbound_credentials`], [`Sealed::reseal_changelogs`],
 //!   [`Sealed::reseal_subscriptions`], [`Sealed::reseal_blobs`]) writes the rows sealed under any
 //!   other key again through the store's ordinary write: a session's versioned and fenced put, under
 //!   a lease the pass takes; a pin's, a token's, a value's, an outbox envelope's, a note's, an audit
-//!   entry's, a checkpoint signature's, a journal entry's, a queued envelope's, a kept request's, a
+//!   entry's, a checkpoint signature's, a journal entry's, a queued envelope's, a kept request's or result's, a
 //!   credential's secrets', a published row's, a subscription's, a blob's, a chunk's, the grant of a
 //!   blob's or a person's replacement from the bytes it read, every other column kept, an audit
 //!   row's chain, a credential's generation and a published row's version included. Once every pass
@@ -100,7 +101,7 @@ mod values;
 
 pub use audit::{STORE_AUDIT_CHECKPOINTS, STORE_AUDIT_ROWS};
 pub use blobs::{STORE_BLOBS, STORE_BLOB_CHUNKS, STORE_BLOB_DIGESTS, STORE_BLOB_GRANTS};
-pub use exchanges::STORE_EXCHANGE_REQUESTS;
+pub use exchanges::{STORE_EXCHANGE_REQUESTS, STORE_INVOCATION_RESULTS};
 pub use journal::STORE_JOURNAL;
 pub use kv::STORE_KV_VALUES;
 pub use membership::{STORE_ADDRESS_SECRET, STORE_MEMBERS};

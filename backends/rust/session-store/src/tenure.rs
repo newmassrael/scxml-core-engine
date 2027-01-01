@@ -24,7 +24,11 @@
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, RwLock};
 
-use crate::exchanges::{ExchangeStore, Keeping, KeptIdentity, KeptRequest, OperationIdentity};
+use crate::exchanges::{
+    ExchangeStore, Keeping, KeepingResult, KeptIdentity, KeptRequest, OperationIdentity,
+};
+use crate::kv::Identity;
+use crate::values::Address;
 use crate::{Failure, HeldLease};
 
 /// What a tenure knows of an operation its session made in it.
@@ -130,13 +134,69 @@ impl Tenure {
         operation: &OperationIdentity<'_>,
         request: &KeptRequest,
     ) -> Result<Keeping, Failure> {
+        self.keeping(operation, Keeping::Superseded, |lease| {
+            store.keep_request(operation, Some(lease), request)
+        })
+    }
+
+    /// [`Self::keep_request`] of one that names the blobs at `blobs`, as
+    /// [`ExchangeStore::keep_request_holding`] keeps it.
+    pub fn keep_request_holding<S: ExchangeStore + ?Sized>(
+        &self,
+        store: &S,
+        invocation: &Identity<'_>,
+        request: &KeptRequest,
+        blobs: &[Address],
+    ) -> Result<Keeping, Failure> {
+        let operation = OperationIdentity::Invocation(*invocation);
+        self.keeping(&operation, Keeping::Superseded, |lease| {
+            store.keep_request_holding(invocation, Some(lease), request, blobs)
+        })
+    }
+
+    /// The result `store` keeps under `invocation`, as [`ExchangeStore::kept_result`] answers it.
+    pub fn kept_result<S: ExchangeStore + ?Sized>(
+        &self,
+        store: &S,
+        invocation: &Identity<'_>,
+    ) -> Result<Option<Vec<u8>>, Failure> {
+        let kept = store.kept_result(invocation)?;
+        if kept.is_some() {
+            self.keeps(&OperationIdentity::Invocation(*invocation));
+        }
+        Ok(kept)
+    }
+
+    /// Keep `result` under `invocation` in `store`, as [`ExchangeStore::keep_result`] keeps it under
+    /// this tenure's lease; [`KeepingResult::Superseded`] also once the session was removed.
+    pub fn keep_result<S: ExchangeStore + ?Sized>(
+        &self,
+        store: &S,
+        invocation: &Identity<'_>,
+        result: &[u8],
+        blobs: &[Address],
+    ) -> Result<KeepingResult, Failure> {
+        let operation = OperationIdentity::Invocation(*invocation);
+        self.keeping(&operation, KeepingResult::Superseded, |lease| {
+            store.keep_result(invocation, Some(lease), result, blobs)
+        })
+    }
+
+    /// Have `keep` keep something under `operation` and this tenure's lease, or answer `superseded`
+    /// once the session was removed ([`Self::end`]).
+    fn keeping<K>(
+        &self,
+        operation: &OperationIdentity<'_>,
+        superseded: K,
+        keep: impl FnOnce(HeldLease<'_>) -> Result<K, Failure>,
+    ) -> Result<K, Failure> {
         let open = self.open.read().unwrap_or_else(PoisonError::into_inner);
         if !*open {
-            return Ok(Keeping::Superseded);
+            return Ok(superseded);
         }
         // Before the store is asked: one that fails may have kept it all the same.
         self.keeps(operation);
-        store.keep_request(operation, Some(self.lease()), request)
+        keep(self.lease())
     }
 
     /// A store may keep something under `operation`. One whose start was never told ([`Self::begin`])

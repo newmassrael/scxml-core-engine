@@ -182,7 +182,9 @@ pub struct Write<'a> {
     /// state held. A store that keeps the first results of the key-value feature too (module
     /// [`crate::kv`]) deletes every one kept under their identities in the removal's transaction,
     /// and one that keeps an audit log (module [`crate::audit`]) the identities its appends were
-    /// kept under, never a row. A keep takes none.
+    /// kept under, never a row. One that keeps the requests and the results of invocations (module
+    /// [`crate::exchanges`]) deletes theirs, and ends the grants of the blobs they name. A keep takes
+    /// none.
     pub sessions: &'a [&'a str],
     /// The positions of the entries of the journal the session has left (ADR 0243, D6): one it
     /// took a later entry of the same journal after, and, for a write that removes the session, the
@@ -194,7 +196,8 @@ pub struct Write<'a> {
     /// The operations the session is done with (ADR 0150, the amendment of 2026-12-27): each ended,
     /// and the state this write keeps starts it again no more, or the write removes the session. A
     /// store that keeps the requests of outbound exchanges too deletes in the write's transaction
-    /// the one kept under each. Whoever writes names one only once none of its starts may keep a
+    /// the one kept under each, and an invocation's result with the grants of the blobs the two
+    /// name, which end as the write gives the session its own ([`Self::blobs`]). Whoever writes names one only once none of its starts may keep a
     /// request any more ([`crate::Tenure::over`]).
     pub over: &'a [KeptIdentity],
     /// The incarnations the run this write keeps was made under (ADR 0113, D5; module

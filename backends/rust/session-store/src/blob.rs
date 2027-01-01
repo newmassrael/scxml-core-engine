@@ -32,7 +32,8 @@
 //!   of a queue and a row of a changelog are written with the addresses of the blobs they name
 //!   ([`Fact::blobs`], [`Append::blobs`], [`Enqueue::blobs`], [`Row::blobs`]), and the store gives
 //!   the entry a grant of each in the write that keeps it, and ends it in the one that deletes it
-//!   ([`HolderKind::is_the_stores`]). A session's own grants change in the write that keeps its
+//!   ([`HolderKind::is_the_stores`]); so is what an invocation keeps, its request and its result
+//!   ([`crate::exchanges`]). A session's own grants change in the write that keeps its
 //!   state ([`Write::blobs`]). A write that names a blob the store keeps none of is refused whole
 //!   ([`Conflict::Collected`]).
 //! * **The sweep** ([`BlobStore::sweep_blobs`]) deletes the chunks of what nobody holds, then its row.
@@ -56,7 +57,9 @@
 use std::error::Error;
 use std::fmt;
 
+use crate::exchanges::{KeptIdentity, OperationIdentity};
 use crate::journal::{Actor, ActorName};
+use crate::kv::Identity;
 use crate::values::Address;
 use crate::Failure;
 
@@ -73,11 +76,13 @@ pub enum HolderKind {
     Session,
     /// A client of a binding: an instance of an open machine, or a declared client.
     Client,
-    /// An invocation in flight.
+    /// An invocation, until the write that keeps its session past it: what its kept request and its
+    /// kept result name ([`invocation`]).
     Invocation,
     /// An entry of the journal, by its position ([`journal_entry`]).
     JournalEntry,
-    /// An upload a host makes for somebody else.
+    /// What a host makes or reads for somebody else whose grant is not written yet: an upload, or a
+    /// read for a session.
     Upload,
     /// The adapter of an observed stream.
     Adapter,
@@ -138,13 +143,13 @@ impl HolderKind {
     /// ([`StoresHolder`]).
     pub const fn is_the_stores(self) -> bool {
         match self {
-            Self::JournalEntry
+            Self::Invocation
+            | Self::JournalEntry
             | Self::OutboxEnvelope
             | Self::SessionEnvelope
             | Self::ChangelogRow => true,
             Self::Session
             | Self::Client
-            | Self::Invocation
             | Self::Upload
             | Self::Adapter
             | Self::DelayedSend
@@ -181,6 +186,65 @@ pub fn session_envelope(sender: &str, receiver: &str, position: u64) -> String {
         sender.len(),
         receiver.len()
     )
+}
+
+/// What every id of an invocation of `session` begins with, its last character apart: the length
+/// says where the session's name ends, so none of another session's begins so.
+fn invocations_of(session: &str) -> String {
+    format!("{}:{session}", session.len())
+}
+
+/// The id the invocation `identity` holds its grants under, as a holder of
+/// [`HolderKind::Invocation`]: the same for every start a restore makes of it.
+pub fn invocation(identity: &Identity<'_>) -> String {
+    let incarnation: String = identity
+        .kept_incarnation()
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect();
+    format!(
+        "{}:{incarnation}:{}:{}:{}",
+        invocations_of(identity.session),
+        identity.invoke.len(),
+        identity.invoke,
+        identity.start
+    )
+}
+
+/// The identity [`invocation`] wrote as `id`, or `None` for a text it writes for none: what a store
+/// that keeps the parts of an identity as their entries writes the id of.
+pub fn invocation_named(id: &str) -> Option<KeptIdentity> {
+    /// The text `written` begins with its length before, and what follows the colon after it.
+    fn counted(written: &str) -> Option<(&str, &str)> {
+        let (length, rest) = written.split_once(':')?;
+        let (text, rest) = rest.split_at_checked(length.parse().ok()?)?;
+        Some((text, rest.strip_prefix(':')?))
+    }
+    let (session, rest) = counted(id)?;
+    let (incarnation, rest) = rest.split_once(':')?;
+    let (invoke, start) = counted(rest)?;
+    let named = KeptIdentity::Invocation {
+        session: session.to_string(),
+        incarnation: if incarnation.is_empty() {
+            None
+        } else {
+            let mut bytes = [0; 16];
+            if incarnation.len() != 32 || !incarnation.is_ascii() {
+                return None;
+            }
+            for (byte, at) in bytes.iter_mut().zip((0..).step_by(2)) {
+                *byte = u8::from_str_radix(&incarnation[at..at + 2], 16).ok()?;
+            }
+            Some(bytes)
+        },
+        invoke: invoke.to_string(),
+        start: start.parse().ok()?,
+    };
+    // One spelling to an identity: a number with a sign or a zero before it names none.
+    match named.identity() {
+        OperationIdentity::Invocation(identity) if invocation(&identity) == id => Some(named),
+        OperationIdentity::Invocation(_) | OperationIdentity::Fact(_) => None,
+    }
 }
 
 /// What makes the handle a holder asks for a blob by (ADR 0153, D3): the same each time for one
@@ -684,6 +748,13 @@ pub(crate) mod rules {
         (format!("{log}:"), format!("{log};"))
     }
 
+    /// The first and the last id any invocation of `session` may have: `;` is the character after the
+    /// one that ends the session's name.
+    pub(crate) fn invocations_of(session: &str) -> (String, String) {
+        let named = super::invocations_of(session);
+        (format!("{named}:"), format!("{named};"))
+    }
+
     /// Whether what ends at `until_ms` stands at `now_ms`.
     pub(crate) fn stands(until_ms: Option<u64>, now_ms: u64) -> bool {
         until_ms.is_none_or(|until_ms| moment(now_ms) < until_ms)
@@ -712,6 +783,63 @@ mod tests {
         assert_eq!(HolderKind::from_number(12), None);
         assert_eq!(HolderKind::DelayedSend.number(), 8);
         assert_eq!(HolderKind::ChangelogRow.number(), 11);
+    }
+
+    /// Red if two identities write one id, if an id does not read back as the identity it was written
+    /// for, or if the ids of a session's invocations are not those between its first and its last.
+    #[test]
+    fn an_invocation_is_named_by_its_identity() {
+        let of = |session, incarnation, invoke, start| Identity {
+            session,
+            incarnation,
+            invoke,
+            start,
+        };
+        let drawn = [0xA7; 16];
+        let identities = [
+            of("s", None, "put", 1),
+            of("s", None, "put", 2),
+            of("s", Some(&drawn), "put", 1),
+            of("s:3:put", None, "1", 1),
+            of("s:", None, "put", 1),
+            of("", None, "", 0),
+            of("\u{D55C}", None, "3:put:1", 1),
+        ];
+        let mut ids: Vec<String> = identities.iter().map(invocation).collect();
+        for (identity, id) in identities.iter().zip(&ids) {
+            let named = invocation_named(id).expect("an id it wrote");
+            assert_eq!(
+                named,
+                KeptIdentity::of(&OperationIdentity::Invocation(*identity))
+            );
+            let (first, last) = rules::invocations_of(identity.session);
+            let within = identities
+                .iter()
+                .filter(|other| (&first..=&last).contains(&&invocation(other)));
+            assert!(within
+                .clone()
+                .all(|other| other.session == identity.session));
+            assert_eq!(
+                within.count(),
+                identities
+                    .iter()
+                    .filter(|other| other.session == identity.session)
+                    .count()
+            );
+        }
+        ids.sort();
+        ids.dedup();
+        assert_eq!(ids.len(), identities.len());
+        for none in [
+            "",
+            "1:s",
+            "1:s::3:put:01",
+            "1:s::3:put:+1",
+            "1:s:a7:3:put:1",
+            "9:s::3:put:1",
+        ] {
+            assert_eq!(invocation_named(none), None, "{none}");
+        }
     }
 
     /// A grant given again stands until the later of its two ends. Red if the earlier one wins, as
