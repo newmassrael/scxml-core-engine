@@ -163,6 +163,20 @@ pub(super) struct CoreSettings {
     pub(super) person: Option<PersonSettings>,
 }
 
+impl CoreSettings {
+    /// How a transfer of a blob reaches the server (docs/adr/0153, D6).
+    pub(super) fn way(&self) -> Way {
+        Way {
+            url: self.url.clone(),
+            target_uri: self.target_uri.clone(),
+            authorization: self.authorization.clone(),
+            signs: self.signs,
+            verify: self.verify.clone(),
+            instance: self.instance,
+        }
+    }
+}
+
 /// A value of the server the client may subscribe to (docs/adr/0152, D1 and D6): the id of the
 /// publisher's variable it is, and the description of the record of `field.notify.<value>` it is
 /// presented to the machine as (`sce_rust_runtime::record_cbor::decode`). Where its session's
@@ -807,20 +821,12 @@ impl ClientCore {
     /// What a transfer of a blob begun now takes of the client (docs/adr/0153, D6): how it reaches
     /// its server, and where the client stands. It moves nothing of the core.
     pub(super) fn blobs_by(&self) -> (Way, Standing) {
-        let way = Way {
-            url: self.settings.url.clone(),
-            target_uri: self.settings.target_uri.clone(),
-            authorization: self.settings.authorization.clone(),
-            signs: self.settings.signs,
-            verify: self.settings.verify.clone(),
-            instance: self.settings.instance,
-        };
         let membership = self.membership.as_ref();
         let standing = Standing {
             incarnation: membership.and_then(|membership| membership.incarnation),
             fresh: self.fresh_value.clone(),
         };
-        (way, standing)
+        (self.settings.way(), standing)
     }
 
     /// Take `input`, and answer what the shell does now.

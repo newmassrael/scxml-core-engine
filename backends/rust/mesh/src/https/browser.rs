@@ -106,6 +106,10 @@ use crate::reconnect::Backoff;
 use crate::values::holding::Holding;
 use sce_forge_runtime::codec::SceCursor;
 
+mod blobs;
+
+pub use blobs::BrowserTransfer;
+
 /// Why a browser client was not made, or an input was not taken.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum BrowserError {
@@ -234,6 +238,12 @@ impl BrowserClient {
     /// The `keyid` the node's requests are signed under: the thumbprint of its public key.
     pub fn key_id(&self) -> String {
         self.key.key_id().to_string()
+    }
+
+    /// The last value of the freshness step the server gave, which a transfer of a blob signs
+    /// ([`BrowserTransfer::begin`]).
+    pub fn fresh(&self) -> Option<String> {
+        self.core.blobs_by().1.fresh
     }
 
     /// The page carries out what it is asked from now on: the first poll is made at once.
