@@ -1,0 +1,247 @@
+// SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial
+// SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael
+
+//! The suite image (docs/adr/0242, D3; docs/SCE_SUITE_IMAGE.md): a component's
+//! rows are the rows of `DocumentTables::of`, its bytes are a function of it,
+//! and bytes that are not an image are refused.
+
+use std::path::{Path, PathBuf};
+
+use sce_build::document_tables::{DocumentTables, StateKind, TargetRef};
+use sce_build::generator::Language;
+use sce_build::model::SCXMLModel;
+use sce_build::suite_image::{
+    ImageComponent, ImageError, Provenance, SuiteImage, ABSENT, SECOND_BIT, SUITE_IMAGE_STATUS,
+    TARGET_NONE, TOP_BIT,
+};
+
+fn profile_dir() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/test_profile")
+}
+
+/// Every test component under `dir` the C++ lane lowers, with its name.
+fn components(dir: &Path, found: &mut Vec<(String, SCXMLModel)>) {
+    let mut entries: Vec<PathBuf> = std::fs::read_dir(dir)
+        .expect("fixtures")
+        .map(|entry| entry.expect("entry").path())
+        .collect();
+    entries.sort();
+    for path in entries {
+        if path.is_dir() {
+            components(&path, found);
+            continue;
+        }
+        if path
+            .extension()
+            .is_none_or(|extension| extension != "scxml")
+        {
+            continue;
+        }
+        let text = std::fs::read_to_string(&path).expect("fixture");
+        let name = path
+            .file_stem()
+            .expect("stem")
+            .to_string_lossy()
+            .into_owned();
+        if name.starts_with("refused_") || !text.contains("sce:kind=\"test-component\"") {
+            continue;
+        }
+        let mut parser = sce_build::statechart_parser(&[], None);
+        let model = parser
+            .parse_file(path.to_str().expect("path"))
+            .unwrap_or_else(|error| panic!("{}: {error}", path.display()));
+        if let Ok(lowered) = sce_build::test_component::snapshot::lower(&model, Language::Cpp) {
+            found.push((name, lowered));
+        }
+    }
+}
+
+fn lowered_components() -> Vec<(String, SCXMLModel)> {
+    let mut found = Vec::new();
+    components(&profile_dir(), &mut found);
+    assert!(
+        found.len() >= 10,
+        "only {} components were lowered",
+        found.len()
+    );
+    found
+}
+
+fn image_of(found: &[(String, SCXMLModel)]) -> SuiteImage {
+    SuiteImage {
+        provenance: Provenance {
+            generator: "g".repeat(64),
+            documents: "d".repeat(64),
+        },
+        components: found
+            .iter()
+            .map(|(name, model)| {
+                ImageComponent::of(name, model).unwrap_or_else(|error| panic!("{name}: {error}"))
+            })
+            .collect(),
+    }
+}
+
+fn targets_of(component: &ImageComponent, word: u16) -> Vec<TargetRef> {
+    let decode = |word: u16| {
+        if word & TOP_BIT != 0 {
+            TargetRef::History(word & !TOP_BIT)
+        } else {
+            TargetRef::State(word)
+        }
+    };
+    if word == TARGET_NONE {
+        Vec::new()
+    } else if word & SECOND_BIT != 0 && word & TOP_BIT == 0 {
+        let at = usize::from(word & !SECOND_BIT);
+        let count = usize::from(component.pool[at]);
+        component.pool[at + 1..at + 1 + count]
+            .iter()
+            .map(|&entry| decode(entry))
+            .collect()
+    } else {
+        vec![decode(word)]
+    }
+}
+
+/// The rows read back from the bytes are the rows of the tables, and each
+/// transition is enabled by the events the selection answers.
+#[test]
+fn the_rows_of_an_image_are_the_rows_of_the_tables() {
+    let found = lowered_components();
+    let bytes = image_of(&found).to_bytes().expect("bytes");
+    let read = SuiteImage::from_bytes(&bytes).expect("read");
+    assert_eq!(read.components.len(), found.len());
+
+    for ((name, model), component) in found.iter().zip(&read.components) {
+        let tables = DocumentTables::of(model).expect("tables");
+        assert_eq!(&component.name, name);
+        assert_eq!(component.initial, tables.initial, "{name}");
+        assert_eq!(component.bounds, tables.bounds, "{name}");
+
+        assert_eq!(component.states.len(), tables.states.len(), "{name}");
+        for (row, state) in component.states.iter().zip(&tables.states) {
+            assert_eq!(row.name, state.id, "{name}");
+            assert_eq!(row.parent, state.parent.unwrap_or(ABSENT), "{name}");
+            assert_eq!(row.last_descendant, state.last_descendant, "{name}");
+            let kind = match row.kind_initial >> 14 {
+                0 => StateKind::Atomic,
+                1 => StateKind::Compound,
+                2 => StateKind::Parallel,
+                _ => StateKind::Final,
+            };
+            assert_eq!(kind, state.kind, "{name}");
+            let initial = row.kind_initial & ABSENT;
+            assert_eq!(initial, state.initial.unwrap_or(ABSENT), "{name}");
+        }
+        assert_eq!(component.histories.len(), tables.histories.len(), "{name}");
+        for (row, history) in component.histories.iter().zip(&tables.histories) {
+            assert_eq!(row.deep_parent & !TOP_BIT, history.parent, "{name}");
+            assert_eq!(row.deep_parent & TOP_BIT != 0, history.deep, "{name}");
+            assert_eq!(row.default_transition, history.default, "{name}");
+        }
+        assert_eq!(
+            component.transitions.len(),
+            tables.transitions.len(),
+            "{name}"
+        );
+        for (row, transition) in component.transitions.iter().zip(&tables.transitions) {
+            let source = row.flags_source & ABSENT;
+            assert_eq!(source, transition.source.unwrap_or(ABSENT), "{name}");
+            assert_eq!(row.flags_source & TOP_BIT != 0, transition.internal);
+            assert_eq!(row.flags_source & SECOND_BIT != 0, transition.has_content);
+            assert_eq!(
+                targets_of(component, row.targets),
+                tables.targets[transition.targets.range()],
+                "{name}"
+            );
+        }
+
+        let events: Vec<&str> = model.events.iter().map(String::as_str).collect();
+        assert_eq!(component.events, events, "{name}");
+        let selection = tables.selection(model, &events).expect("selection");
+        assert_eq!(component.selection.first_written, selection.first_written);
+        let null = events.len() as u16;
+        for (&at, numbers) in component.selection.triggers.iter().zip(&selection.triggers) {
+            let listed: Vec<u16> = if at == ABSENT {
+                Vec::new()
+            } else {
+                let at = usize::from(at);
+                let count = usize::from(component.selection.trigger_events[at]);
+                component.selection.trigger_events[at + 1..at + 1 + count].to_vec()
+            };
+            let mut expected: Vec<u16> = numbers
+                .iter()
+                .map(|&event| if event == null { 0 } else { event + 1 })
+                .collect();
+            expected.sort_unstable();
+            assert_eq!(listed, expected, "{name}");
+        }
+    }
+}
+
+/// Two emissions of the same components are the same bytes, and reading an
+/// image and writing it again gives it back.
+#[test]
+fn an_image_is_a_function_of_what_it_holds() {
+    let found = lowered_components();
+    let first = image_of(&found).to_bytes().expect("bytes");
+    let again = image_of(&found).to_bytes().expect("bytes");
+    assert_eq!(first, again);
+    let reread = SuiteImage::from_bytes(&first).expect("read");
+    assert_eq!(reread.to_bytes().expect("bytes"), first);
+}
+
+/// An image cut short anywhere, and one of another version or with a byte past
+/// its end, is refused and not read in part.
+#[test]
+fn bytes_that_are_not_an_image_are_refused() {
+    let found = lowered_components();
+    let bytes = image_of(&found[..1]).to_bytes().expect("bytes");
+    for length in 0..bytes.len() {
+        assert!(
+            matches!(
+                SuiteImage::from_bytes(&bytes[..length]),
+                Err(ImageError::Malformed(_))
+            ),
+            "a prefix of {length} bytes was read"
+        );
+    }
+    let mut longer = bytes.clone();
+    longer.push(0);
+    assert!(SuiteImage::from_bytes(&longer).is_err());
+    let mut another_version = bytes.clone();
+    another_version[8] = 2;
+    assert!(SuiteImage::from_bytes(&another_version).is_err());
+    let mut another_magic = bytes;
+    another_magic[0] = b'X';
+    assert!(SuiteImage::from_bytes(&another_magic).is_err());
+}
+
+/// A row that names a state the component has not is refused.
+#[test]
+fn a_row_that_names_what_is_not_there_is_refused() {
+    let found = lowered_components();
+    let mut image = image_of(&found[..1]);
+    image.components[0].states[0].last_descendant = 0x3000;
+    let bytes = image.to_bytes().expect("bytes");
+    assert!(matches!(
+        SuiteImage::from_bytes(&bytes),
+        Err(ImageError::Malformed(_))
+    ));
+}
+
+/// The status the document states is the status the producer states
+/// (SCE_WIRE_CONTRACTS.md).
+#[test]
+fn the_document_states_the_status_of_the_surface() {
+    let document = std::fs::read_to_string(
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../docs/SCE_SUITE_IMAGE.md"),
+    )
+    .expect("the document of the layout");
+    let stated = document
+        .lines()
+        .find_map(|line| line.strip_prefix("x-sce-schema-status:"))
+        .expect("a status line");
+    assert_eq!(stated.trim(), SUITE_IMAGE_STATUS);
+}

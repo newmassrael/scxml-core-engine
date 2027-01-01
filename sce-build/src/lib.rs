@@ -412,6 +412,9 @@ pub mod std_imports;
 // An author's JSON read the way they meant it: an object that writes a key
 // twice is refused, not resolved to the last. See [`strict_json::from_str`].
 pub mod strict_json;
+// The binary image a test suite's documents are read into (docs/adr/0242, D3):
+// its layout, writer and reader.
+pub mod suite_image;
 // What a build target has of read-modify-write atomics, from its triple: the width a deploy's
 // `devices.<d>.target` says, so that a width typed beside it (`platform.atomic_rmw_width`) is a
 // statement to check and not a second place the fact is kept.

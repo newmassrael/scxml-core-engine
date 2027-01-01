@@ -382,6 +382,7 @@ modules = [
     "forge::tensor_graph::lowering",
     "lift_validation",
     "name_table",
+    "suite_image",
     "variant_dialect",
     "variant_merge",
 ]

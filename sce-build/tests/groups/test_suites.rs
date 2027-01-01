@@ -8,6 +8,8 @@ mod common;
 
 #[path = "../a_c11_test_vector_row_reports_through_the_log_seam.rs"]
 mod a_c11_test_vector_row_reports_through_the_log_seam;
+#[path = "../a_suite_image_holds_the_rows_of_the_tables.rs"]
+mod a_suite_image_holds_the_rows_of_the_tables;
 #[path = "../a_test_component_is_generated_in_c11.rs"]
 mod a_test_component_is_generated_in_c11;
 #[path = "../a_test_component_is_generated_in_cpp.rs"]
