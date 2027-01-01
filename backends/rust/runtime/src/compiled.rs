@@ -299,6 +299,26 @@ impl<
         self.donedata_at_final.stash(data);
     }
 
+    /// The data of an event as it is: a compiled machine has no host that keeps
+    /// blobs, so it opens no door its references pass, as an engine whose host
+    /// opened none ([`EngineState::blobs_sent`]).
+    ///
+    /// # Errors
+    ///
+    /// None.
+    ///
+    /// [`EngineState::blobs_sent`]: crate::EngineState::blobs_sent
+    #[cfg(feature = "std")]
+    #[doc(hidden)]
+    pub fn blobs_sent(
+        &self,
+        _session: &str,
+        _event: &str,
+        _data: &str,
+    ) -> Result<Option<String>, &'static str> {
+        Ok(None)
+    }
+
     /// How many external events the running machine was told that took no
     /// transition: no transition of its state is enabled by the event, or the
     /// guard of every one that is failed. The count

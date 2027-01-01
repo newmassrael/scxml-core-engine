@@ -10,7 +10,8 @@
   sends the cover to this machine ten seconds later, so the state keeps the send
   waiting with the reference it carries; `shelf.hide` cancels it. `shelf.lend`
   starts a child, `shelf.hand` sends it the cover, and it holds that until
-  `shelf.back` ends it.
+  `shelf.back` ends it. The child is forwarded what the shelf is sent, so a
+  `shelf.shown` from outside reaches it too.
 
   A machine of the Rust lane alone, the lane that serves a reference to a blob:
   tools/codegen/trees/rust-static-datamodel.toml generates it and
@@ -58,7 +59,7 @@
     </transition>
   </state>
   <state id="lending">
-    <invoke type="scxml" id="loan">
+    <invoke type="scxml" id="loan" autoforward="true">
       <content>
         <scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
                version="1.0" initial="holding" datamodel="sce-static">

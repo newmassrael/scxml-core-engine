@@ -678,6 +678,15 @@ pub trait StatePolicy: Sized {
     #[cfg(feature = "std")]
     const LINK_DIALS: &'static [crate::link_table::LinkDial] = &[];
 
+    /// Where a state of this machine holds a reference to a blob
+    /// (docs/adr/0153, D4), which
+    /// [`blobs_reached`](crate::saved_state::blobs_reached) walks, and an event it
+    /// takes or sends carries one, which passes the door its host opened
+    /// ([`BlobDoor`](crate::BlobDoor), D3): none for a machine whose types, and
+    /// whose children's, reach no such reference.
+    #[cfg(feature = "std")]
+    const BLOBS: &'static crate::saved_state::BlobPlaces = &crate::saved_state::BlobPlaces::NONE;
+
     /// Human-readable name of `state` (e.g., `"s0"`, `"passingState"`).
     ///
     /// Required (no default): the State→id mapping is structural and external

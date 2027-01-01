@@ -11,9 +11,13 @@ the machine. Each field and each variable whose type names it states the most by
 
 No other document is refused that was accepted, and no generated file changes.
 
-A generated Rust machine whose types reach the record says where (`PersistentPolicy::BLOBS`, empty by default, which a
-policy written by hand may leave out), and `sce_rust_runtime::saved_state::blobs_reached` lists by it what a saved state
-holds.
+A generated Rust machine whose types reach the record says where (`StatePolicy::BLOBS`, empty by default, which a policy
+written by hand may leave out), and `sce_rust_runtime::saved_state::blobs_reached` lists by it what a saved state holds.
+
+A host that gives each session its own handles opens a door to the machine before it runs,
+`Engine::open_blob_door` with a `BlobDoor`: a reference leaves a session as the blob it names, in transit, and is the
+receiving session's own handle when that one takes the event. Under no door, as before, a reference crosses as it is
+written.
 
 ## What to do
 

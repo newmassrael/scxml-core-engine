@@ -687,7 +687,9 @@ impl std::error::Error for HostInvokeEndRefusal {}
 /// session that makes such a call is served by an invoker of its own over its
 /// own host, and every one hands its calls to that runner (docs/adr/0243, D1).
 /// It counts the starts of those calls still running, of any session of the
-/// tree ([`crate::EngineState::runs_seam_calls`]).
+/// tree ([`crate::EngineState::runs_seam_calls`]). And it holds the door the
+/// references to blobs of every session of the tree pass
+/// ([`crate::Engine::open_blob_door`]; docs/adr/0153, D3).
 ///
 /// [`EngineState::register_invoker`]: crate::EngineState::register_invoker
 #[derive(Clone, Default)]
@@ -695,6 +697,7 @@ pub struct TreeInvokers {
     handlers: std::sync::Arc<std::sync::Mutex<HashMap<String, HostInvokeHandler>>>,
     seam_serving: SeamServingSlot,
     seam_calls: std::sync::Arc<std::sync::atomic::AtomicUsize>,
+    blob_door: std::sync::Arc<std::sync::OnceLock<std::sync::Arc<dyn crate::BlobDoor>>>,
 }
 
 /// The mark of one start of a call of a seam that waits, counted among its
@@ -740,6 +743,17 @@ impl TreeInvokers {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .clone()
+    }
+
+    /// Open `door` to the references of every session of the tree; the first one
+    /// given stays.
+    pub(crate) fn open_blob_door(&self, door: std::sync::Arc<dyn crate::BlobDoor>) {
+        let _ = self.blob_door.set(door);
+    }
+
+    /// The door the tree's references pass, `None` where its host opened none.
+    pub(crate) fn blob_door(&self) -> Option<&dyn crate::BlobDoor> {
+        self.blob_door.get().map(std::sync::Arc::as_ref)
     }
 
     /// Count one more start of a call of a seam that waits, until its mark is

@@ -123,6 +123,18 @@ fn a_machine_prints_the_place_of_every_reference_its_state_holds() {
     );
 }
 
+/// docs/adr/0153, D3: each send of an event whose data may hold a reference passes
+/// the door where it leaves the session, the two of `shelf.shown` and no other.
+#[test]
+fn a_send_of_an_event_that_carries_a_reference_passes_the_door() {
+    let unit = unit(&fixture("blob_machine/blob_shelf.scxml"));
+    let crossings = unit.matches("engine.blobs_sent(").count();
+    let of_shown =
+        r#"engine.blobs_sent(self.session_id.as_deref().unwrap_or(""), "shelf.shown", event_data)"#;
+    assert_eq!(unit.matches(of_shown).count(), 2, "{unit}");
+    assert_eq!(crossings, 2);
+}
+
 /// A machine whose types reach no reference, and whose child's reach none, is
 /// printed as it was before there were any.
 #[test]
@@ -133,5 +145,6 @@ fn a_machine_that_reaches_no_blob_prints_no_place() {
     ] {
         let unit = unit(&fixture(name));
         assert!(!unit.contains("BLOBS"), "{name}:\n{unit}");
+        assert!(!unit.contains("blobs_sent"), "{name}:\n{unit}");
     }
 }

@@ -3114,6 +3114,22 @@ impl<P: StatePolicy> Engine<P> {
         self.policy.adopt_host_invokers_in_children(invokers);
     }
 
+    /// Hold every reference to a blob that leaves a session of this machine's tree,
+    /// and every one it takes in, to `door` (docs/adr/0153, D3): called by the host
+    /// that runs the machine before its first run and after a restore. The sessions
+    /// it starts pass the same door. The first door opened stays.
+    ///
+    /// What passes the door is an event's data on the wire. Data its host gives an
+    /// event typed, or lends it, is the host's own word, and names a blob by the
+    /// handle the session holds it by.
+    #[cfg(feature = "std")]
+    pub fn open_blob_door(&mut self, door: Arc<dyn crate::BlobDoor>) {
+        self.state
+            .host_processors
+            .tree_invokers()
+            .open_blob_door(door);
+    }
+
     /// §scxml-6.4: start a host-run invocation, and raise
     /// `done.invoke.<invoke_id>` if the host completed it synchronously.
     ///
@@ -3592,6 +3608,10 @@ impl<P: StatePolicy> Engine<P> {
             };
             (payload, <P::Principal as PrincipalSlot>::NOBODY)
         };
+        // The data as it arrived, where the references in it were made this session's:
+        // what a child is forwarded, which makes them its own.
+        #[cfg(feature = "std")]
+        let mut arrived: Option<String> = None;
         // The event is a number from here on, and becomes this machine's own
         // value only where a step below reads it as one: the door, `<finalize>`
         // and autoforward. A machine with none of them converts nothing
@@ -3615,6 +3635,36 @@ impl<P: StatePolicy> Engine<P> {
         // its own transition body takes its deliveries through it too.
         #[cfg(feature = "std")]
         {
+            // docs/adr/0153, D3: the references it carries become this session's own
+            // before anything of the machine reads the data.
+            let door = match P::BLOBS.events {
+                [] => None,
+                _ => self.state.host_processors.tree_invokers().blob_door(),
+            };
+            if let Some(door) = door {
+                let event = P::get_event_name(P::event_of(delivered));
+                let session = self.policy.own_session_id();
+                match crate::saved_state::taken(
+                    door,
+                    P::BLOBS.events,
+                    session,
+                    event,
+                    &metadata.data,
+                ) {
+                    Ok(None) => {}
+                    Ok(Some(data)) => {
+                        arrived = Some(core::mem::replace(&mut metadata.data, data));
+                    }
+                    Err(why) => {
+                        return match P::get_event_from_name("error.execution") {
+                            Some(error) => {
+                                self.bind_in_place(error, &format!("`{event}` payload: {why}"))
+                            }
+                            None => (Bound::Refused, payload),
+                        };
+                    }
+                }
+            }
             match crate::door::admit::<P>(
                 P::event_of(delivered),
                 lent,
@@ -3726,8 +3776,17 @@ impl<P: StatePolicy> Engine<P> {
                 // is no field of it: the person rides beside the event and stays
                 // with this machine, so a child is told the event as said for
                 // nobody.
+                #[cfg(feature = "std")]
+                let whole = arrived.map(|data| EventMetadata {
+                    data,
+                    ..metadata.clone()
+                });
+                #[cfg(feature = "std")]
+                let forwarded = whole.as_ref().unwrap_or(&metadata);
+                #[cfg(not(feature = "std"))]
+                let forwarded = &metadata;
                 self.with_policy(|policy, engine| {
-                    policy.forward_to_autoforward_children(name, &metadata, engine)
+                    policy.forward_to_autoforward_children(name, forwarded, engine)
                 });
             }
         }
@@ -4725,6 +4784,27 @@ impl<P: StatePolicy> EngineState<P> {
     /// was taken from, not by whatever was enqueued last.
     pub fn is_current_event_external(&self) -> bool {
         self.core.current_event_from_external_queue
+    }
+
+    /// The data `data` of the event `event` the session `session` sends, as it leaves
+    /// it: every reference to a blob in it in transit (docs/adr/0153, D3); `None`
+    /// where it leaves as it is, holding none or under no door.
+    ///
+    /// # Errors
+    ///
+    /// Why, where a reference names a blob the session holds no grant of: the event
+    /// is not sent, as one a `<param>` of which cannot be carried.
+    #[cfg(feature = "std")]
+    pub fn blobs_sent(
+        &self,
+        session: &str,
+        event: &str,
+        data: &str,
+    ) -> Result<Option<String>, &'static str> {
+        match self.host_processors.tree_invokers().blob_door() {
+            Some(door) => crate::saved_state::sent(door, P::BLOBS.events, session, event, data),
+            None => Ok(None),
+        }
     }
 
     /// §scxml-5.5 + 6.3.1: Stash the donedata payload evaluated on a

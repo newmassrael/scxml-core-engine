@@ -1,21 +1,24 @@
 // SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial
 // SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael
 //
-//! docs/adr/0153, step 4 of its order of work: how a machine holds a reference
-//! to a blob to the bound of each place it stands in (D7), `blob_album` of
+//! docs/adr/0153: how a machine holds a reference to a blob to the bound of each
+//! place it stands in (D7), `blob_album` of
 //! `sce-build/tests/fixtures/blob_machine/`, and how the references a saved
-//! state reaches are listed, each under what holds it (D4), `blob_shelf` of the
-//! same directory. They are fixtures of the Rust lane alone, the lane that serves
+//! state reaches are listed, each under what holds it (D4), and pass the door its
+//! host opened where they cross from one session to another (D3), `blob_shelf` of
+//! the same directory. They are fixtures of the Rust lane alone, the lane that serves
 //! a reference ([`crate::checks`] says how such a machine is held to what it
 //! does): `tests/blob.rs` runs each check as a test of its name, and the wasm32
 //! module runs each by its name.
 
+use std::collections::BTreeMap;
 use std::mem::MaybeUninit;
+use std::sync::{Arc, Mutex};
 
 use sce_rust_runtime::saved_state::{
-    blobs_of_event, blobs_reached, BlobHolder, PersistentPolicy, StateRefusal,
+    blobs_of_event, blobs_reached, BlobHolder, BlobName, StateRefusal,
 };
-use sce_rust_runtime::Engine;
+use sce_rust_runtime::{BlobDoor, BlobInTransit, Engine, StatePolicy};
 use serde_json::{json, Value};
 
 use crate::checks::{ask, held, save, send, Checks, INCARNATION, SESSION_ID};
@@ -140,14 +143,23 @@ fn grant(handle: &str) -> Value {
     })
 }
 
-/// What the state of `engine` reaches, in its order: each handle behind what
-/// holds it, the session's id, and the event of a send it keeps waiting.
+/// How a reference names its blob: by its handle, or in transit by the blob.
+fn named(name: BlobName<'_>) -> String {
+    match name {
+        BlobName::Handle(handle) => handle.to_string(),
+        BlobName::InTransit(blob) => format!("{} bytes of {}", blob.size, blob.sha256),
+    }
+}
+
+/// What the state of `engine` reaches, in its order: each name behind what
+/// holds it, the session's id, and the place of a send it keeps waiting.
 fn reached(engine: &Engine<Shelf>) -> Vec<String> {
     let mut found = Vec::new();
-    blobs_reached::<Shelf>(&save(engine), &mut |holder, handle| {
+    blobs_reached::<Shelf>(&save(engine), &mut |holder, name| {
+        let name = named(name);
         found.push(match holder {
-            BlobHolder::Session(session) => format!("{session}: {handle}"),
-            BlobHolder::Waiting { session, at, .. } => format!("{session}, send {at}: {handle}"),
+            BlobHolder::Session(session) => format!("{session}: {name}"),
+            BlobHolder::Waiting { session, at, .. } => format!("{session}, send {at}: {name}"),
         });
     });
     found
@@ -243,7 +255,7 @@ pub fn a_child_lists_the_blob_it_holds_under_its_own_session() {
 pub fn the_data_of_an_event_lists_the_blobs_it_names() {
     let of = |event: &str, data: &str| {
         let mut found = Vec::new();
-        blobs_of_event::<Shelf>(event, data, &mut |handle| found.push(handle.to_string()));
+        blobs_of_event::<Shelf>(event, data, &mut |name| found.push(named(name)));
         found
     };
     let shown = json!({ "cover": grant("blob:cover") }).to_string();
@@ -251,6 +263,157 @@ pub fn the_data_of_an_event_lists_the_blobs_it_names() {
     assert!(of("shelf.shown", "no JSON").is_empty());
     assert!(of("shelf.hide", &shown).is_empty());
     assert!(Shelf::BLOBS.any());
+}
+
+/// What a host knows of the blobs its sessions hold: each grant by its session and
+/// its handle, and which blobs crossed. A session it gives a blob to holds it by
+/// `blob:<session>` and the blob's digest.
+#[derive(Default)]
+struct Ledger {
+    grants: Mutex<BTreeMap<(String, String), BlobInTransit>>,
+    crossed: Mutex<Vec<BlobInTransit>>,
+}
+
+impl Ledger {
+    /// Give `session` the blob `sha256`, of 7 bytes, by `handle`.
+    fn give(&self, session: &str, handle: &str, sha256: &str) {
+        let blob = BlobInTransit {
+            size: 7,
+            sha256: sha256.to_string(),
+        };
+        let grant = (session.to_string(), handle.to_string());
+        self.grants.lock().expect("the grants").insert(grant, blob);
+    }
+
+    fn end(&self, session: &str, handle: &str) {
+        let grant = (session.to_string(), handle.to_string());
+        self.grants.lock().expect("the grants").remove(&grant);
+    }
+}
+
+impl BlobDoor for Ledger {
+    fn held(&self, session: &str, handle: &str) -> Option<BlobInTransit> {
+        let grant = (session.to_string(), handle.to_string());
+        let blob = self
+            .grants
+            .lock()
+            .expect("the grants")
+            .get(&grant)
+            .cloned()?;
+        let mut crossed = self.crossed.lock().expect("what crossed");
+        crossed.push(blob.clone());
+        Some(blob)
+    }
+
+    fn take(&self, session: &str, blob: &BlobInTransit) -> Option<String> {
+        let crossed = self.crossed.lock().expect("what crossed");
+        crossed.contains(blob).then(|| {
+            let handle = format!("blob:{session}:{}", blob.sha256);
+            self.give(session, &handle, &blob.sha256);
+            handle
+        })
+    }
+}
+
+/// A shelf whose references pass a door that gave its session `blob:cover`, a name
+/// of the blob `sea`.
+fn shelf_with_a_door() -> (Box<Engine<Shelf>>, Arc<Ledger>) {
+    let ledger = Arc::new(Ledger::default());
+    ledger.give(SESSION_ID, "blob:cover", "sea");
+    let mut engine = shelf();
+    engine.open_blob_door(ledger.clone());
+    (engine, ledger)
+}
+
+/// Put the reference `cover` on the shelf and nothing else.
+fn put_cover(engine: &mut Engine<Shelf>, cover: &Value) {
+    let put = json!({ "cover": cover, "item": null, "photos": [], "fact": null });
+    send(engine, "shelf.put", &put.to_string());
+}
+
+/// How many errors the shelf was told of.
+fn errors(engine: &Engine<Shelf>) -> Value {
+    held(engine)["errors"].clone()
+}
+
+/// A reference in transit to the blob `sha256` of 7 bytes.
+fn in_transit(sha256: &str) -> Value {
+    json!({ "handle": "", "size": "7", "sha256": sha256, "media_type": "", "name": "" })
+}
+
+/// A reference a session sends a child names the blob by the child's own handle
+/// there, whether the session's document sent it or it was forwarded: the handle the
+/// sender holds it by is no other session's.
+pub fn a_reference_crosses_to_a_child_under_the_childs_own_handle() {
+    let (mut engine, _) = shelf_with_a_door();
+    put_cover(&mut engine, &grant("blob:cover"));
+    ask(&mut engine, "shelf.lend");
+    ask(&mut engine, "shelf.hand");
+    let listed = reached(&engine);
+    let childs = |sha256: &str| {
+        let (child, handle) = listed[1].split_once(": ").expect("a name");
+        assert_ne!(child, SESSION_ID);
+        assert_eq!(handle, format!("blob:{child}:{sha256}"));
+    };
+    assert_eq!(listed.len(), 2, "{listed:?}");
+    assert_eq!(listed[0], format!("{SESSION_ID}: blob:cover"));
+    childs("sea");
+
+    // What a child is forwarded is what arrived, and not what the shelf made of it.
+    send(
+        &mut engine,
+        "shelf.shown",
+        &json!({ "cover": in_transit("sea") }).to_string(),
+    );
+    assert_eq!(reached(&engine), listed);
+}
+
+/// A reference a waiting send carries is in transit: it names the blob whatever
+/// becomes of the handle its sender held it by, and is the sender's own again when it
+/// is taken.
+pub fn a_waiting_send_names_the_blob_and_no_handle() {
+    let (mut engine, ledger) = shelf_with_a_door();
+    put_cover(&mut engine, &grant("blob:cover"));
+    ask(&mut engine, "shelf.show");
+    put_cover(&mut engine, &Value::Null);
+    ledger.end(SESSION_ID, "blob:cover");
+    assert_eq!(
+        reached(&engine),
+        [format!("{SESSION_ID}, send 0: 7 bytes of sea")]
+    );
+    assert_eq!(errors(&engine), json!(0));
+}
+
+/// A send that carries a reference to a blob its session holds no grant of is not
+/// made: `error.execution` is raised and nothing waits.
+pub fn a_reference_of_no_grant_is_not_sent() {
+    let (mut engine, ledger) = shelf_with_a_door();
+    put_cover(&mut engine, &grant("blob:cover"));
+    ledger.end(SESSION_ID, "blob:cover");
+    ask(&mut engine, "shelf.show");
+    assert_eq!(errors(&engine), json!(1));
+    assert_eq!(reached(&engine), [format!("{SESSION_ID}: blob:cover")]);
+}
+
+/// A delivery that names a blob by a handle its session does not hold, or a blob
+/// nothing says crossed, is refused whole; one in transit is taken under the handle
+/// the session is given.
+pub fn a_delivery_names_no_blob_its_session_was_not_given() {
+    let (mut engine, ledger) = shelf_with_a_door();
+    ledger.give("another", "blob:theirs", "sky");
+    put_cover(&mut engine, &grant("blob:theirs"));
+    assert_eq!(errors(&engine), json!(1));
+    put_cover(&mut engine, &in_transit("sky"));
+    assert_eq!(errors(&engine), json!(2));
+    assert!(reached(&engine).is_empty());
+
+    assert!(ledger.held("another", "blob:theirs").is_some());
+    put_cover(&mut engine, &in_transit("sky"));
+    assert_eq!(errors(&engine), json!(2));
+    assert_eq!(
+        reached(&engine),
+        [format!("{SESSION_ID}: blob:{SESSION_ID}:sky")]
+    );
 }
 
 /// The checks, each by its name.
@@ -284,6 +447,22 @@ pub const CHECKS: Checks = Checks::new(
         (
             "the_data_of_an_event_lists_the_blobs_it_names",
             the_data_of_an_event_lists_the_blobs_it_names as fn(),
+        ),
+        (
+            "a_reference_crosses_to_a_child_under_the_childs_own_handle",
+            a_reference_crosses_to_a_child_under_the_childs_own_handle as fn(),
+        ),
+        (
+            "a_waiting_send_names_the_blob_and_no_handle",
+            a_waiting_send_names_the_blob_and_no_handle as fn(),
+        ),
+        (
+            "a_reference_of_no_grant_is_not_sent",
+            a_reference_of_no_grant_is_not_sent as fn(),
+        ),
+        (
+            "a_delivery_names_no_blob_its_session_was_not_given",
+            a_delivery_names_no_blob_its_session_was_not_given as fn(),
         ),
     ],
 );

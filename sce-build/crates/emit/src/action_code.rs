@@ -83,7 +83,7 @@ pub(crate) fn of(language: Language) -> (Printer, Given) {
                     "model",
                     "no_std",
                 ],
-                sometimes: &["dues"],
+                sometimes: &["blob_places", "dues"],
             },
         ),
         Language::Cpp => (

@@ -514,6 +514,8 @@ pub fn stable_sort_by_key<T, K: Ord, F: FnMut(&T) -> K>(buf: &mut [T], mut f: F)
 }
 
 pub mod action_realization;
+#[cfg(feature = "std")]
+pub mod blob_door;
 pub mod clock;
 // Documented by the module's own `//!`; see `payload_reading` below for why no `///` here.
 pub mod compiled;
@@ -666,6 +668,8 @@ pub mod transition_observer;
 /// docs/adr/0038: what a host does with a machine's duties, named at the crate
 /// root because every generated host interface that states a duty spells it.
 pub use action_realization::ActionRealization;
+#[cfg(feature = "std")]
+pub use blob_door::{BlobDoor, BlobInTransit};
 pub use clock::SceClock;
 /// docs/adr/0168, stage 2, step 5: what the run of a compiled machine whose
 /// document invokes keeps of its invocations. `std` only, as `<invoke>` is.

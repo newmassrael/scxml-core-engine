@@ -10,8 +10,10 @@
 //! ([`BlobPlaces`]), read off the types the state is written from, and the walk is
 //! the same for every machine.
 
-use super::{HeldStep, PersistentPolicy, SavedAct, SavedInvokes, SavedSend, SavedState};
+use super::{HeldStep, SavedAct, SavedInvokes, SavedSend, SavedState};
+use crate::blob_door::{BlobDoor, BlobInTransit, NO_GRANT};
 use crate::json::{self, Value};
+use crate::StatePolicy;
 
 /// Where the saved state of a machine holds a reference to a blob.
 #[derive(Debug)]
@@ -79,13 +81,23 @@ pub enum BlobHolder<'s> {
     },
 }
 
-/// Call `each` with the handle of every reference to a blob `saved`, a state of a
-/// machine of `P`, reaches, with what holds it: in the state's own order, the
-/// session before each child it runs, and a handle as often as it stands there. A
-/// reference that names nothing, whose handle is empty, is passed over.
-pub fn blobs_reached<P: PersistentPolicy>(
+/// How a reference a state reaches names its blob.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum BlobName<'s> {
+    /// By the handle its holder has it by: a reference a variable holds.
+    Handle(&'s str),
+    /// In transit (docs/adr/0153, D3): one of an event its session has not taken
+    /// in yet, or of a send that waits.
+    InTransit(BlobInTransit),
+}
+
+/// Call `each` with every reference to a blob `saved`, a state of a machine of
+/// `P`, reaches, with what holds it: in the state's own order, the session before
+/// each child it runs, and a blob as often as it stands there. A reference that
+/// names nothing is passed over.
+pub fn blobs_reached<P: StatePolicy>(
     saved: &SavedState,
-    each: &mut dyn FnMut(BlobHolder<'_>, &str),
+    each: &mut dyn FnMut(BlobHolder<'_>, BlobName<'_>),
 ) {
     of_session(saved, P::BLOBS, each);
 }
@@ -93,22 +105,150 @@ pub fn blobs_reached<P: PersistentPolicy>(
 /// [`blobs_reached`] of the data of one event of a machine of `P`: of a reply the
 /// machine made, which a host keeps for a request that is repeated
 /// (docs/adr/0107, D4).
-pub fn blobs_of_event<P: PersistentPolicy>(event: &str, data: &str, each: &mut dyn FnMut(&str)) {
+pub fn blobs_of_event<P: StatePolicy>(event: &str, data: &str, each: &mut dyn FnMut(BlobName<'_>)) {
     of_event(event, data, P::BLOBS, each);
 }
 
-fn of_session(saved: &SavedState, places: &BlobPlaces, each: &mut dyn FnMut(BlobHolder<'_>, &str)) {
+/// `data`, of an event `event` the session `session` sends, with every reference
+/// `places` lists of it in transit; `None` where it holds none. `Err` where one
+/// names a blob `door` knows no grant of `session` for.
+pub(crate) fn sent(
+    door: &dyn BlobDoor,
+    places: &[BlobPlace],
+    session: &str,
+    event: &str,
+    data: &str,
+) -> Result<Option<String>, &'static str> {
+    crossing(places, event, data, &mut |reference| {
+        leave(door, session, reference)
+    })
+}
+
+/// `data`, of an event `event` the session `session` took off its queue, with every
+/// reference in transit that `places` lists of it under the session's own handle;
+/// `None` where it holds none. `Err` where `door` can give none, or where one is
+/// under a handle that is not the session's.
+pub(crate) fn taken(
+    door: &dyn BlobDoor,
+    places: &[BlobPlace],
+    session: &str,
+    event: &str,
+    data: &str,
+) -> Result<Option<String>, &'static str> {
+    crossing(places, event, data, &mut |reference| {
+        enter(door, session, reference)
+    })
+}
+
+/// `data` of an event `event` with `pass` made of every reference `places` lists of
+/// it; `None` where it holds none, and for data that is no JSON, which the reader
+/// of the event refuses whole.
+fn crossing(
+    places: &[BlobPlace],
+    event: &str,
+    data: &str,
+    pass: &mut dyn FnMut(&mut Value) -> Result<(), &'static str>,
+) -> Result<Option<String>, &'static str> {
+    let mut of_it = places.iter().filter(|place| place.of == event).peekable();
+    if of_it.peek().is_none() {
+        return Ok(None);
+    }
+    let Ok(mut value) = json::parse(data) else {
+        return Ok(None);
+    };
+    let (mut any, mut passed) = (false, Ok(()));
+    for place in of_it {
+        references_mut(&mut value, place.path, &mut |reference| {
+            any = true;
+            if passed.is_ok() {
+                passed = pass(reference);
+            }
+        });
+    }
+    passed.map(|()| any.then(|| json::write(&value)))
+}
+
+fn leave(door: &dyn BlobDoor, session: &str, reference: &mut Value) -> Result<(), &'static str> {
+    let blob = match text(reference, "handle") {
+        // What names nothing says nothing of a blob, whatever wrote it.
+        None | Some("") => BlobInTransit {
+            size: 0,
+            sha256: String::new(),
+        },
+        Some(handle) => door.held(session, handle).ok_or(NO_GRANT)?,
+    };
+    put(reference, "handle", Value::Text(String::new()));
+    let size = blob.size.to_string();
+    let size = match reference.member("size") {
+        Some(Value::Number(_)) => Value::Number(size),
+        _ => Value::Text(size),
+    };
+    put(reference, "size", size);
+    put(reference, "sha256", Value::Text(blob.sha256));
+    Ok(())
+}
+
+fn enter(door: &dyn BlobDoor, session: &str, reference: &mut Value) -> Result<(), &'static str> {
+    let handle = match name(reference) {
+        None => return Ok(()),
+        Some(BlobName::Handle(handle)) => {
+            return door.held(session, handle).map(drop).ok_or(NO_GRANT);
+        }
+        Some(BlobName::InTransit(blob)) => door.take(session, &blob).ok_or(NO_GRANT)?,
+    };
+    put(reference, "handle", Value::Text(handle));
+    Ok(())
+}
+
+/// How `reference` names its blob; `None` where it names nothing.
+fn name(reference: &Value) -> Option<BlobName<'_>> {
+    if let Some(handle) = text(reference, "handle").filter(|handle| !handle.is_empty()) {
+        return Some(BlobName::Handle(handle));
+    }
+    let sha256 = text(reference, "sha256").filter(|digest| !digest.is_empty())?;
+    let size = match reference.member("size") {
+        Some(Value::Number(size) | Value::Text(size)) => size.parse().ok()?,
+        _ => return None,
+    };
+    Some(BlobName::InTransit(BlobInTransit {
+        size,
+        sha256: sha256.to_string(),
+    }))
+}
+
+fn text<'v>(record: &'v Value, field: &str) -> Option<&'v str> {
+    match record.member(field) {
+        Some(Value::Text(text)) => Some(text),
+        _ => None,
+    }
+}
+
+/// Write `value` as the field `field` of `record`.
+fn put(record: &mut Value, field: &str, value: Value) {
+    if let Value::Object(members) = record {
+        match members.iter_mut().find(|(name, _)| name == field) {
+            Some((_, held)) => *held = value,
+            None => members.push((field.to_string(), value)),
+        }
+    }
+}
+
+fn of_session(
+    saved: &SavedState,
+    places: &BlobPlaces,
+    each: &mut dyn FnMut(BlobHolder<'_>, BlobName<'_>),
+) {
     let session = saved.session_id.as_str();
     for place in places.variables {
         if let Some((_, value)) = saved.variables.iter().find(|(id, _)| id == place.of) {
-            handles(value, place.path, &mut |handle| {
-                each(BlobHolder::Session(session), handle)
+            names(value, place.path, &mut |name| {
+                each(BlobHolder::Session(session), name)
             });
         }
     }
     for event in &saved.external {
-        of_event(&event.name, &event.data, places, &mut |handle| {
-            each(BlobHolder::Session(session), handle)
+        of_event(&event.name, &event.data, places, &mut |name| {
+            each(BlobHolder::Session(session), name)
         });
     }
     for (at, send) in saved.pending.iter().enumerate() {
@@ -119,8 +259,8 @@ fn of_session(saved: &SavedState, places: &BlobPlaces, each: &mut dyn FnMut(Blob
             | SavedAct::Internal { event, data, .. } => (event, data),
             SavedAct::Host(host) => (&host.event, &host.data),
         };
-        of_event(event, data, places, &mut |handle| {
-            each(BlobHolder::Waiting { session, at, send }, handle)
+        of_event(event, data, places, &mut |name| {
+            each(BlobHolder::Waiting { session, at, send }, name)
         });
     }
     match &saved.invokes {
@@ -140,7 +280,7 @@ fn of_session(saved: &SavedState, places: &BlobPlaces, each: &mut dyn FnMut(Blob
     }
 }
 
-fn of_event(event: &str, data: &str, places: &BlobPlaces, each: &mut dyn FnMut(&str)) {
+fn of_event(event: &str, data: &str, places: &BlobPlaces, each: &mut dyn FnMut(BlobName<'_>)) {
     let mut of_it = places
         .events
         .iter()
@@ -155,44 +295,76 @@ fn of_event(event: &str, data: &str, places: &BlobPlaces, each: &mut dyn FnMut(&
         return;
     };
     for place in of_it {
-        handles(&data, place.path, each);
+        names(&data, place.path, each);
     }
 }
 
-/// Call `each` with the handle of every reference `steps` lead to from `value`. An
-/// absent value holds none, and neither does one of another kind than a step
+/// Call `each` with every reference `steps` lead to from `value` that names a blob.
+/// An absent value holds none, and neither does one of another kind than a step
 /// expects, which the read of it refuses.
-fn handles(value: &Value, steps: &[HeldStep], each: &mut dyn FnMut(&str)) {
+fn names(value: &Value, steps: &[HeldStep], each: &mut dyn FnMut(BlobName<'_>)) {
     let Some((step, rest)) = steps.split_first() else {
-        if let Some(Value::Text(handle)) = value.member("handle") {
-            if !handle.is_empty() {
-                each(handle);
-            }
+        if let Some(name) = name(value) {
+            each(name);
         }
         return;
     };
     match (*step, value) {
         (HeldStep::Field(id), value) => {
             if let Some(member) = value.member(id) {
-                handles(member, rest, each);
+                names(member, rest, each);
             }
         }
         (HeldStep::Items, Value::Array(items)) => {
             for item in items {
-                handles(item, rest, each);
+                names(item, rest, each);
             }
         }
         (HeldStep::Part(part), Value::Array(entry)) => {
             if let Some(held) = entry.get(part) {
-                handles(held, rest, each);
+                names(held, rest, each);
             }
         }
         (HeldStep::Case { tag, variant }, value) => {
             if matches!(value.member(tag), Some(Value::Text(name)) if name == variant) {
-                handles(value, rest, each);
+                names(value, rest, each);
             }
         }
         (HeldStep::Items | HeldStep::Part(_), _) => {}
+    }
+}
+
+/// Call `each` with every record of a reference `steps` lead to from `value`, to be
+/// written where it stands: the places [`names`] reads.
+fn references_mut(value: &mut Value, steps: &[HeldStep], each: &mut dyn FnMut(&mut Value)) {
+    let Some((step, rest)) = steps.split_first() else {
+        if matches!(value, Value::Object(_)) {
+            each(value);
+        }
+        return;
+    };
+    match (*step, value) {
+        (HeldStep::Field(id), Value::Object(members)) => {
+            if let Some((_, member)) = members.iter_mut().find(|(name, _)| name == id) {
+                references_mut(member, rest, each);
+            }
+        }
+        (HeldStep::Items, Value::Array(items)) => {
+            for item in items {
+                references_mut(item, rest, each);
+            }
+        }
+        (HeldStep::Part(part), Value::Array(entry)) => {
+            if let Some(held) = entry.get_mut(part) {
+                references_mut(held, rest, each);
+            }
+        }
+        (HeldStep::Case { tag, variant }, value) => {
+            if matches!(value.member(tag), Some(Value::Text(name)) if name == variant) {
+                references_mut(value, rest, each);
+            }
+        }
+        (HeldStep::Field(_) | HeldStep::Items | HeldStep::Part(_), _) => {}
     }
 }
 
@@ -244,15 +416,89 @@ mod tests {
 
     fn reached(saved: &SavedState) -> Vec<String> {
         let mut found = Vec::new();
-        of_session(saved, &PHOTO, &mut |holder, handle| {
+        of_session(saved, &PHOTO, &mut |holder, name| {
+            let name = match name {
+                BlobName::Handle(handle) => handle.to_string(),
+                BlobName::InTransit(blob) => format!("{} bytes of {}", blob.size, blob.sha256),
+            };
             found.push(match holder {
-                BlobHolder::Session(session) => format!("{session}: {handle}"),
+                BlobHolder::Session(session) => format!("{session}: {name}"),
                 BlobHolder::Waiting { session, at, .. } => {
-                    format!("{session}, send {at}: {handle}")
+                    format!("{session}, send {at}: {name}")
                 }
             });
         });
         found
+    }
+
+    /// A door of two sessions: each holds the blob `ab` of 7 bytes, `s` by `blob:s` and
+    /// every other by `blob:` and its id.
+    struct Two;
+
+    impl BlobDoor for Two {
+        fn held(&self, session: &str, handle: &str) -> Option<BlobInTransit> {
+            (handle == format!("blob:{session}")).then(|| BlobInTransit {
+                size: 7,
+                sha256: "ab".to_string(),
+            })
+        }
+
+        fn take(&self, session: &str, blob: &BlobInTransit) -> Option<String> {
+            (blob.sha256 == "ab").then(|| format!("blob:{session}"))
+        }
+    }
+
+    /// docs/adr/0153, D3: what leaves a session names the blob as its store does, whatever
+    /// the document wrote beside the handle, and what enters another names it by that
+    /// one's own handle. What the document writes of its own, the name, crosses as it is.
+    #[test]
+    fn a_reference_crosses_under_no_handle_and_enters_under_its_takers() {
+        let (door, places) = (&Two, PHOTO.events);
+        let of = |photo: &str| format!(r#"{{"photo":{photo},"note":"n"}}"#);
+        let held = of(r#"{"handle":"blob:s","size":"1","sha256":"no","name":"sea"}"#);
+        let crossed = of(r#"{"handle":"","size":"7","sha256":"ab","name":"sea"}"#);
+        let entered = of(r#"{"handle":"blob:t","size":"7","sha256":"ab","name":"sea"}"#);
+        let event = "photo.added";
+        assert_eq!(
+            sent(door, places, "s", event, &held),
+            Ok(Some(crossed.clone()))
+        );
+        assert_eq!(
+            taken(door, places, "t", event, &crossed),
+            Ok(Some(entered.clone()))
+        );
+        assert_eq!(
+            taken(door, places, "t", event, &entered),
+            Ok(Some(entered.clone()))
+        );
+        // Another's handle is no grant, on the way out and on the way in.
+        assert_eq!(sent(door, places, "t", event, &held), Err(NO_GRANT));
+        assert_eq!(taken(door, places, "s", event, &entered), Err(NO_GRANT));
+        let unkept = of(r#"{"handle":"","size":7,"sha256":"cd"}"#);
+        assert_eq!(taken(door, places, "t", event, &unkept), Err(NO_GRANT));
+        // What holds no reference, and what is no JSON, crosses as it is.
+        for data in [of("null"), "no JSON".to_string()] {
+            assert_eq!(sent(door, places, "s", event, &data), Ok(None));
+            assert_eq!(taken(door, places, "s", event, &data), Ok(None));
+        }
+        assert_eq!(sent(door, places, "s", "photo.other", &held), Ok(None));
+    }
+
+    /// A reference whose handle is empty names nothing: one a document wrote a digest into
+    /// by hand crosses as one that says nothing, and so gives its taker no blob.
+    #[test]
+    fn a_digest_written_by_hand_does_not_leave_its_session() {
+        let by_hand = r#"{"photo":{"handle":"","size":7,"sha256":"ab"}}"#;
+        let crossed = r#"{"photo":{"handle":"","size":0,"sha256":""}}"#.to_string();
+        let places = PHOTO.events;
+        assert_eq!(
+            sent(&Two, places, "s", "photo.added", by_hand),
+            Ok(Some(crossed.clone()))
+        );
+        assert_eq!(
+            taken(&Two, places, "t", "photo.added", &crossed),
+            Ok(Some(crossed.clone()))
+        );
     }
 
     fn child(id: &str, document: &str, session: SavedState) -> SavedChild {
@@ -269,7 +515,7 @@ mod tests {
     /// send it keeps waiting holds what it carries itself.
     #[test]
     fn a_queued_event_and_a_waiting_send_list_what_their_data_names() {
-        let data = r#"{"photo":{"handle":"blob:b"}}"#.to_string();
+        let data = r#"{"photo":{"handle":"","size":"7","sha256":"ab"}}"#.to_string();
         let mut saved = session("s", "blob:a", SavedInvokes::Resumed(Vec::new()));
         for (name, data) in [
             ("photo.added", data.as_str()),
@@ -311,7 +557,7 @@ mod tests {
         ];
         assert_eq!(
             reached(&saved),
-            ["s: blob:a", "s: blob:b", "s, send 1: blob:b"]
+            ["s: blob:a", "s: 7 bytes of ab", "s, send 1: 7 bytes of ab"]
         );
     }
 

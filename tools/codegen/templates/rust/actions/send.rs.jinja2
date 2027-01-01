@@ -920,6 +920,26 @@ engine.arm_slot({{ dues.arm[due_name] }}, {{ action.delay_us }}_u64);
 {% else %}
     let event_data: &str = "";
 {% endif %}
+{# Whether the event is one whose data may hold a reference to a blob: a name the
+   send writes, among the events the document has such a schema for, or a computed
+   one, where there is any. #}
+{% set blob_events = blob_places.events | map(attribute="of") | list if (blob_places is defined and blob_places and not no_std) else [] %}
+{% if blob_events and (action.event in blob_events or (dyn_event and not action.event)) %}
+    // docs/adr/0153, D3: a reference to a blob is its sender's grant, so it leaves
+    // as the blob it names. One whose blob this session holds no grant of is a
+    // value the event cannot carry: nothing is sent, and the error ends the block.
+    let event_data_sent = match engine.blobs_sent({{ self_sender(no_std) }}, {% if action.event %}"{{ action.event | escape_rust }}"{% else %}&_send_event_name{% endif %}, event_data) {
+        Ok(sent) => sent,
+        Err(why) => {
+            ::sce_rust_runtime::sce_log_error!("<send> carries no reference to a blob: {}", why);
+{% if 'error.execution' in model.events %}
+            engine.raise_platform_error_for_send(send_id, {{ machine_name }}Event::{{ 'error.execution' | to_event_variant }}, ::sce_rust_runtime::ErrorReason::ParamUnfit, "<send> carries a reference to a blob this session holds no grant of, so the event is not sent");
+{% endif %}
+            break 'action_block;
+        }
+    };
+    let event_data: &str = event_data_sent.as_deref().unwrap_or(event_data);
+{% endif %}
 
 {# SCE_MESH.md §mesh-19: a `targetexpr` may name a Mesh peer only once it is
    evaluated, so the build could not lower it. The same act the lowering
