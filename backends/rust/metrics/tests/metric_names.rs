@@ -11,9 +11,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 use sce_rust_metrics::{
-    AnsweredBy, AuthenticatorKind, Counter, Eviction, ExchangeOutcome, Family, Gauge, Histogram,
-    HostFailure, HostOperation, PersonProofOutcome, PoolShed, RequestStatus, ResponseStatus,
-    RestoredFrom, ServerShed, FAMILIES, METRICS_INFO, REGISTRY,
+    AnsweredBy, AuthenticatorKind, BlobOutcome, BlobTransfer, Counter, Eviction, ExchangeOutcome,
+    Family, Gauge, Histogram, HostFailure, HostOperation, PersonProofOutcome, PoolShed,
+    RequestStatus, ResponseStatus, RestoredFrom, ServerShed, FAMILIES, METRICS_INFO, REGISTRY,
 };
 use serde_json::Value;
 
@@ -35,6 +35,14 @@ fn every_counter() -> Vec<Counter> {
             all.push(Counter::ServerRequests {
                 answered_by: *answered_by,
                 status: *status,
+            });
+        }
+    }
+    for transfer in BlobTransfer::ALL {
+        for outcome in BlobOutcome::ALL {
+            all.push(Counter::BlobTransfers {
+                transfer: *transfer,
+                outcome: *outcome,
             });
         }
     }

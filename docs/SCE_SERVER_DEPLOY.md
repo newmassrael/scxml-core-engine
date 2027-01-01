@@ -1818,7 +1818,7 @@ adapter works as before.
 
 Every series is a family of the table below with a value for each of its labels. The names are fixed, and every
 label value is a variant of a closed enum of the port (`ResponseStatus`, `ExchangeOutcome`, `AnsweredBy`,
-`RequestStatus`, `ServerShed`, `PoolShed`, `AuthenticatorKind`, `RestoredFrom`, `Eviction`, `HostOperation`,
+`RequestStatus`, `BlobTransfer`, `BlobOutcome`, `ServerShed`, `PoolShed`, `AuthenticatorKind`, `RestoredFrom`, `Eviction`, `HostOperation`,
 `HostFailure` in Rust, and their counterparts in C++), so no series carries a client's name, a session's key or any
 other text a client chose: a caller has no way to hand a label a text of its own. Each enum holds only the values its
 family's events produce: the `https` server builds every response from a `ResponseStatus`, and a client's
@@ -1834,6 +1834,7 @@ value.
 | `sce_metrics_info` | info | `registry`: `sce-metrics-1` | always 1, rendered by the reference adapter |
 | `sce_server_exchanges_total` | counter | `status`: `200`, `400`, `401`, `404`, `405`, `408`, `412`, `413`, `415`, `429`, `503` | each exchange the server answered, by the status of its answer |
 | `sce_server_requests_total` | counter | `answered_by`: `server`, `machine`; `status`: each status registered with IANA from `200` on, and `other` | each request the door of `http_api` answered, by whether the answer is the machine's or the server's own (SCE_MESH.md section 23.4), and its status |
+| `sce_server_blob_transfers_total` | counter | `transfer`: `upload`, `download`, `release`; `outcome`: `200`, `206`, `400`, `401`, `404`, `408`, `411`, `412`, `413`, `416`, `429`, `503`, `507`, `cut`, `corrupt` | each transfer of a blob a client asked for (ADR 0153, D6), once, when it came to its end: by the status of its answer, and of a download that began and did not reach its end, `cut` where its connection went or it took longer than `blob_timeout_ms`, `corrupt` where a chunk did not pass its check |
 | `sce_server_held_exchanges` | gauge | none | an exchange held open while its client's mailbox is empty, from its first wait until it is answered or its connection drops |
 | `sce_server_sheds_total` | counter | `reason`: `rate`, `concurrency`, `max_clients`, `max_connections`, `max_connections_per_address`, `durability`, `unanswered`, `store`, `stopping`, `random_source`, `max_instances`, `identity_provider` | each `429` and each `503` a server answered of its own, and each connection it closed at accept, by why (below) |
 | `sce_server_authentication_failures_total` | counter | `authenticator`: `bearer`, `install`, `mtls`, `key` | each `401`, by the authenticator that refused it |
@@ -1878,8 +1879,8 @@ Why a server sheds, each a value of `reason`:
   the offer stands until `login_ms`; a proof the port judged and refused is a `401`, not a shed.
 
 So each `429` and each `503` a server answers of its own is one shed, and the sum of `sce_server_sheds_total` less its
-connection reasons is the sum of `sce_server_exchanges_total` and of `sce_server_requests_total` with `answered_by`
-`server`, each over `429` and `503`. A `503` a machine answers is its document's, and no shed.
+connection reasons is the sum of `sce_server_exchanges_total`, of `sce_server_blob_transfers_total` and of
+`sce_server_requests_total` with `answered_by` `server`, each over `429` and `503`. A `503` a machine answers is its document's, and no shed.
 
 ### 10.2 The reference adapter and its route
 
@@ -1929,6 +1930,10 @@ the same names, and chooses its own buckets.
   again after its sign-in was used; `not_fresh` is a provider that answered for an authentication older than it was
   asked for without asking the person again, which the server's log says too: where it goes on, the provider does not
   heed `prompt` and `max_age`, and the way out is to sign out there.
+- **A blob whose stored bytes changed**: `sce_server_blob_transfers_total{outcome="corrupt"}` above zero. The server hands
+  on nothing past the chunk that did not pass its check, and nothing of the blob again until somebody uploads the same
+  bytes, which repairs it: check the store's medium, and restore the file from a backup where the bytes have no other
+  copy (section 8).
 - **Guessing**: `sce_server_authentication_failures_total` with `sce_server_sheds_total{reason="rate"}`.
 
 ### 10.4 Readiness and liveness

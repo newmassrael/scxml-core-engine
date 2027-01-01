@@ -24,6 +24,13 @@
       "lanes": ["rust"]
     },
     {
+      "name": "sce_server_blob_transfers",
+      "type": "counter",
+      "unit": "",
+      "labels": [{"name": "transfer", "values": ["upload", "download", "release"]}, {"name": "outcome", "values": ["200", "206", "400", "401", "404", "408", "411", "412", "413", "416", "429", "503", "507", "cut", "corrupt"]}],
+      "lanes": ["rust"]
+    },
+    {
       "name": "sce_server_held_exchanges",
       "type": "gauge",
       "unit": "",

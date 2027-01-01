@@ -13,9 +13,9 @@ use std::collections::BTreeMap;
 
 use sce_rust_metrics::openmetrics::OpenMetrics;
 use sce_rust_metrics::{
-    AnsweredBy, AuthenticatorKind, Counter, Eviction, ExchangeOutcome, Gauge, Histogram,
-    HostFailure, HostOperation, Kind, Metrics, PoolShed, RequestStatus, ResponseStatus,
-    RestoredFrom, ServerShed, FAMILIES, REGISTRY,
+    AnsweredBy, AuthenticatorKind, BlobOutcome, BlobTransfer, Counter, Eviction, ExchangeOutcome,
+    Gauge, Histogram, HostFailure, HostOperation, Kind, Metrics, PoolShed, RequestStatus,
+    ResponseStatus, RestoredFrom, ServerShed, FAMILIES, REGISTRY,
 };
 
 /// The labels of a sample, each its name and its value, in the order the line gives them.
@@ -469,6 +469,14 @@ fn every_counter() -> Vec<Counter> {
             all.push(Counter::ServerRequests {
                 answered_by: *answered_by,
                 status: *status,
+            });
+        }
+    }
+    for transfer in BlobTransfer::ALL {
+        for outcome in BlobOutcome::ALL {
+            all.push(Counter::BlobTransfers {
+                transfer: *transfer,
+                outcome: *outcome,
             });
         }
     }

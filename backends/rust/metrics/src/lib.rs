@@ -146,6 +146,18 @@ pub static SERVER_REQUESTS: Family = Family {
     buckets: &[],
 };
 
+/// `sce_server_blob_transfers`: [`Counter::BlobTransfers`].
+pub static SERVER_BLOB_TRANSFERS: Family = Family {
+    name: "sce_server_blob_transfers",
+    kind: Kind::Counter,
+    unit: "",
+    help: "Uploads, downloads and releases of blobs the https server was asked for, by what each \
+           came to: the status of its answer, cut for a download that ended before its end, and \
+           corrupt for one whose stored bytes did not pass their check.",
+    labels: &["transfer", "outcome"],
+    buckets: &[],
+};
+
 /// `sce_server_held_exchanges`: [`Gauge::HeldExchanges`].
 pub static SERVER_HELD_EXCHANGES: Family = Family {
     name: "sce_server_held_exchanges",
@@ -369,10 +381,11 @@ pub static CLIENT_EXCHANGES: Family = Family {
 };
 
 /// Every family of the registry, in the order an exposition renders them.
-pub static FAMILIES: [&Family; 24] = [
+pub static FAMILIES: [&Family; 25] = [
     &METRICS_INFO,
     &SERVER_EXCHANGES,
     &SERVER_REQUESTS,
+    &SERVER_BLOB_TRANSFERS,
     &SERVER_HELD_EXCHANGES,
     &SERVER_SHEDS,
     &SERVER_AUTHENTICATION_FAILURES,
@@ -556,6 +569,50 @@ impl RequestStatus {
             .copied()
             .find(|status| status.value() == spelled)
             .unwrap_or(RequestStatus::Other)
+    }
+}
+
+label_set! {
+    /// What a client asks the `https` server to do with a blob (docs/adr/0153, D6).
+    BlobTransfer {
+        /// Take one in.
+        Upload => "upload",
+        /// Hand one on, whole or a range of it.
+        Download => "download",
+        /// End the client's own hold of one.
+        Release => "release",
+    }
+}
+
+label_set! {
+    /// What a transfer of a blob came to (docs/adr/0153, D5 and D6): the status it was answered
+    /// (RFC 9110 section 15), or, of a download whose answer began, how it ended short of its
+    /// length. Each is counted once, a download when it ends.
+    BlobOutcome {
+        /// Taken in, or handed on whole.
+        Ok => "200",
+        /// A range handed on whole.
+        PartialContent => "206",
+        /// The bytes that came are not those the client declared, or what it declared is not read.
+        BadRequest => "400",
+        Unauthorized => "401",
+        /// The client holds no blob under the handle, or may upload none.
+        NotFound => "404",
+        RequestTimeout => "408",
+        LengthRequired => "411",
+        /// The instance's membership does not stand.
+        PreconditionFailed => "412",
+        /// The blob is larger than the machine takes.
+        PayloadTooLarge => "413",
+        RangeNotSatisfiable => "416",
+        TooManyRequests => "429",
+        ServiceUnavailable => "503",
+        /// The client holds as much as it may.
+        InsufficientStorage => "507",
+        /// The connection went, or the transfer took longer than it may.
+        Cut => "cut",
+        /// A chunk of the blob did not pass its check, so the download ended before it.
+        Corrupt => "corrupt",
     }
 }
 
@@ -858,6 +915,12 @@ pub enum Counter {
         answered_by: AnsweredBy,
         status: RequestStatus,
     },
+    /// An upload, a download or a release of a blob the `https` server was asked for, by what it
+    /// came to.
+    BlobTransfers {
+        transfer: BlobTransfer,
+        outcome: BlobOutcome,
+    },
     /// An exchange the `https` server shed, a request the `http_api` door did, or a connection
     /// either closed at accept.
     ServerSheds { reason: ServerShed },
@@ -898,6 +961,7 @@ impl Counter {
         match self {
             Counter::ServerExchanges { .. } => &SERVER_EXCHANGES,
             Counter::ServerRequests { .. } => &SERVER_REQUESTS,
+            Counter::BlobTransfers { .. } => &SERVER_BLOB_TRANSFERS,
             Counter::ServerSheds { .. } => &SERVER_SHEDS,
             Counter::AuthenticationFailures { .. } => &SERVER_AUTHENTICATION_FAILURES,
             Counter::PersonProofs { .. } => &SERVER_PERSON_PROOFS,
@@ -925,6 +989,9 @@ impl Counter {
                 ("answered_by", answered_by.value()),
                 ("status", status.value()),
             ),
+            Counter::BlobTransfers { transfer, outcome } => {
+                Labels::two(("transfer", transfer.value()), ("outcome", outcome.value()))
+            }
             Counter::ClientExchanges { status } => Labels::one("status", status.value()),
             Counter::ServerSheds { reason } => Labels::one("reason", reason.value()),
             Counter::AuthenticationFailures { authenticator } => {
@@ -1050,6 +1117,14 @@ mod tests {
                 all.push(Counter::ServerRequests {
                     answered_by: *answered_by,
                     status: *status,
+                });
+            }
+        }
+        for transfer in BlobTransfer::ALL {
+            for outcome in BlobOutcome::ALL {
+                all.push(Counter::BlobTransfers {
+                    transfer: *transfer,
+                    outcome: *outcome,
                 });
             }
         }
