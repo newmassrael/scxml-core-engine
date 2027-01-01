@@ -23,8 +23,10 @@ mutation_oracles sce-build/crates/emit/src/mesh/server_program.rs
 
 mutation_case "a world's exchange keeps no key ring" <<'PY'
 edit("sce-build/crates/emit/src/mesh/server_program.rs",
-     r'''signed || by_key_ring || exchanging,''',
-     r'''signed || by_key_ring || (signed && exchanging),''')
+     r'''                || exchanging
+''',
+     r'''                || (signed && exchanging)
+''')
 PY
 
 mutation_case "a world's exchange needs no destinations" <<'PY'

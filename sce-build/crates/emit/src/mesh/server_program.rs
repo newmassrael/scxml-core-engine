@@ -1244,6 +1244,9 @@ pub struct MachinePart {
     pub seams: Vec<HostSeam>,
     /// Whether a call it makes of a seam waits.
     pub waits: bool,
+    /// Whether its state, or that of a child it starts, may hold a reference to a blob
+    /// (docs/adr/0153).
+    pub blobs: bool,
     /// Whether its deployment supplies it values.
     pub configured: bool,
     /// Those of the values its document settles, each by the name the store holds it under and the
@@ -1356,6 +1359,7 @@ impl MachinePart {
             operations,
             seams: crate::forge::seam_call::rust_host_seams(model),
             waits: crate::forge::seam_call::makes_waiting_calls(model),
+            blobs: crate::forge::static_lowering::blob_places::kept_in_tree(model),
             configured: model
                 .variables
                 .iter()
@@ -1799,8 +1803,14 @@ impl<'a> Declared<'a> {
             });
         // A world's exchange draws the key of its request by the ring, as a document's does.
         let exchanging = self.server.seams.values().any(|given| given.exchanges);
+        // docs/adr/0153, D3: the handles of blobs are made under a key of the ring.
+        let blobs = parts.iter().any(|part| part.blobs);
         let asked = Asked {
-            keyring: self.server.store == StoreForm::Sealed || signed || by_key_ring || exchanging,
+            keyring: self.server.store == StoreForm::Sealed
+                || signed
+                || by_key_ring
+                || exchanging
+                || blobs,
             keys: signed || uses(&KEYED),
             identity: !self.people().is_empty(),
         };
@@ -3004,6 +3014,7 @@ topology:
             operations: operations.iter().map(|name| (*name).to_string()).collect(),
             seams: Vec::new(),
             waits: false,
+            blobs: false,
             configured: false,
             settled: Vec::new(),
         }
@@ -3486,6 +3497,27 @@ topology:
                     .contains(&serde_json::json!("key_encryption_key")),
                 holds,
                 "{operation}"
+            );
+        }
+    }
+
+    /// docs/adr/0153, D3: a server of a machine that holds references to blobs is given a key-encryption
+    /// key, whatever else it serves, since the handles of its blobs are made under a key of its ring.
+    /// Red if it is not: the server refuses to start, asking for what its configuration has no place
+    /// for.
+    #[test]
+    fn a_server_of_a_machine_that_holds_blobs_holds_a_key_ring() {
+        for blobs in [false, true] {
+            let holder = MachinePart {
+                blobs,
+                ..part("stock", &[])
+            };
+            let output = generated(SERVER, &[part("orders", &[]), holder])
+                .expect("a server as it is written");
+            assert!(
+                output.files[0].1.contains(&format!("keyring: {blobs},")),
+                "{}",
+                output.files[0].1
             );
         }
     }

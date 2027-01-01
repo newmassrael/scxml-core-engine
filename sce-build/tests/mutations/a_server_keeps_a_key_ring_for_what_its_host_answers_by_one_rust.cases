@@ -23,8 +23,16 @@ mutation_oracles sce-build/crates/emit/src/mesh/server_program.rs
 
 mutation_case "a server keeps a ring only to seal and to sign" <<'PY'
 edit("sce-build/crates/emit/src/mesh/server_program.rs",
-     r'''signed || by_key_ring || exchanging,''',
-     r'''signed || (signed && by_key_ring) || exchanging,''')
+     r'''                || by_key_ring
+''',
+     r'''                || (signed && by_key_ring)
+''')
+PY
+
+mutation_case "a server of a machine that holds blobs keeps no ring" <<'PY'
+edit("sce-build/crates/emit/src/mesh/server_program.rs",
+     r'''                || blobs,''',
+     r'''                || (signed && blobs),''')
 PY
 
 mutation_case "the table marks no key ring for an exchange" <<'PY'

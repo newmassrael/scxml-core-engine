@@ -56,7 +56,7 @@ pub(super) fn of(model: &SCXMLModel) -> Option<StaticBlobPlaces> {
 /// Whether the state of a machine of `model`, or of a child it starts, may hold a
 /// reference to a blob. A child's answer is the one the parse recorded on its
 /// `<invoke>` ([`crate::model::InvokeSessionCommon::child_keeps_blobs`]).
-pub(crate) fn kept_in_tree(model: &SCXMLModel) -> bool {
+pub fn kept_in_tree(model: &SCXMLModel) -> bool {
     !own(model).is_empty() || starts_one(model)
 }
 
