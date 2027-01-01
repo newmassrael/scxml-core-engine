@@ -14,7 +14,7 @@
 //! name.
 
 use crate::document_tables::{DocumentTables, TransitionOrigin};
-use crate::forge::expr::program_tree::{Guard, Instr, Message, Stmt};
+use crate::forge::expr::program_tree::{Guard, Instr, Loop, Message, Stmt};
 use crate::forge::static_lowering::StaticLowering;
 use crate::model::{Action, SCXMLModel};
 use crate::test_component::snapshot::SnapshotBranch;
@@ -28,6 +28,12 @@ pub enum Content {
     If {
         arms: Vec<(Instr, Vec<Content>)>,
         otherwise: Vec<Content>,
+    },
+    /// A `<foreach>`: the block runs once for each element of the list as it
+    /// is when the loop begins.
+    Foreach {
+        head: Loop,
+        body: Vec<Content>,
     },
     /// A `<send>` of the template's value to a port.
     Send {
@@ -107,6 +113,20 @@ fn block(actions: &[Action]) -> Result<Block, String> {
                 out.push(Content::Send {
                     port: action.target.clone(),
                     message,
+                });
+            }
+            "foreach" if !action.native_loop.is_empty() => {
+                if !action.native_code.is_empty() {
+                    return Err(
+                        "a <foreach> over a list held at a key has no instruction in a \
+                         suite image yet"
+                            .to_string(),
+                    );
+                }
+                out.push(Content::Foreach {
+                    head: Loop::parse(&action.native_loop)
+                        .ok_or_else(|| unwritten("the loop", &action.native_loop))?,
+                    body: block(&action.actions)?,
                 });
             }
             other => {

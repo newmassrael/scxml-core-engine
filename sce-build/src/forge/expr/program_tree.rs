@@ -190,6 +190,37 @@ pub struct Message {
     pub args: Vec<Instr>,
 }
 
+/// The head of a `<foreach>` over a list as a program holds it: the loop's
+/// variables, and the list as it is when the loop begins.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Loop {
+    pub item: String,
+    pub index: Option<String>,
+    pub list: Instr,
+}
+
+impl Loop {
+    /// The loop head `text` is written as, or `None` where it is none.
+    pub fn parse(text: &str) -> Option<Self> {
+        let mut reader = Reader { rest: text };
+        reader.eat('(')?;
+        if reader.word()? != "foreach" {
+            return None;
+        }
+        let item = reader.quoted()?;
+        let list = reader.instr(0)?;
+        reader.skip_space();
+        let index = if reader.rest.starts_with(')') {
+            None
+        } else {
+            Some(reader.quoted()?)
+        };
+        reader.eat(')')?;
+        reader.skip_space();
+        reader.rest.is_empty().then_some(Self { item, index, list })
+    }
+}
+
 fn refused(construct: impl Into<String>) -> ExprError {
     ExprError::UnsupportedConstruct {
         construct: construct.into(),

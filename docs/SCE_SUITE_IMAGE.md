@@ -186,8 +186,13 @@ shift right, shift right unsigned. Total operations are numbered as
 | 11 | bind the taken message | none |
 
 A step of a block is a `u8` 0 and a statement, 1 an `<if>` (list of (condition,
-block), block of the `<else>`) or 2 a `<send>` (str port, str template unit, str
-event, list of instructions, the template's arguments).
+block), block of the `<else>`), 2 a `<send>` (str port, str template unit, str
+event, list of instructions, the template's arguments) or 3 a `<foreach>` (str
+item, optional str index, instruction: the list as it is when the loop begins,
+block). The loop's variables are read as `name`.
+
+A branch that reads parts of its message reads them as `member` and `index` of
+`payload`; one that reads the message whole carries `bind the taken message`.
 
 A reader follows instructions, statements and blocks 256 deep at most.
 

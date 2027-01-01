@@ -7,7 +7,7 @@
 
 use super::{Reader, Writer};
 use crate::forge::expr::program_tree::{
-    Class, Guard, Instr, Message, Stmt, TimerStart, BINARY_WORDS, CHECKED_OPS, UNARY_WORDS,
+    Class, Guard, Instr, Loop, Message, Stmt, TimerStart, BINARY_WORDS, CHECKED_OPS, UNARY_WORDS,
 };
 use crate::forge::ring_ops::VOCABULARY;
 use crate::suite_image::program::{Block, Content, ImageProgram, StateProgram, TransitionProgram};
@@ -317,6 +317,13 @@ impl Writer {
                     w.block(block)
                 })?;
                 w.block(otherwise)
+            }
+            Content::Foreach { head, body } => {
+                w.u8(3);
+                w.string(&head.item)?;
+                w.option(head.index.as_ref(), |w, index| w.string(index))?;
+                w.instr(&head.list)?;
+                w.block(body)
             }
             Content::Send { port, message } => {
                 w.u8(2);
@@ -691,6 +698,15 @@ impl Reader<'_> {
                         args: r.instrs(depth)?,
                     },
                 },
+                3 => {
+                    let item = r.string()?;
+                    let index = r.option(Reader::string)?;
+                    let list = r.instr(depth)?;
+                    Content::Foreach {
+                        head: Loop { item, index, list },
+                        body: r.block(depth)?,
+                    }
+                }
                 _ => return Err(malformed("a step of content the set does not hold")),
             })
         })

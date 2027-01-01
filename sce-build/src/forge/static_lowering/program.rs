@@ -18,6 +18,7 @@ use crate::forge::expr::program_tree::quoted_text;
 use crate::forge::expr::ExprTarget;
 use crate::forge::model::{EntrySchema, EnumModel, SceType};
 use crate::forge::types::InferredType;
+use crate::test_component::redirect::RedirectStep;
 use crate::test_component::snapshot::{SnapshotBranch, TemplateRef};
 use crate::test_component::TestStatement;
 
@@ -106,6 +107,41 @@ impl StaticTarget for ProgramTarget {
     fn record_list_view(&self, _record: &str, _capacity: Option<u32>) -> Option<String> {
         None
     }
+    // A list the machine walks is read once, as the instruction that reads it,
+    // and the loop's variables are the names the body's expressions read.
+    fn holds_one_form(&self) -> bool {
+        true
+    }
+    fn walked_place_read(&self, path: &str) -> Option<String> {
+        let payload = crate::forge::event_schema_check::EVENT_DATA_PATH;
+        let (mut read, rest) = match path.strip_prefix(payload) {
+            Some(rest) if rest.is_empty() || rest.starts_with('.') => {
+                ("(payload)".to_string(), rest)
+            }
+            _ => {
+                let (root, rest) = path.split_at(path.find('.').unwrap_or(path.len()));
+                (format!("(name {})", quoted_text(root)), rest)
+            }
+        };
+        for field in rest.split('.').filter(|field| !field.is_empty()) {
+            read = format!("(member {read} {})", quoted_text(field));
+        }
+        Some(read)
+    }
+    fn foreach_loop(
+        &self,
+        list: &str,
+        item: &str,
+        index: Option<&str>,
+    ) -> Option<(String, String)> {
+        let index = index
+            .map(|index| format!(" {}", quoted_text(index)))
+            .unwrap_or_default();
+        Some((
+            format!("(foreach {} {list}{index})", quoted_text(item)),
+            String::new(),
+        ))
+    }
     fn list_empty(&self) -> String {
         "(empty)".to_string()
     }
@@ -142,6 +178,28 @@ impl StaticTarget for ProgramTarget {
     }
     fn lowers_optional_record(&self) -> bool {
         true
+    }
+    // An optional value is the value itself where present and null where
+    // absent, so nothing is lifted and nothing declared.
+    fn optional_type(&self, present: &str) -> Option<String> {
+        Some(format!("optional_{present}"))
+    }
+    fn optional_none(&self, _present: &str) -> Option<String> {
+        Some("(null)".to_string())
+    }
+    fn optional_some(&self, _present: &str, value: &str) -> Option<String> {
+        Some(value.to_string())
+    }
+    fn received_part(&self, path: &[RedirectStep]) -> Option<String> {
+        Some(
+            path.iter()
+                .fold("(payload)".to_string(), |of, step| match step {
+                    // A case of a union is named as a field is: the record the case
+                    // holds is the union value's `value` member.
+                    RedirectStep::Field(name) => format!("(member {of} {})", quoted_text(name)),
+                    RedirectStep::Element(index) => format!("(index {of} (int u64 {index}))"),
+                }),
+        )
     }
     fn log(&self, label: &str, value: &str, _ty: InferredType) -> String {
         format!("(log {} {value})", quoted_text(label))

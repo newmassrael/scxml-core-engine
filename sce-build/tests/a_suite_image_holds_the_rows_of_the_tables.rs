@@ -474,10 +474,9 @@ fn component_files() -> Vec<PathBuf> {
 }
 
 /// Every test component of the profile's fixtures the C++ lane generates has a
-/// program, or is refused by name: two read parts of a value a program has no
-/// instruction for yet.
+/// program: none needs a construct the instruction set has no form for.
 #[test]
-fn every_test_component_has_a_program_or_a_refusal_by_name() {
+fn every_test_component_has_a_program() {
     let mut refused = Vec::new();
     let mut programs = 0;
     for path in component_files() {
@@ -496,21 +495,55 @@ fn every_test_component_has_a_program_or_a_refusal_by_name() {
             Err(refusal) => refused.push(format!("{}: {refusal}", path.display())),
         }
     }
-    let expected = [
-        (
-            "line_storer.scxml",
-            "the value redirect of a receive branch",
-        ),
-        (
-            "parts_reader.scxml",
-            "an optional value has no suite image lowering",
-        ),
-    ];
-    assert_eq!(refused.len(), expected.len(), "{refused:#?}");
-    for ((file, why), refusal) in expected.into_iter().zip(&refused) {
-        assert!(refusal.contains(file) && refusal.contains(why), "{refusal}");
-    }
+    assert_eq!(
+        refused,
+        Vec::<String>::new(),
+        "{programs} components had a program"
+    );
     assert!(programs >= 10, "only {programs} programs");
+}
+
+/// A branch's value redirect reads parts of the message where they stand, and
+/// a loop over a list of the message reads the list, each crossing no unit.
+#[test]
+fn a_part_of_a_message_is_read_where_it_stands() {
+    let compiled = |file: &str| {
+        sce_build::compile_image_component(
+            &profile_dir().join("received").join(file),
+            &sce_build::ForgeCompileOptions::default(),
+        )
+        .unwrap_or_else(|error| panic!("{file}: {error}"))
+    };
+    let storer = compiled("line_storer.scxml");
+    let take = &storer
+        .program
+        .transitions
+        .iter()
+        .find(|transition| !transition.take.is_empty())
+        .expect("the receive branch")
+        .take;
+    let written: Vec<String> = take.iter().map(Stmt::to_string).collect();
+    assert_eq!(
+        written,
+        [
+            r#"(assign (field "item") (member (payload) "sku"))"#,
+            r#"(assign (field "count") (member (payload) "quantity"))"#,
+            r#"(assign (field "paint") (member (payload) "color"))"#,
+        ]
+    );
+
+    let reader = compiled("parts_reader.scxml");
+    let loops: Vec<&str> = reader
+        .program
+        .transitions
+        .iter()
+        .flat_map(|transition| &transition.content)
+        .filter_map(|content| match content {
+            Content::Foreach { head, .. } => Some(head.item.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(loops, ["blob", "cells", "row"]);
 }
 
 /// Two emissions of the same components are the same bytes, and reading an

@@ -5570,6 +5570,36 @@ pub trait StaticTarget {
     fn received_binding(&self) -> Option<&'static str> {
         None
     }
+    /// docs/SCE_TEST_PROFILE.md §11.5: the part `path` reaches in the message a
+    /// receive branch takes, for a target whose values have one form whatever
+    /// unit declares them, so a part is read in place and crosses nothing.
+    /// `None`, the default, for a target that makes the machine's value of the
+    /// part from the unit's ([`Self::received_binding`]).
+    /// The read of the list at `path`, a place no variable names, for a target
+    /// whose values have one form, so a loop over it names no type and crosses
+    /// nothing. `None`, the default, for a target that walks it through the
+    /// composed values it spells (docs/adr/0086, section 6.1).
+    fn walked_place_read(&self, _path: &str) -> Option<String> {
+        None
+    }
+    /// Whether a value this target holds has one form whatever unit declares
+    /// its type, so that a composed value is read where it stands and crosses
+    /// nothing: `false`, the default, for a target that makes the machine's
+    /// value from the unit's.
+    fn holds_one_form(&self) -> bool {
+        false
+    }
+    /// docs/SCE_TEST_PROFILE.md §11.5: the part `path` reaches in the message a
+    /// receive branch takes, for a target whose values have one form whatever
+    /// unit declares them, so a part is read in place and crosses nothing.
+    /// `None`, the default, for a target that makes the machine's value of the
+    /// part from the unit's ([`Self::received_binding`]).
+    fn received_part(
+        &self,
+        _path: &[crate::test_component::redirect::RedirectStep],
+    ) -> Option<String> {
+        None
+    }
     /// docs/SCE_TEST_PROFILE.md §12.3: the statement that opens the content of
     /// a receive branch whose content reads the message the statement taking
     /// it ([`Self::take_branch`]) held in the payload channel of `event`, the
@@ -14129,7 +14159,7 @@ pub fn lower(
         .imported_event_schemas
         .iter()
         .filter(|(event, _)| !schemas.contains_key(*event))
-        .filter(|_| target.composed_spelling(machine).is_some())
+        .filter(|_| target.holds_one_form() || target.composed_spelling(machine).is_some())
         .map(|(event, schema)| (event.clone(), schema.name.clone()))
         .collect();
     // An optional value (docs/adr/0055) is refused before anything reads the
@@ -15994,7 +16024,8 @@ pub fn lower(
         let Some(schema) = schemas.get(event) else {
             // A payload whose schema holds a composition rides the typed channel
             // too, held in the types the walks spell (docs/adr/0086).
-            if composed_payloads.contains_key(event) {
+            // A target whose values have one form declares no type of one.
+            if composed_payloads.contains_key(event) && !target.holds_one_form() {
                 declarations.target = target_of(target, &model.grown.events, event);
                 declare_composed_payload(&mut declarations, model, event)?;
                 declarations.target = target;
@@ -35620,6 +35651,9 @@ fn lower_snapshot_branch(
     let bound = if transition.content_reads_payload {
         Some(match schema {
             Some(schema) => ReceivedMessage::Entries(schema),
+            // A value of one form is bound as it stands: no member of it is
+            // made from the unit's.
+            None if target.holds_one_form() => ReceivedMessage::Composed(Vec::new()),
             None => ReceivedMessage::Composed(received_composed(ctx, rewrites).map_err(|why| {
                 GenerateError::unsupported(format!(
                     "a receive branch that reads a composed message of a test component has no \
@@ -35716,6 +35750,29 @@ fn redirect_stores(
     use crate::test_component::redirect::RedirectStep;
     if redirects.is_empty() {
         return Ok(Vec::new());
+    }
+    if redirects
+        .iter()
+        .all(|redirect| rewrites.target().received_part(&redirect.path).is_some())
+    {
+        return redirects
+            .iter()
+            .map(|redirect| {
+                let _writing = rewrites.writing(&redirect.variable);
+                let part = rewrites
+                    .target()
+                    .received_part(&redirect.path)
+                    .ok_or_else(|| format!("`{redirect}`: no read of the part"))?;
+                let kind = FieldValue::of(&redirect.variable, rewrites);
+                Ok(write_place(
+                    rewrites,
+                    renames,
+                    &redirect.variable,
+                    &part,
+                    kind,
+                ))
+            })
+            .collect();
     }
     let binding = rewrites.target().received_binding().ok_or_else(|| {
         "the statement taking the branch binds no value of the message to read a part of"
@@ -39760,6 +39817,16 @@ fn walked_place(
     let Some(element) = place.element() else {
         return Err(refused(" names no list variable".to_string()));
     };
+    if let Some(read) = target.walked_place_read(&path) {
+        return Ok(WalkedList {
+            name: nested.unwrap_or(read),
+            element: WalkedElement::Place(element),
+            item_ty: String::new(),
+            list_ty: String::new(),
+            record: None,
+            reads_payload: crate::forge::expr::references_event_data_lexically(list),
+        });
+    }
     let (Some(names), Some(spelling)) = (
         rewrites.composed.as_ref(),
         target.composed_spelling(rewrites.machine),
