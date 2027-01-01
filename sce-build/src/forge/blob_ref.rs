@@ -28,7 +28,7 @@ use crate::forge::model::{ForgeImport, ForgeKind};
 use crate::forge::standard_host::{HostLane, BLOB_MAX_BYTES};
 use crate::forge::value_path::Place;
 use crate::forge::value_type::{
-    BlobBound, GroupBody, ScopedCase, ScopedGroup, TypeScope, ValueType,
+    BlobBound, GroupBody, ScopedCase, ScopedGroup, ScopedRecord, TypeScope, ValueType,
 };
 use crate::language::Language;
 use crate::model::{Action, Datamodel, SCXMLModel, DEPLOYMENT_SOURCE};
@@ -79,17 +79,37 @@ pub fn may_import(kind: Option<&str>) -> bool {
 /// Whether a value of `ty`, its aliases read in `scope`, may hold a reference at
 /// any depth.
 pub fn reaches(scope: &TypeScope, ty: &ValueType) -> bool {
-    Reach::default().ty(scope, ty)
+    Reach::of(&mut |record| record.identity == BLOB_REF_DOCUMENT).ty(scope, ty)
 }
 
-/// The walk of [`reaches`]: the documents on the way down, which hold nothing
-/// more where they are met again.
-#[derive(Default)]
-struct Reach {
+/// The largest bound of the references a value of the record imported as `alias`
+/// in `scope` may hold, at any depth; `None` where it holds none.
+pub fn largest_bound(scope: &TypeScope, alias: &str) -> Option<u32> {
+    let mut largest = None;
+    Reach::of(&mut |record| {
+        largest = largest.max(record.blobs.values().map(|bound| bound.max).max());
+        false
+    })
+    .record(scope, alias);
+    largest
+}
+
+/// The walk down the types a value may hold: each record is shown to `found`,
+/// which ends the walk by answering that it is what was looked for. A document met
+/// again holds nothing more.
+struct Reach<'f> {
+    found: &'f mut dyn FnMut(&ScopedRecord) -> bool,
     seen: Vec<String>,
 }
 
-impl Reach {
+impl<'f> Reach<'f> {
+    fn of(found: &'f mut dyn FnMut(&ScopedRecord) -> bool) -> Self {
+        Self {
+            found,
+            seen: Vec::new(),
+        }
+    }
+
     fn ty(&mut self, scope: &TypeScope, ty: &ValueType) -> bool {
         match ty {
             ValueType::Scalar(_)
@@ -120,7 +140,7 @@ impl Reach {
         let Some(record) = scope.records.get(alias) else {
             return false;
         };
-        if record.identity == BLOB_REF_DOCUMENT {
+        if (self.found)(record) {
             return true;
         }
         self.enter(&record.identity, |walk| {
@@ -156,9 +176,7 @@ impl Reach {
             return false;
         }
         self.seen.push(identity.to_string());
-        let found = walk(self);
-        self.seen.pop();
-        found
+        walk(self)
     }
 }
 
@@ -415,7 +433,7 @@ pub fn refuse_unserved(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::forge::value_type::{ScopedRecord, WrittenType};
+    use crate::forge::value_type::WrittenType;
 
     fn ty(text: &str) -> ValueType {
         WrittenType::read(text)
@@ -493,6 +511,43 @@ mod tests {
         ] {
             assert!(!reaches(&scope, &ty(text)), "{text} holds none");
         }
+    }
+
+    /// The bound an upload is held to is the largest of the references the event
+    /// may hold, its own and those of the records in it. Red where the walk stops at
+    /// the first record with a bound, or reads the bounds of a record the event does
+    /// not hold.
+    #[test]
+    fn the_largest_bound_is_of_every_reference_a_record_holds() {
+        let bounded = |max| BlobBound {
+            max,
+            limit: "bytes".into(),
+        };
+        let mut scope = scope();
+        for (alias, field, max) in [("Album", "photos", 30), ("Plain", "size", 90)] {
+            let record = scope.records.get_mut(alias).expect("a record");
+            record.blobs.insert(field.into(), bounded(max));
+        }
+        assert_eq!(largest_bound(&scope, "Album"), Some(30));
+        let mut act = record(
+            "/here/act.scxml",
+            &[
+                ("one", "optional<record:File>"),
+                ("all", "list<record:Album>[2]"),
+            ],
+            scope.clone(),
+        );
+        for (max, largest) in [(20, 30), (40, 40)] {
+            act.blobs.insert("one".into(), bounded(max));
+            let mut event = TypeScope::default();
+            event.records.insert("Act".into(), act.clone());
+            assert_eq!(largest_bound(&event, "Act"), Some(largest));
+        }
+        assert_eq!(
+            largest_bound(&scope, "File"),
+            None,
+            "the reference itself states none"
+        );
     }
 
     /// The largest bound is the ceiling, for the number written and for the

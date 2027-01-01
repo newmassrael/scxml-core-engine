@@ -1274,6 +1274,10 @@ pub struct MeshCodegenInputs<'a> {
     /// (docs/adr/0238, step 8), as [`super::http_api::check_document`] read it; `None` for a
     /// machine with no such binding.
     pub http_request: Option<super::http_api::HttpRequestBounds>,
+    /// The most bytes a client of `https` may upload to the machine (docs/adr/0153, D7), as
+    /// [`super::topology::judge_client_blobs`] read it; `None` for a machine that takes no
+    /// reference to a blob from one.
+    pub upload_bound: Option<u32>,
     /// The machine keeps a journal of the facts its sessions say
     /// (`journal: true`, docs/adr/0114, D1), which the Rust host core's write
     /// appends with each checkpoint; no pool in storage its host lends keeps
@@ -1823,6 +1827,8 @@ fn generate_cpp_mesh(inputs: MeshCodegenInputs<'_>) -> Result<GeneratedOutput, C
         // serves an HTTP API.
         store_pools: _,
         http_request: _,
+        // No C++ lane holds a reference to a blob (docs/adr/0153, D9).
+        upload_bound: _,
         // `generate_mesh` refused a keyed pool, which alone keeps a journal.
         journal: _,
         // A Rust flag: the C++ router is generated with `std` always.
@@ -2749,6 +2755,9 @@ enum HostLinkContext {
         /// What a client holds of the blobs of the server's store (docs/adr/0153, D4); `None`
         /// for a machine that holds no reference to one.
         blobs: Option<crate::mesh::topology::ClientBlobs>,
+        /// The most bytes of one upload (D7), a number exactly where `blobs` says what a client
+        /// may upload.
+        upload_bound: Option<u32>,
     },
     /// The store binding (docs/adr/0182): the most envelopes its queue holds not yet taken in
     /// (D6), and the receiving pool's keying, which reads the key of each send (D2).
@@ -2861,6 +2870,7 @@ fn generate_host_mesh(
         open_members,
         store_pools,
         http_request,
+        upload_bound,
         values,
         reads,
         ..
@@ -2994,6 +3004,7 @@ fn generate_host_mesh(
                         .then_some(machine_receipt),
                     retain_ms: *retain_ms,
                     blobs: *blobs,
+                    upload_bound,
                 },
                 TransportState::Https { .. } => unreachable!(
                     "generate_host_mesh: an https binding with neither `url` nor `listen` passed \

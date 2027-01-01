@@ -2216,7 +2216,9 @@ topology:
 /// peer over anything that cannot ask that store. A client of an `https` binding can, and a send
 /// of the same event that carries no reference is taken. Red if a transport is taken that cannot
 /// ask, if only a `<param>` is read for what a send carries, if the event is judged and not the
-/// send, if a server may send a reference to another server, or if a binding whose client is given grants does not say for how long.
+/// send, if a server may send a reference to another server, or if a binding
+/// whose client is given grants does not say for how long, or says what it uploads of a machine that
+/// takes no reference.
 #[test]
 fn a_reference_is_sent_to_no_peer_that_cannot_ask_for_the_blob() {
     let deploy = r##"version: "1.0"
@@ -2228,7 +2230,7 @@ topology:
         bindings:
           "#board": { transport: wss, url: "wss://board.example" }
           "#panel": { transport: zenoh_inbox }
-          "#phone": { transport: https, listen: "127.0.0.1:9443", authenticator: install, blobs: { grant_ms: 60000 } }
+          "#phone": { transport: https, listen: "127.0.0.1:9443", authenticator: install, blobs: { grant_ms: 60000, blob_timeout_ms: 5000, blob_streams: 8, uploads: { client_blobs: 4, client_blob_bytes: 4000, new_blobs: { interval_ms: 100, burst: 2 } } } }
   lobby:
     machines:
       board: { source: board.scxml, bindings: { "#rooms": { transport: wss } } }
@@ -2382,15 +2384,46 @@ topology:
         String::from_utf8_lossy(&taken.stderr)
     );
 
-    // D4: how long the client's grants stand is the binding's to say, where the machine holds
-    // references and nowhere else, and its peer table says it.
+    // D4, D6 and D7: what the client holds of the blobs is the binding's to say, where the machine
+    // holds references and nowhere else, and what it uploads where the machine takes one of it; and
+    // its peer table says it, with the bound of one upload the event's schema states.
     let plain = rooms("");
     let (taken, dir) = generated_with(deploy, &plain);
     assert!(taken.status.success());
     let table = generated_file_under(dir.path(), "_mesh_peers.rs");
-    let leased = "blobs: Some(sce_rust_mesh::peers::ClientBlobs { grant_ms: 60000 }),";
-    assert!(table.contains(leased), "{table}");
-    let unsaid = deploy.replace(", blobs: { grant_ms: 60000 }", "");
+    let said = r##"                blobs: Some(sce_rust_mesh::peers::ClientBlobs {
+                    grant_ms: 60000,
+                    blob_timeout_ms: 5000,
+                    blob_streams: 8,
+                    uploads: Some(sce_rust_mesh::peers::ClientUploads {
+                        bound: 1000,
+                        client_blobs: 4,
+                        client_blob_bytes: 4000,
+                        new_blobs: Some(sce_rust_mesh::peers::EdgeRate { interval_ms: 100, burst: 2 }),
+                    }),
+                }),
+"##;
+    assert!(table.contains(said), "{table}");
+    let blobs = deploy
+        .split_once(", blobs: ")
+        .and_then(|(_, rest)| rest.split_once(" }\n"))
+        .map(|(blobs, _)| blobs)
+        .expect("the binding says what its client holds");
+    let uploads = blobs
+        .split_once(", uploads: ")
+        .and_then(|(_, rest)| rest.strip_suffix(" }"))
+        .expect("and what it uploads");
+    let unsaid = deploy.replace(&format!(", blobs: {blobs}"), "");
+    let no_uploads = deploy.replace(&format!(", uploads: {uploads}"), "");
+    let none_fits = deploy.replace("client_blob_bytes: 4000", "client_blob_bytes: 999");
+    // The machine sends a reference and takes none.
+    let sends_one = rooms(&format!(
+        r##"<send target="#phone" event="photo.shown">{COVER}</send>"##
+    ))
+    .replace(
+        r##"<transition event="photo.shown">"##,
+        r##"<transition event="show.it">"##,
+    );
     let blobless = plain
         .lines()
         .filter(|line| {
@@ -2407,6 +2440,13 @@ topology:
             "is required where the machine holds",
         ),
         (deploy, blobless.as_str(), "this one holds none"),
+        (no_uploads.as_str(), plain.as_str(), "names no `uploads`"),
+        (none_fits.as_str(), plain.as_str(), "a blob of 1000 bytes"),
+        (
+            deploy,
+            sends_one.as_str(),
+            "no event the machine takes holds a reference",
+        ),
     ] {
         let refused = generated_with(deploy, document).0;
         let stderr = String::from_utf8(refused.stderr).expect("stderr utf8");
@@ -2417,6 +2457,14 @@ topology:
             "record: {rec}"
         );
     }
+    let (taken, dir) = generated_with(&no_uploads, &sends_one);
+    assert!(
+        taken.status.success(),
+        "a machine that takes no reference is uploaded none; stderr:\n{}",
+        String::from_utf8_lossy(&taken.stderr)
+    );
+    let table = generated_file_under(dir.path(), "_mesh_peers.rs");
+    assert!(table.contains("uploads: None,"), "{table}");
 }
 
 #[test]

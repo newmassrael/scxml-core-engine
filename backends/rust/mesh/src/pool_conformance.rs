@@ -212,7 +212,12 @@ const PHONES: OpenPeer = OpenPeer {
                 retry_ms: 1_000,
             },
             retain_ms: 60_000,
-            blobs: Some(ClientBlobs { grant_ms: 60_000 }),
+            blobs: Some(ClientBlobs {
+                grant_ms: 60_000,
+                blob_timeout_ms: 1_000,
+                blob_streams: 1,
+                uploads: None,
+            }),
         },
     },
     members: Members {

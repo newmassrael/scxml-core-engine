@@ -13346,7 +13346,8 @@ pub fn compile_mesh_transport(
         &effective_machine_name,
         pooled,
     )?;
-    mesh::topology::judge_client_blobs(model, &resolved, &effective_machine_name)?;
+    let upload_bound =
+        mesh::topology::judge_client_blobs(model, &resolved, &deploy_cfg, &effective_machine_name)?;
     let deadline_override_notices = resolution.deadline_overrides;
 
     // A device-level `transports.custom_tcp.listen:` requires this machine
@@ -13792,6 +13793,7 @@ pub fn compile_mesh_transport(
             open_members: &open_members,
             store_pools: &store_pools,
             http_request,
+            upload_bound,
             journal: machine_entry.is_some_and(|m| m.journal),
             no_std,
             values: &subscription_values,

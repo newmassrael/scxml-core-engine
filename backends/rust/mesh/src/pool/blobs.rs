@@ -1104,7 +1104,12 @@ mod tests {
             fresh_ms: None,
             receipt,
             retain_ms: 1_000,
-            blobs: Some(ClientBlobs { grant_ms: 100 }),
+            blobs: Some(ClientBlobs {
+                grant_ms: 100,
+                blob_timeout_ms: 1_000,
+                blob_streams: 1,
+                uploads: None,
+            }),
         }
     }
 

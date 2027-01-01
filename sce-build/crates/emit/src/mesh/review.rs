@@ -394,12 +394,33 @@ fn push_transport(name: &str, state: &TransportState, out: &mut Vec<Fact>) {
                 },
             ));
             out.push(Fact::new(at("retain-ms"), retain_ms.to_string()));
-            // docs/adr/0153, D4: how long a client's grant of a blob stands. An
-            // absent one is not a default: the machine holds no blob.
-            out.push(Fact::new(
-                at("blobs-grant-ms"),
-                blobs.map_or_else(|| "(none)".to_string(), |blobs| blobs.grant_ms.to_string()),
-            ));
+            // docs/adr/0153, D4, D6 and D7: what a client holds of the machine's
+            // blobs and how it carries them. An absent one is not a default: the
+            // machine holds no blob, or takes none from a client.
+            let uploads = blobs.and_then(|blobs| blobs.uploads);
+            let said = |n: Option<String>| n.unwrap_or_else(|| "(none)".to_string());
+            for (fact, value) in [
+                ("blobs-grant-ms", blobs.map(|b| b.grant_ms.to_string())),
+                (
+                    "blobs-blob-timeout-ms",
+                    blobs.map(|b| b.blob_timeout_ms.to_string()),
+                ),
+                (
+                    "blobs-blob-streams",
+                    blobs.map(|b| b.blob_streams.to_string()),
+                ),
+                (
+                    "blobs-client-blobs",
+                    uploads.map(|u| u.client_blobs.to_string()),
+                ),
+                (
+                    "blobs-client-blob-bytes",
+                    uploads.map(|u| u.client_blob_bytes.to_string()),
+                ),
+                ("blobs-new-blobs", uploads.map(|u| rate_text(u.new_blobs))),
+            ] {
+                out.push(Fact::new(at(fact), said(value)));
+            }
         }
         // Nothing to settle: the binding names the peer and no more (the key
         // is derived from the two machine names, and the router endpoints
@@ -441,6 +462,14 @@ fn push_transport(name: &str, state: &TransportState, out: &mut Vec<Fact>) {
     }
 }
 
+/// A limiter as the deployment gives it: `none`, or what it lets through.
+fn rate_text(rate: Option<HttpsRate>) -> String {
+    rate.map_or_else(
+        || "none".to_string(),
+        |r| format!("{} ms, burst {}", r.interval_ms, r.burst),
+    )
+}
+
 /// How fast a client may ask a server that accepts HTTP requests: each of its
 /// `limiters`, how many keys each tracks, and the proxies that name a client's
 /// address, under `name`.
@@ -452,11 +481,10 @@ fn push_edge(
     out: &mut Vec<Fact>,
 ) {
     for (limiter, rate) in limiters {
-        let said = rate.map_or_else(
-            || "none".to_string(),
-            |r| format!("{} ms, burst {}", r.interval_ms, r.burst),
-        );
-        out.push(Fact::new(format!("{name}.rate-{limiter}"), said));
+        out.push(Fact::new(
+            format!("{name}.rate-{limiter}"),
+            rate_text(*rate),
+        ));
     }
     out.push(Fact::new(
         format!("{name}.rate-max-tracked"),

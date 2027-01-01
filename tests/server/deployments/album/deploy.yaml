@@ -29,7 +29,11 @@ topology:
             receipt: durable
             mailbox: 65536
             retain_ms: 600000
-            blobs: { grant_ms: 600000 }
+            blobs:
+              grant_ms: 600000
+              blob_timeout_ms: 60000
+              blob_streams: 64
+              uploads: { client_blobs: 4096, client_blob_bytes: 4096000, new_blobs: none }
           "#viewer":
             transport: https
             listen: "127.0.0.1:9442"
@@ -37,7 +41,11 @@ topology:
             sign: album-door
             fresh_ms: 600000
             rate: none
-            blobs: { grant_ms: 600000 }
+            blobs:
+              grant_ms: 600000
+              blob_timeout_ms: 60000
+              blob_streams: 64
+              uploads: { client_blobs: 4096, client_blob_bytes: 4096000, new_blobs: none }
           "#frames": { transport: store, window: 1024 }
       frames:
         source: ../../documents/frame.scxml

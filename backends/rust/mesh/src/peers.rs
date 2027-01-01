@@ -175,12 +175,33 @@ pub struct HttpRequestBounds {
 }
 
 /// What a client of an accepting `https` binding holds of the blobs of the machine's store
-/// (docs/adr/0153, D4).
+/// (docs/adr/0153, D4), and how it carries them (D6 and D7).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ClientBlobs {
     /// How long the client's grant of a blob stands from when it was given, or last named in an
     /// exchange.
     pub grant_ms: u64,
+    /// How long an upload or a download may take from its first byte to its last.
+    pub blob_timeout_ms: u32,
+    /// The uploads and downloads served at once at most.
+    pub blob_streams: u32,
+    /// What the client may upload; `None` for a machine that takes no reference from a client.
+    pub uploads: Option<ClientUploads>,
+}
+
+/// What a client of an accepting `https` binding may upload to the machine's store (docs/adr/0153,
+/// D7).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ClientUploads {
+    /// The most bytes of one upload: the largest bound of a reference among the events the machine
+    /// takes, as the build read them.
+    pub bound: u32,
+    /// The blobs the client's grants name and its uploads in progress bring, at most.
+    pub client_blobs: u32,
+    /// The bytes of them, at most.
+    pub client_blob_bytes: u64,
+    /// The limiter of the uploads of one client; `None` where the deployment turned it off.
+    pub new_blobs: Option<EdgeRate>,
 }
 
 impl PeerLink {

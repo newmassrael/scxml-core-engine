@@ -22,9 +22,12 @@ a store that keeps blobs: `StorePart` gains `Blobs`, and `KeptIn` gains `blobs(h
 - `StorePart::needed_by` takes the places the machine holds references at beside its table: `P::BLOBS` of the generated
   policy, or `&BlobPlaces::NONE`.
 - A `SessionFactory` written by hand for a machine that holds references answers `blobs()` with the same places.
-- Write `blobs: { grant_ms: <ms> }` on the accepting side of each `https` binding of such a machine: how long a client's
-  grant of a blob stands unless the client names it again. It is refused on a machine that holds no reference.
-- Give `blobs: None` in a `PeerLink::HttpsAccept` written by hand, or `Some(ClientBlobs { grant_ms })`.
+- Write `blobs: { grant_ms: <ms>, blob_timeout_ms: <ms>, blob_streams: <n> }` on the accepting side of each `https`
+  binding of such a machine: how long a client's grant of a blob stands unless the client names it again, how long one
+  upload or download may take, and how many are carried at once. Where the machine takes an event that holds a `BlobRef`,
+  write `uploads: { client_blobs: <n>, client_blob_bytes: <bytes>, new_blobs: { interval_ms: <ms>, burst: <n> } }` in it
+  too. None has a default, and each is refused where it would say nothing.
+- Give `blobs: None` in a `PeerLink::HttpsAccept` written by hand, or `Some(ClientBlobs { .. })` with the same fields.
 - Match `PoolError::BlobCollected` as `Fenced` is matched: the session's write was not made and it is restored.
 - A server written by hand that reads `PublishedValues::store` itself asks `PublishedValues::blobs_of` of a value, and
   where it answers hands a subscriber what `RowBlobs::told` makes of each row: a row is kept with its references in

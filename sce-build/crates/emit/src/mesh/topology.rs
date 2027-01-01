@@ -2185,17 +2185,36 @@ pub fn refuse_references_out_of_reach(
     refused.map_or(Ok(()), Err)
 }
 
-/// Refuse an accepting `https` binding of the machine `machine_name`, whose document is
-/// `model`, that says nothing of what its client holds of the machine's blobs where the
-/// machine holds references to any, and one that says it where the machine holds none, which
-/// would silently do nothing (docs/adr/0153, D4). `targets` are the peers the deployment
-/// binds the machine to.
+/// The most bytes a client of `https` may upload to the machine `machine_name` of `deploy`, whose
+/// document is `model`: the largest bound of a reference among the events the machine takes
+/// (docs/adr/0153, D7). `None` where none of them holds one.
+fn upload_bound(model: &SCXMLModel, deploy: &DeployConfig, machine_name: &str) -> Option<u32> {
+    let taken = events_taken(machine_name, model, deploy);
+    model
+        .imported_records
+        .iter()
+        .filter(|(_, schema)| event_matches_any(&schema.event_name, &taken))
+        .filter_map(|(alias, _)| {
+            crate::forge::blob_ref::largest_bound(&model.imported_type_scope, alias)
+        })
+        .max()
+}
+
+/// Hold each accepting `https` binding of the machine `machine_name`, whose document is `model`,
+/// to what the machine holds of blobs (docs/adr/0153, D4 and D7), and answer the most bytes a
+/// client may upload to it, `None` where the machine takes no reference from one. `blobs:` is
+/// written exactly where the machine holds references, and its `uploads:` exactly where it takes
+/// one from a client, since what is written anywhere else would silently do nothing; and a client
+/// may hold at least one blob of the largest size it may upload. `targets` are the peers
+/// `deploy` binds the machine to.
 pub fn judge_client_blobs(
     model: &SCXMLModel,
     targets: &[ResolvedTarget],
+    deploy: &DeployConfig,
     machine_name: &str,
-) -> Result<(), TopologyError> {
+) -> Result<Option<u32>, TopologyError> {
     let keeps = crate::forge::static_lowering::blob_places::kept_in_tree(model);
+    let bound = upload_bound(model, deploy, machine_name);
     for peer in targets {
         let TransportState::Https {
             listen: Some(_),
@@ -2205,26 +2224,43 @@ pub fn judge_client_blobs(
         else {
             continue;
         };
-        let reason = match (keeps, blobs) {
-            (true, None) => {
-                "is required where the machine holds references to blobs: its `grant_ms` is how \
-                 long a client's grant of a blob stands unless the client names it again"
-            }
-            (false, Some(_)) => {
-                "is read only on a binding of a machine that holds references to blobs; this one \
-                 holds none"
-            }
-            (true, Some(_)) | (false, None) => continue,
+        let reason = match (blobs, keeps) {
+            (None, false) => continue,
+            (None, true) => "is required where the machine holds references to blobs: what a \
+                             client holds of them, and how it carries them"
+                .to_string(),
+            (Some(_), false) => "is read only on a binding of a machine that holds references to \
+                                 blobs; this one holds none"
+                .to_string(),
+            (Some(blobs), true) => match (blobs.uploads, bound) {
+                (None, None) => continue,
+                (None, Some(bound)) => format!(
+                    "names no `uploads`, what a client may upload, and the machine takes an \
+                     event that holds a reference to a blob of up to {bound} bytes"
+                ),
+                (Some(_), None) => "names `uploads`, and no event the machine takes holds a \
+                                    reference to a blob"
+                    .to_string(),
+                (Some(uploads), Some(bound)) if uploads.client_blob_bytes < u64::from(bound) => {
+                    format!(
+                        "`client_blob_bytes` of its `uploads` is {}, and a client may upload a \
+                         blob of {bound} bytes, the largest an event of the machine holds a \
+                         reference to",
+                        uploads.client_blob_bytes
+                    )
+                }
+                (Some(_), Some(_)) => continue,
+            },
         };
         return Err(TopologyError::InvalidBindingField {
             machine: machine_name.to_string(),
             target: peer.target.clone(),
             transport: peer.state.transport_name().to_string(),
             field: "blobs".to_string(),
-            reason: reason.to_string(),
+            reason,
         });
     }
-    Ok(())
+    Ok(bound)
 }
 
 /// Why a peer bound as `state` cannot ask the store a machine's references are of for a
@@ -3667,45 +3703,143 @@ fn validate_https_extras_partial(
     Ok(())
 }
 
-/// What a client of an accepting `https` binding holds of the blobs of the machine's store
-/// (docs/adr/0153, D4): the binding's `blobs:`. No key of it has a default.
+/// What a client of an accepting `https` binding holds of the blobs of the machine's store, and
+/// how it carries them (docs/adr/0153, D4, D6 and D7): the binding's `blobs:`. No key of it has a
+/// default.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
 pub struct ClientBlobs {
     /// How long a client's grant of a blob stands from when it was given, or last named in an
     /// exchange.
     pub grant_ms: u64,
+    /// How long an upload or a download may take from its first byte to its last.
+    pub blob_timeout_ms: u32,
+    /// The uploads and downloads the server carries at once at most.
+    pub blob_streams: u32,
+    /// What a client may upload; written exactly where the machine takes a reference from one
+    /// ([`judge_client_blobs`]).
+    pub uploads: Option<ClientUploads>,
 }
 
-/// `blobs:` as an `https` binding writes it: a map of `grant_ms`, a positive integer.
-fn client_blobs(value: &serde_yaml_ng::Value) -> Result<ClientBlobs, String> {
+/// What a client of an accepting `https` binding may upload (docs/adr/0153, D7): the `uploads:`
+/// of the binding's `blobs:`. The bound of one upload is no key of it: the build reads it from
+/// the events the machine takes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
+pub struct ClientUploads {
+    /// The blobs a client's grants name and its uploads in progress bring, at most.
+    pub client_blobs: u32,
+    /// The bytes of them, at most.
+    pub client_blob_bytes: u64,
+    /// The limiter of the uploads of one client; `None` for `none`.
+    pub new_blobs: Option<HttpsRate>,
+}
+
+/// The map `value`, whose keys are `keys`, each beside what it says: every one of them but
+/// `optional` is there and no other is. `Err` with what it lacks or names.
+fn closed_map<'v>(
+    value: &'v serde_yaml_ng::Value,
+    keys: &[(&str, &str)],
+    optional: &str,
+) -> Result<&'v serde_yaml_ng::Mapping, String> {
+    let named = || {
+        keys.iter()
+            .map(|(key, _)| format!("`{key}`"))
+            .collect::<Vec<_>>()
+            .join(", ")
+    };
     let map = value.as_mapping().ok_or_else(|| {
         format!(
-            "must be a map of `grant_ms` (got {})",
+            "must be a map of {} (got {})",
+            named(),
             render_yaml_value(value)
         )
     })?;
-    let mut grant_ms = None;
-    for (key, entry) in map {
-        if key.as_str() != Some("grant_ms") {
-            return Err(format!(
-                "names `{}`; its one key is `grant_ms`",
-                render_yaml_value(key)
-            ));
-        }
-        let ms = entry.as_u64().filter(|ms| *ms > 0).ok_or_else(|| {
-            format!(
-                "`grant_ms` must be a positive integer (got {})",
-                render_yaml_value(entry)
-            )
-        })?;
-        grant_ms = Some(ms);
+    if let Some(unknown) = map
+        .keys()
+        .find(|key| !keys.iter().any(|(known, _)| key.as_str() == Some(known)))
+    {
+        return Err(format!(
+            "names `{}`; its keys are {}",
+            render_yaml_value(unknown),
+            named()
+        ));
     }
-    let grant_ms = grant_ms.ok_or_else(|| {
-        "names no `grant_ms`, how long a client's grant of a blob stands unless the client names \
-         it again, which has no default"
-            .to_string()
-    })?;
-    Ok(ClientBlobs { grant_ms })
+    match keys
+        .iter()
+        .find(|(key, _)| *key != optional && map.get(key).is_none())
+    {
+        Some((key, says)) => Err(format!("names no `{key}`, {says}, which has no default")),
+        None => Ok(map),
+    }
+}
+
+/// The positive integer under `key` of `map`, which [`closed_map`] found there.
+fn positive(map: &serde_yaml_ng::Mapping, key: &str) -> Result<u64, String> {
+    let entry = &map[key];
+    entry.as_u64().filter(|n| *n > 0).ok_or_else(|| {
+        format!(
+            "`{key}` must be a positive integer (got {})",
+            render_yaml_value(entry)
+        )
+    })
+}
+
+/// [`positive`], of a number that fits 32 bits.
+fn positive_u32(map: &serde_yaml_ng::Mapping, key: &str) -> Result<u32, String> {
+    let entry = &map[key];
+    check_positive_u32(entry).map_err(|reason| format!("`{key}` {reason}"))?;
+    u32::try_from(positive(map, key)?).map_err(|e| format!("`{key}` {e}"))
+}
+
+/// `blobs:` as an `https` binding writes it.
+fn client_blobs(value: &serde_yaml_ng::Value) -> Result<ClientBlobs, String> {
+    let map = closed_map(
+        value,
+        &[
+            (
+                "grant_ms",
+                "how long a client's grant of a blob stands unless the client names it again",
+            ),
+            (
+                "blob_timeout_ms",
+                "how long an upload or a download may take",
+            ),
+            (
+                "blob_streams",
+                "how many uploads and downloads are carried at once",
+            ),
+            ("uploads", "what a client may upload"),
+        ],
+        "uploads",
+    )?;
+    Ok(ClientBlobs {
+        grant_ms: positive(map, "grant_ms")?,
+        blob_timeout_ms: positive_u32(map, "blob_timeout_ms")?,
+        blob_streams: positive_u32(map, "blob_streams")?,
+        uploads: map.get("uploads").map(client_uploads).transpose()?,
+    })
+}
+
+/// `uploads:` of `blobs:`.
+fn client_uploads(value: &serde_yaml_ng::Value) -> Result<ClientUploads, String> {
+    let of_uploads = |reason: String| format!("`uploads` {reason}");
+    let map = closed_map(
+        value,
+        &[
+            ("client_blobs", "how many blobs a client may hold"),
+            (
+                "client_blob_bytes",
+                "how many bytes the blobs of a client may hold",
+            ),
+            ("new_blobs", "how often a client may upload"),
+        ],
+        "",
+    )
+    .map_err(of_uploads)?;
+    Ok(ClientUploads {
+        client_blobs: positive_u32(map, "client_blobs").map_err(of_uploads)?,
+        client_blob_bytes: positive(map, "client_blob_bytes").map_err(of_uploads)?,
+        new_blobs: https_rate("new_blobs", &map["new_blobs"]).map_err(of_uploads)?,
+    })
 }
 
 /// Validate a store binding's one key (docs/adr/0182, D6): `window`, the most
@@ -8710,7 +8844,7 @@ topology:
             (
                 ", listen: \"0.0.0.0:9443\", authenticator: key, blobs: 60000",
                 "blobs",
-                "a map of `grant_ms`",
+                "a map of `grant_ms`, `blob_timeout_ms`, `blob_streams`, `uploads`",
             ),
             (
                 ", listen: \"0.0.0.0:9443\", authenticator: key, blobs: {}",
@@ -8718,14 +8852,34 @@ topology:
                 "names no `grant_ms`",
             ),
             (
-                ", listen: \"0.0.0.0:9443\", authenticator: key, blobs: { grant_ms: 0 }",
+                ", listen: \"0.0.0.0:9443\", authenticator: key, blobs: { grant_ms: 1, blob_streams: 1 }",
                 "blobs",
-                "positive integer",
+                "names no `blob_timeout_ms`",
+            ),
+            (
+                ", listen: \"0.0.0.0:9443\", authenticator: key, blobs: { grant_ms: 0, blob_timeout_ms: 1, blob_streams: 1 }",
+                "blobs",
+                "`grant_ms` must be a positive integer",
+            ),
+            (
+                ", listen: \"0.0.0.0:9443\", authenticator: key, blobs: { grant_ms: 1, blob_timeout_ms: 1, blob_streams: 4294967296 }",
+                "blobs",
+                "`blob_streams` ",
             ),
             (
                 ", listen: \"0.0.0.0:9443\", authenticator: key, blobs: { grants: 1 }",
                 "blobs",
-                "its one key is `grant_ms`",
+                "names `grants`; its keys are `grant_ms`",
+            ),
+            (
+                ", listen: \"0.0.0.0:9443\", authenticator: key, blobs: { grant_ms: 1, blob_timeout_ms: 1, blob_streams: 1, uploads: { client_blobs: 1, client_blob_bytes: 1 } }",
+                "blobs",
+                "`uploads` names no `new_blobs`",
+            ),
+            (
+                ", listen: \"0.0.0.0:9443\", authenticator: key, blobs: { grant_ms: 1, blob_timeout_ms: 1, blob_streams: 1, uploads: { client_blobs: 1, client_blob_bytes: 1, new_blobs: { interval_ms: 1 } } }",
+                "blobs",
+                "`uploads` `new_blobs` must be `none` or",
             ),
             (
                 ", url: \"https://cal.example\", authenticator: key, blobs: { grant_ms: 1 }",

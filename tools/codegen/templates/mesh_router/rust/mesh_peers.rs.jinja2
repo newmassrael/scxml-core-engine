@@ -192,7 +192,25 @@ pub const MACHINE: Machine = Machine {
                 fresh_ms: {% if peer.link.fresh_ms is not none %}Some({{ peer.link.fresh_ms }}){% else %}None{% endif %},
                 receipt: {{ receipt(peer.link.receipt) }},
                 retain_ms: {{ peer.link.retain_ms }},
-                blobs: {% if peer.link.blobs is not none %}Some(sce_rust_mesh::peers::ClientBlobs { grant_ms: {{ peer.link.blobs.grant_ms }} }){% else %}None{% endif %},
+{%- if peer.link.blobs is not none %}
+                blobs: Some(sce_rust_mesh::peers::ClientBlobs {
+                    grant_ms: {{ peer.link.blobs.grant_ms }},
+                    blob_timeout_ms: {{ peer.link.blobs.blob_timeout_ms }},
+                    blob_streams: {{ peer.link.blobs.blob_streams }},
+{%- if peer.link.blobs.uploads is not none %}
+                    uploads: Some(sce_rust_mesh::peers::ClientUploads {
+                        bound: {{ peer.link.upload_bound }},
+                        client_blobs: {{ peer.link.blobs.uploads.client_blobs }},
+                        client_blob_bytes: {{ peer.link.blobs.uploads.client_blob_bytes }},
+                        new_blobs: {{ edge_rate(peer.link.blobs.uploads.new_blobs) }},
+                    }),
+{%- else %}
+                    uploads: None,
+{%- endif %}
+                }),
+{%- else %}
+                blobs: None,
+{%- endif %}
             },
 {%- elif peer.link.kind == "store" %}
             link: PeerLink::Store {

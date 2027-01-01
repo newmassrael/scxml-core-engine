@@ -225,6 +225,7 @@ mod tests {
                 open_members: &self.members,
                 store_pools: &self.store_pools,
                 http_request: None,
+                upload_bound: None,
                 journal: false,
                 no_std,
                 values: &self.values,
