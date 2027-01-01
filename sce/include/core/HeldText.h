@@ -12,7 +12,6 @@
 
 #include <optional>
 #include <string>
-#include <utility>
 
 namespace SCE::Core {
 
@@ -24,7 +23,10 @@ public:
     }
 
     HeldText &operator=(std::string &&value) & {
-        held_ = std::move(value);
+        if (!held_.has_value()) {
+            held_.emplace();
+        }
+        held_->swap(value);
         return *this;
     }
 
