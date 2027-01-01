@@ -8552,8 +8552,8 @@ value itself the first, and `K` the members of every object it holds together.
   runtime's reader of the type made of a text, which refuses what a delivery refuses;
   there is no other way to make one. A method of the host takes none as an argument
   (`validation/native-action-argument`), only the text of a member. A run trace says a
-  variable of the type as a saved state does, and the data of no event that holds one,
-  since the document's model holds no value of it.
+  variable of the type as a saved state does, and the data of an event that holds one
+  with the object as itself, since the document's model holds a value of the type.
 - **A saved state's shape names the type by the numbers of its three bounds.** A step
   to a version whose every bound is at least the old one's is a widening and needs no
   element of the `<sce:migration>`; one that shrinks is refused as any other change of
