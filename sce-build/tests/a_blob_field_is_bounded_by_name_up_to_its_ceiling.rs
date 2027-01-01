@@ -11,6 +11,7 @@ use std::process::Command;
 use sce_build::forge::blob_ref::BLOB_REF_DOCUMENT;
 use sce_build::forge::model::ForgeDocument;
 use sce_build::forge::{pseudo, unpseudo};
+use sce_build::generator::Language;
 use tempfile::tempdir;
 
 /// `sce-codegen <args…> <doc>` with JSON diagnostics: whether it succeeded, and
@@ -229,10 +230,12 @@ fn a_lane_that_holds_no_blob_refuses_the_document() {
     let album = schema(r#"sce:type="record:Photo" sce:max-size="photo_bytes=10""#);
     let typed = r#"<data id="count" sce:type="uint32" expr="0"/>"#;
     let machine = machine("sce-static", "album.scxml", typed);
-    for lane in ["cpp", "kotlin", "python", "go", "swift", "c11"] {
+    // Rust is the one lane that holds a blob.
+    for &lane in Language::ALL.iter().filter(|&&l| l != Language::Rust) {
+        let lane = format!("{lane:?}").to_lowercase();
         for doc in [&album, &machine] {
             refused(
-                &["check", "-l", lane],
+                &["check", "-l", &lane],
                 doc,
                 &[("album.scxml", &album)],
                 &[
