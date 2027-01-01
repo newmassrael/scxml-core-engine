@@ -280,6 +280,10 @@ scan_exclusions = [
     # The deployment whose Bazel build holds the verdict of its seams (ADR 0238 order step
     # 4). Measured 2026-12-28 over its 3 Rust sources: no citation of any ledger.
     "tests/seam_deployment/",
+    # The crates a consumer's Bazel build makes of a statechart, its seam and a body
+    # (ADR 0238 order step 5). Measured 2027-01-01 over its 2 Rust sources: no citation of
+    # any ledger.
+    "tests/bazel_consumer/rust/",
 ]
 severity_missing = "reject"
 # Path B curated: every §bytesguard- cite is bound to a Section.implementations
