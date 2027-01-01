@@ -34,6 +34,8 @@ mod a_list_is_assigned_what_an_algorithm_returns;
 mod a_list_states_its_lower_count_in_its_type;
 #[path = "../a_map_an_algorithm_returns_is_taken_whole_by_a_map_variable.rs"]
 mod a_map_an_algorithm_returns_is_taken_whole_by_a_map_variable;
+#[path = "../a_map_of_the_sorted_lookup_is_searched_by_halving.rs"]
+mod a_map_of_the_sorted_lookup_is_searched_by_halving;
 #[path = "../a_map_order_names_a_comparison_judged_where_the_type_is_declared.rs"]
 mod a_map_order_names_a_comparison_judged_where_the_type_is_declared;
 #[path = "../a_statechart_takes_a_text_an_algorithm_returns.rs"]

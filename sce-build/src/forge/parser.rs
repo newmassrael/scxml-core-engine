@@ -24344,6 +24344,18 @@ fn read_schema_value_type(
                     )),
                 ));
             }
+            // docs/adr/0263, D6: a schema's field holds a map of the hashed
+            // lookup alone.
+            if let Some(sorted) = written.sorted_map() {
+                return Err(located(
+                    data,
+                    doc_name,
+                    crate::forge::error::GenerateError::unsupported(format!(
+                        "{element}: {}",
+                        crate::forge::value_type::record_map_lookup_unheld(&sorted.to_string())
+                    )),
+                ));
+            }
         }
         FieldPlace::Member => {}
     }

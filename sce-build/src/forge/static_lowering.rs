@@ -2150,6 +2150,40 @@ pub fn lent_map_unlowered(scope: &StaticScope, lane: &str) -> Result<(), Generat
 }
 
 /// The refusal of a statechart whose scope calls an imported algorithm that
+/// takes or returns a map or a set of the sorted lookup, on the lane `lane`
+/// (docs/adr/0263, D6): the map is lent or taken whole with its positions, which
+/// a lane lowers in the change that keeps one in an algorithm
+/// ([`crate::forge::codegen_matrix::ALGORITHM_MAP_LOOKUP_BACKENDS`],
+/// [`StaticTarget::lends_sorted_maps`]). `Ok` for a scope that lends no such map
+/// and takes none back.
+pub(crate) fn lent_map_lookup_unlowered(
+    scope: &StaticScope,
+    lane: &str,
+) -> Result<(), GenerateError> {
+    let sorted = scope.callees.iter().find_map(|callee| {
+        let value = callee.value.as_ref()?;
+        value
+            .params
+            .iter()
+            .chain(value.ret.as_ref())
+            .find_map(|slot| match slot {
+                StaticSlot::Map(map) if map.ty.sorted_map().is_some() => Some((callee, map)),
+                _ => None,
+            })
+    });
+    match sorted {
+        Some((callee, map)) => Err(GenerateError::unsupported(format!(
+            "`{}(…)`: an imported algorithm that takes or returns {}, a map or a set of the \
+             sorted lookup, has no {lane} lowering of the call yet ({})",
+            callee.alias,
+            map.ty.as_attr(),
+            crate::forge::value_type::MAP_LOOKUP_LANDING
+        ))),
+        None => Ok(()),
+    }
+}
+
+/// The refusal of a statechart whose scope calls an imported algorithm that
 /// takes or returns a map or a set whose type names the comparison its keys
 /// are walked in, on the lane `lane` (docs/adr/0207, D6 and D8): the map is
 /// lent or taken whole in its order, which a lane lowers in the step that
@@ -3649,6 +3683,20 @@ pub trait StaticTarget {
             .language()
             .is_some_and(|lang| ALGORITHM_MAP_ORDER_BACKENDS.contains(&lang))
     }
+    /// Whether this target lends an imported algorithm a map or a set of the
+    /// sorted lookup, and takes one back (docs/adr/0263, D4): the algorithm
+    /// finds a key in the positions its caller's map keeps. A target that does
+    /// not refuses the document that makes such a call by name
+    /// ([`lent_map_lookup_unlowered`]). A generated backend answers by
+    /// [`crate::forge::codegen_matrix::ALGORITHM_MAP_LOOKUP_BACKENDS`], the
+    /// list its algorithm's own lowering of such a map is held to; the
+    /// Interpreter, which is no [`Language`], answers for itself.
+    fn lends_sorted_maps(&self) -> bool {
+        use crate::forge::codegen_matrix::ALGORITHM_MAP_LOOKUP_BACKENDS;
+        self.expr_target()
+            .language()
+            .is_some_and(|lang| ALGORITHM_MAP_LOOKUP_BACKENDS.contains(&lang))
+    }
     /// Whether this target lowers a graph and the statements over one
     /// (docs/adr/0165, D7). A target that does not refuses the document that
     /// holds one by the element's name ([`crate::forge::graph::unlowered`]),
@@ -5142,6 +5190,7 @@ pub trait StaticTarget {
         _value: Option<&str>,
         _capacity: u32,
         _order: Option<&str>,
+        _lookup: crate::forge::value_type::MapLookup,
     ) -> Option<String> {
         None
     }
@@ -5156,6 +5205,7 @@ pub trait StaticTarget {
         _value: Option<&str>,
         _capacity: u32,
         _order: Option<&str>,
+        _lookup: crate::forge::value_type::MapLookup,
     ) -> Option<String> {
         None
     }
@@ -7255,6 +7305,36 @@ fn rust_bound_local(
     }
 }
 
+/// The storage a Rust map of the lookup `lookup` is held in, over `storage`
+/// (docs/adr/0263, D4): the storage itself where the type names none, and the
+/// runtime's `Sorted` over it where it names the sorted lookup.
+fn rust_looked_up_storage(storage: &str, lookup: crate::forge::value_type::MapLookup) -> String {
+    match lookup {
+        crate::forge::value_type::MapLookup::Hashed => storage.to_string(),
+        crate::forge::value_type::MapLookup::Sorted => {
+            format!(
+                "{}::Sorted<{storage}>",
+                crate::forge::composed_lowering::RUST_PORTABLE
+            )
+        }
+    }
+}
+
+/// The refusal of a table of the sorted lookup on a machine whose deployment
+/// keeps its tables by their rows (docs/adr/0249, D1; docs/adr/0263, D6): the
+/// storage that records what moved in a table keeps no order of its keys.
+fn table_of_sorted_lookup(var: &crate::model::Variable) -> GenerateError {
+    GenerateError::unsupported_at(
+        format!(
+            "<data id=\"{}\">: a table the deployment keeps by its rows is searched by its hash \
+             index, and its type names the sorted lookup ({})",
+            var.id,
+            crate::forge::value_type::MAP_LOOKUP_LANDING
+        ),
+        var.source_location.clone(),
+    )
+}
+
 /// The type the adapter of a call is lent the map of the slot type `ty` in, of
 /// the bound `bound` (docs/adr/0108, D6 items 1 and 4): the type the machine
 /// holds a variable of the same parts in, a record and a value of an enum in
@@ -7355,12 +7435,19 @@ fn rust_lent_map_type(
     // A machine that keeps its tables by their rows lends a table and any other
     // map it holds to one adapter, each in its own storage (docs/adr/0249, D2),
     // as the algorithm takes either.
-    let storage = if target.tables_by_rows {
-        let name = format!("S{index}");
-        bounds.push(format!("{name}: ::sce_rust_runtime::MapStorage"));
-        name
-    } else {
-        crate::forge::composed_lowering::RUST_STORAGE.to_string()
+    // A map of the sorted lookup is no table of a machine that keeps its
+    // tables by their rows (refused where the field is typed), so it is lent in
+    // the one storage a variable of its type is held in.
+    let lookup = ty
+        .map_lookup()
+        .unwrap_or(crate::forge::value_type::MapLookup::Hashed);
+    let storage = match lookup {
+        crate::forge::value_type::MapLookup::Hashed if target.tables_by_rows => {
+            let name = format!("S{index}");
+            bounds.push(format!("{name}: ::sce_rust_runtime::MapStorage"));
+            name
+        }
+        lookup => rust_looked_up_storage(crate::forge::composed_lowering::RUST_STORAGE, lookup),
     };
     Some(rust_map_type(
         &key,
@@ -10664,12 +10751,13 @@ impl StaticTarget for RustTarget<'_> {
         value: Option<&str>,
         capacity: u32,
         order: Option<&str>,
+        lookup: crate::forge::value_type::MapLookup,
     ) -> Option<String> {
         Some(rust_map_type(
             key,
             value,
             &capacity.to_string(),
-            crate::forge::composed_lowering::RUST_STORAGE,
+            &rust_looked_up_storage(crate::forge::composed_lowering::RUST_STORAGE, lookup),
             order,
         ))
     }
@@ -10682,6 +10770,9 @@ impl StaticTarget for RustTarget<'_> {
         value: Option<&str>,
         capacity: u32,
         order: Option<&str>,
+        // A table of the sorted lookup is refused before it is typed
+        // ([`table_of_sorted_lookup`]), so a table is searched by its hash.
+        _lookup: crate::forge::value_type::MapLookup,
     ) -> Option<String> {
         self.tables_by_rows.then(|| {
             rust_map_type(
@@ -14367,6 +14458,9 @@ pub fn lower(
     if !target.lends_ordered_maps() {
         lent_map_order_unlowered(&scope, lang)?;
     }
+    if !target.lends_sorted_maps() {
+        lent_map_lookup_unlowered(&scope, lang)?;
+    }
     // Asked again, as the map refusal above is, of a target lowered on its own
     // ([`text_call_unlowered`]).
     text_call_unlowered(&scope, lang, target.text_calls())?;
@@ -15145,6 +15239,11 @@ pub fn lower(
                     // docs/adr/0249, D1 and D2: a table the deployment keeps by
                     // its rows is held in the storage that records what moved.
                     let table = held.table.filter(|_| model.is_row_table(var));
+                    if table.is_some()
+                        && ty.map_lookup() == Some(crate::forge::value_type::MapLookup::Sorted)
+                    {
+                        return Err(table_of_sorted_lookup(var));
+                    }
                     let rows = table.is_some();
                     let held = table.unwrap_or(held.ty);
                     let (view, read) = target.map_published(&held, &name);
@@ -17403,11 +17502,18 @@ fn striped_field(
         key,
         value,
         max: Some(count),
+        lookup,
         ..
     } = ty
     else {
         return Err(unheld());
     };
+    if *lookup == crate::forge::value_type::MapLookup::Sorted {
+        return Err(refused(format!(
+            "its type `{ty}` is a map of the sorted lookup, whose values lie in no stripes \
+             (docs/adr/0263, D6)"
+        )));
+    }
     let (text, width) = match value.as_ref() {
         AlgorithmValueType::Bytes { max: Some(width) } => (false, width),
         AlgorithmValueType::Text { max: Some(width) } => (true, width),
@@ -17775,13 +17881,17 @@ fn held_map_type(
         .and_then(crate::forge::value_type::MapOrder::comparison)
         .map(|alias| declarations.map_order(alias, &key, key_part, element))
         .transpose()?;
+    let lookup = ty
+        .map_lookup()
+        .ok_or_else(|| map_not_lowered(element, lang))?;
     let held = declarations
         .target
-        .map_type(&key, value_held, capacity, order.as_deref())
+        .map_type(&key, value_held, capacity, order.as_deref(), lookup)
         .ok_or_else(|| map_not_lowered(element, lang))?;
-    let table = declarations
-        .target
-        .table_type(&key, value_held, capacity, order.as_deref());
+    let table =
+        declarations
+            .target
+            .table_type(&key, value_held, capacity, order.as_deref(), lookup);
     // A target that declares its map types declares each once, after the
     // types of its parts, a map's value among them.
     // ... and one whose value is a record that holds a map over what starts
@@ -31438,6 +31548,7 @@ impl StaticTarget for CTarget {
         value: Option<&str>,
         capacity: u32,
         order: Option<&str>,
+        _lookup: crate::forge::value_type::MapLookup,
     ) -> Option<String> {
         Some(c11_map_type(key, value, capacity, order))
     }
@@ -43525,7 +43636,7 @@ mod tests {
         let hats = c11_place("map<uint32, record:Hat>[2]");
         let key = |key: &str| PlaceStep::Key {
             key: key.to_string(),
-            map: hats.clone(),
+            map: Box::new(hats.clone()),
         };
         assert_eq!(place_shape(&[]), "");
         assert_eq!(place_shape(&[key("1")]), PLACE_KEY_STEP);

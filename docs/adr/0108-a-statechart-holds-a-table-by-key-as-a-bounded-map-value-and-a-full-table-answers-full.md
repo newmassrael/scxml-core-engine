@@ -56,6 +56,8 @@
   Amended by: ADR 0162 (2026-11-29), D2: `K` gains `decimal(P, S)`, whose equality is exact and whose every value is
   bounded, so a record whose fields are decimals is a key too; the keys of one map are of one type, and are compared
   by the integer of their digits. No lane lowers a map or a set of decimals yet, and each refuses one by name.
+  Amended by: ADR 0263 (2027-01-01): a map's or a set's type may name `lookup:sorted`, a binary search of its keys
+  in order, with its own cost contract (`KeyedSearch`); the hash index is what a type that names no lookup keeps.
 - Date: 2026-11-19
 - Amends, once accepted (each amended document gains an "Amended by: ADR 0108" line in the landing that moves it):
   - `sce-build/src/forge/value_type.rs`'s grammar (docs/adr/0086, section 1): two constructors, `map<K, V>[B]` and

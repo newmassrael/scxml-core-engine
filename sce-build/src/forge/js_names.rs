@@ -80,7 +80,8 @@ pub fn map_descriptor(
 }
 
 /// The descriptor of the map or the set at `map`: its key, `set: true` for a
-/// set, and `order`, the function of its comparison, where one is handed.
+/// set, `order`, the function of its comparison, where one is handed, and
+/// `lookup: 'sorted'` for a type of the sorted lookup (docs/adr/0263, D4).
 pub fn keyed_descriptor(
     map: &crate::forge::value_path::Place,
     base: Option<&crate::forge::value_type::TypeScope>,
@@ -96,7 +97,13 @@ pub fn keyed_descriptor(
     let order = order
         .map(|function| format!(", order: {function}"))
         .unwrap_or_default();
-    Some(format!("{{key: {key}{set}{order}}}"))
+    let lookup = map
+        .ty
+        .map_lookup()
+        .and_then(crate::forge::value_type::MapLookup::word)
+        .map(|word| format!(", lookup: '{word}'"))
+        .unwrap_or_default();
+    Some(format!("{{key: {key}{set}{order}{lookup}}}"))
 }
 
 /// The type of a key as the library's `keyText` reads it (docs/adr/0108, D1):

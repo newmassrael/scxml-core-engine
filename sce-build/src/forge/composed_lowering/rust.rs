@@ -1559,6 +1559,7 @@ mod tests {
                 maps: true,
                 map_values: true,
                 map_orders: true,
+                map_lookups: true,
                 text_lists: true,
                 record_lists: true,
                 record_maps: true,

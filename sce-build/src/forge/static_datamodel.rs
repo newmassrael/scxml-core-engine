@@ -10788,7 +10788,7 @@ mod tests {
             inner.steps,
             [PlaceStep::Key {
                 key: "k".to_string(),
-                map: whole.place.clone(),
+                map: Box::new(whole.place.clone()),
             }]
         );
         assert_eq!(inner.place.ty.to_string(), "map<uint32, uint32>[2]");

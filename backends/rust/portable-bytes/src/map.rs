@@ -20,7 +20,8 @@
 //!   so an operation reads at most one cell past the entries held, each slot
 //!   keeping the cell that names it, so a clear empties those cells alone;
 //!   or, in [`Linear`] storage, no index, a lookup comparing the key with
-//!   each key the map holds.
+//!   each key the map holds, or, in [`Sorted`] storage (docs/adr/0263), the
+//!   positions of the keys in their order, a lookup halving them.
 //!
 //! A map whose type names the comparison its keys are walked in
 //! (docs/adr/0207, D1), its order `O` ([`MapOrder`]), is walked in that
@@ -307,7 +308,7 @@ pub trait FromSeed {
 /// is a fixed sequence of atoms, and two keys are one key exactly when they are
 /// the same sequence. Each atom is a value of one of the three kinds of exact
 /// equality D1 admits.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum KeyAtom<'k> {
     /// A fixed-width integer, or the number an enum declares for a value, as the
     /// 128-bit integer it is whatever its width, so a literal, a narrower value
@@ -542,6 +543,21 @@ fn same_key<A: MapKey + ?Sized, B: MapKey + ?Sized>(a: &A, b: &B) -> bool {
     A::ATOMS == B::ATOMS && (0..A::ATOMS).all(|at| a.atom(at) == b.atom(at))
 }
 
+/// How `a` stands to `b` in the order a [`Sorted`] map searches its keys in:
+/// the atoms of each compared in turn, the first that differs deciding, an
+/// integer by its value, a `bool` `false` before `true`, and a text or a byte
+/// string by its bytes, a prefix first. Total, and equal exactly where
+/// [`same_key`] says one key, since an atom's equality is its ordering's.
+fn key_order<A: MapKey + ?Sized, B: MapKey + ?Sized>(a: &A, b: &B) -> core::cmp::Ordering {
+    for at in 0..A::ATOMS.min(B::ATOMS) {
+        match a.atom(at).cmp(&b.atom(at)) {
+            core::cmp::Ordering::Equal => {}
+            other => return other,
+        }
+    }
+    A::ATOMS.cmp(&B::ATOMS)
+}
+
 /// The hash of `key` under `seed`: SipHash-1-3 of its atoms' canonical bytes.
 fn hash_of<Q: MapKey + ?Sized>(seed: &MapSeed, key: &Q) -> u64 {
     let mut sip = SipHash13::new(seed);
@@ -621,6 +637,15 @@ pub trait MapStorage: storage::Sealed {
     /// (docs/adr/0249, D2): `()`, nothing, in every storage but `Rows`.
     #[doc(hidden)]
     type Record<K>: storage::Record<K>;
+    /// The storage that keeps a map like this one's beside a search of its
+    /// keys in order ([`Sorted`], docs/adr/0263, D4), which holds its own
+    /// slots: what a map an algorithm builds beside one it is lent takes
+    /// where its type names that lookup.
+    type ByKey: SearchedByKey<Owned = Self::ByKey>;
+    /// The storage that keeps a map like this one's with the lookup of a map
+    /// whose type names none: this storage, and what a [`Sorted`] one is kept
+    /// over.
+    type Plain: MapStorage;
 
     /// The slots and the index of a copy of a map of this storage, `slots` and
     /// `index`, its order starting at `head` and holding `live` entries, in
@@ -652,6 +677,8 @@ impl MapStorage for Inline {
     type Owned = Inline;
     type Generation = ();
     type Record<K> = ();
+    type ByKey = Sorted<Inline>;
+    type Plain = Inline;
 
     fn owned_parts<K: Clone, V: Clone, const N: usize>(
         slots: &Self::Slots<K, V, N>,
@@ -683,6 +710,8 @@ impl MapStorage for Heap {
     type Owned = Heap;
     type Generation = ();
     type Record<K> = ();
+    type ByKey = Sorted<Heap>;
+    type Plain = Heap;
 
     fn owned_parts<K: Clone, V: Clone, const N: usize>(
         slots: &Self::Slots<K, V, N>,
@@ -722,6 +751,8 @@ impl MapStorage for Linear {
     type Owned = Linear;
     type Generation = ();
     type Record<K> = ();
+    type ByKey = Sorted<Inline>;
+    type Plain = Linear;
 
     fn owned_parts<K: Clone, V: Clone, const N: usize>(
         slots: &Self::Slots<K, V, N>,
@@ -730,6 +761,87 @@ impl MapStorage for Linear {
         _live: usize,
     ) -> storage::OwnedParts<Self, K, V, N> {
         (slots.duplicate(), *index)
+    }
+}
+
+/// A storage a [`Sorted`] map is kept over: [`Inline`] and `Heap`, the two
+/// that hold their own slots.
+pub trait SortedBase: MapStorage + storage::Sealed {
+    /// The slots of a sorted map of `N` entries, which keep no stamp.
+    #[doc(hidden)]
+    type SortedSlots<K, V, const N: usize>: storage::SlotStore<K, V, (), ()>;
+    /// The positions of a sorted map's order of `N` entries, beside as many
+    /// more, which a copy into a larger bound ranks the copied map's slots in.
+    #[doc(hidden)]
+    type SortedCells<const N: usize>: storage::CellStore + Clone + PartialEq;
+
+    /// A copy of the slots.
+    #[doc(hidden)]
+    fn duplicate_slots<K: Clone, V: Clone, const N: usize>(
+        slots: &Self::SortedSlots<K, V, N>,
+    ) -> Self::SortedSlots<K, V, N>;
+}
+
+impl SortedBase for Inline {
+    type SortedSlots<K, V, const N: usize> = InlineElements<storage::Slot<K, V, (), ()>, N>;
+    type SortedCells<const N: usize> = [[u32; N]; 2];
+
+    fn duplicate_slots<K: Clone, V: Clone, const N: usize>(
+        slots: &Self::SortedSlots<K, V, N>,
+    ) -> Self::SortedSlots<K, V, N> {
+        slots.duplicate()
+    }
+}
+
+#[cfg(feature = "alloc")]
+impl SortedBase for Heap {
+    type SortedSlots<K, V, const N: usize> = alloc::vec::Vec<storage::Slot<K, V, (), ()>>;
+    type SortedCells<const N: usize> = alloc::vec::Vec<u32>;
+
+    fn duplicate_slots<K: Clone, V: Clone, const N: usize>(
+        slots: &Self::SortedSlots<K, V, N>,
+    ) -> Self::SortedSlots<K, V, N> {
+        slots.clone()
+    }
+}
+
+/// The storage of a map whose lookup is a binary search of its keys
+/// (docs/adr/0263): the slots of `S` and, beside them, the positions of the
+/// keys in the order of their atoms ([`key_order`]), so a lookup compares at
+/// most as many keys as the binary digits of the entries held, whatever keys a
+/// peer chose, and hashes none. A put of an absent key and a remove move the
+/// positions after theirs by one. Which entries the map holds, their walk
+/// order, what each operation answers, its saved form and its equality with a
+/// map of another storage are what they are of a map in `S`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Sorted<S>(PhantomData<S>);
+
+impl<S> storage::Sealed for Sorted<S> {}
+
+/// A storage whose maps find a key by a binary search of the keys in order:
+/// [`Sorted`] and no other. What a function whose cost is declared for such a
+/// lookup states of the storage it is lent.
+pub trait SearchedByKey: MapStorage {}
+
+impl<S: SortedBase> SearchedByKey for Sorted<S> {}
+
+impl<S: SortedBase> MapStorage for Sorted<S> {
+    type Stamp = ();
+    type Slots<K, V, const N: usize> = S::SortedSlots<K, V, N>;
+    type Cells<const N: usize> = storage::Ranked<S::SortedCells<N>>;
+    type Owned = Sorted<S>;
+    type Generation = ();
+    type Record<K> = ();
+    type ByKey = Sorted<S>;
+    type Plain = S;
+
+    fn owned_parts<K: Clone, V: Clone, const N: usize>(
+        slots: &Self::Slots<K, V, N>,
+        index: &Self::Cells<N>,
+        _head: u32,
+        _live: usize,
+    ) -> storage::OwnedParts<Self, K, V, N> {
+        (S::duplicate_slots(slots), index.clone())
     }
 }
 
@@ -763,6 +875,8 @@ impl<'a> MapStorage for Lent<'a> {
     type Owned = Linear;
     type Generation = u64;
     type Record<K> = ();
+    type ByKey = Sorted<Inline>;
+    type Plain = Lent<'a>;
 
     /// Each slot taken copied into the value, at its number, without its
     /// generation, which a copy, naming no slot, does not keep.
@@ -803,6 +917,8 @@ impl<'a> MapStorage for LentIndexed<'a> {
     type Owned = Inline;
     type Generation = u64;
     type Record<K> = ();
+    type ByKey = Sorted<Inline>;
+    type Plain = LentIndexed<'a>;
 
     /// Each slot taken copied into the value, at its number, without its
     /// generation, and the index built again at twice the bound from the
@@ -1226,7 +1342,7 @@ mod storage {
         /// (`BoundedMap::limit`), at `vacant`, the empty cell that search
         /// stopped at, where it answered one and nothing was entered or let go
         /// since.
-        fn enter<K, V, G>(
+        fn enter<K: MapKey, V, G>(
             &mut self,
             slots: &mut [Slot<K, V, H, G>],
             head: u32,
@@ -1253,16 +1369,26 @@ mod storage {
             slots: &mut [Slot<K, V, H, G>],
             head: u32,
         );
-        /// Take in every entry of `slots` linked from `head`, each stamped as
-        /// it is, into an index that holds no key, the map holding `live`
-        /// entries and limited to `limit`: the index of a copy of a map.
-        fn refill<K, V, G>(
+        /// Whether the index keeps the positions of an order of the keys, which
+        /// a copy into a map of another bound ranks rather than searches for.
+        const KEEPS_POSITIONS: bool = false;
+        /// The link at position `at` of an index that keeps positions.
+        fn position_link(&self, _at: usize) -> u32 {
+            super::NIL
+        }
+        /// Take in, into an index that holds no key, the positions of another
+        /// map's order of `live` entries, `position` naming the link at each,
+        /// `walk` the links of that map in its walk order, which this map
+        /// holds at the slots numbered from 0 in that order, the map limited
+        /// to `limit`.
+        fn adopt(
             &mut self,
-            slots: &mut [Slot<K, V, H, G>],
-            head: u32,
-            live: usize,
-            limit: usize,
-        );
+            _limit: usize,
+            _live: usize,
+            _position: impl Fn(usize) -> u32,
+            _walk: impl Iterator<Item = u32>,
+        ) {
+        }
         /// How many cells of the index name a slot, or `None` for an index
         /// that keeps no cells.
         #[cfg(test)]
@@ -1317,6 +1443,22 @@ mod storage {
                 self.name_slot(slots, cell, at);
                 at = slots[number].next;
             }
+        }
+
+        /// The index at twice the limit, each entry at the cell its stamp
+        /// first probes free: an index on the heap holds no cell for a map
+        /// that holds nothing.
+        pub(super) fn refill<K, V, G>(
+            &mut self,
+            slots: &mut [Slot<K, V, KeyStamp, G>],
+            head: u32,
+            live: usize,
+            limit: usize,
+        ) {
+            if live == 0 {
+                return;
+            }
+            self.rebuild(slots, head, limit.saturating_mul(2));
         }
 
         /// The cell `cell` names the slot `at` links to, and the slot keeps
@@ -1509,22 +1651,6 @@ mod storage {
             self.rebuild(slots, head, len);
         }
 
-        /// The index at twice the limit, each entry at the cell its stamp
-        /// first probes free: an index on the heap holds no cell for a map
-        /// that holds nothing.
-        fn refill<K, V, G>(
-            &mut self,
-            slots: &mut [Slot<K, V, KeyStamp, G>],
-            head: u32,
-            live: usize,
-            limit: usize,
-        ) {
-            if live == 0 {
-                return;
-            }
-            self.rebuild(slots, head, limit.saturating_mul(2));
-        }
-
         #[cfg(test)]
         fn occupied(&self) -> Option<usize> {
             Some(
@@ -1540,6 +1666,201 @@ mod storage {
                 slot.entry.is_none()
                     || (slot.stamp.cell < self.cells.cell_count()
                         && self.cells.cell(slot.stamp.cell) == super::link_to(number))
+            })
+        }
+    }
+
+    /// The index of a [`super::Sorted`] map (docs/adr/0263, D3): the link to the
+    /// slot of each entry at its position in the order of the keys' atoms,
+    /// `len` of them, the first half of the cells; the second half is where a
+    /// copy ranks the slots of the map it copies. A lookup halves the
+    /// positions, a put of an absent key moves those from its place up by one,
+    /// and a remove those after its place down by one.
+    #[derive(Debug, Clone, PartialEq, Eq)]
+    pub struct Ranked<C> {
+        pub(super) cells: C,
+        pub(super) len: u32,
+    }
+
+    impl<C: CellStore> Ranked<C> {
+        /// The cells of a map limited to `limit`, allotted where none are held:
+        /// positions and, beside them, as many ranks. An index held in the map
+        /// has them from the start; one on the heap takes them at its first
+        /// entry, one zeroed allocation counted as one call, and never grows.
+        fn allot(&mut self, limit: usize) {
+            if self.cells.cell_count() == 0 && limit != 0 {
+                crate::steps::add(1);
+                self.cells.reset(limit.saturating_mul(2));
+            }
+        }
+
+        /// The link at position `at`, which is below the count held.
+        fn link(&self, at: usize) -> u32 {
+            self.cells.cell(at)
+        }
+
+        /// The position `key` stands at, or would take, among the entries of
+        /// `slots`: `Ok` where the map holds it, `Err` where it is absent.
+        fn search<K: MapKey, V, G, Q: MapKey + ?Sized>(
+            &self,
+            slots: &[Slot<K, V, (), G>],
+            key: &Q,
+        ) -> Result<usize, usize> {
+            let (mut low, mut high) = (0, self.len as usize);
+            while low < high {
+                crate::steps::add(1);
+                let middle = low + (high - low) / 2;
+                let order = slots[slot_number(self.link(middle))]
+                    .entry
+                    .as_ref()
+                    .map(|(held, _)| super::key_order(held, key));
+                match order {
+                    Some(core::cmp::Ordering::Equal) => return Ok(middle),
+                    Some(core::cmp::Ordering::Less) => low = middle + 1,
+                    Some(core::cmp::Ordering::Greater) | None => high = middle,
+                }
+            }
+            Err(low)
+        }
+
+        /// Put the link `at` at position `place`, those from it moved up.
+        fn open(&mut self, place: usize, at: u32) {
+            let len = self.len as usize;
+            crate::steps::add((len - place) as u64);
+            for position in (place..len).rev() {
+                let moved = self.link(position);
+                self.cells.set_cell(position + 1, moved);
+            }
+            self.cells.set_cell(place, at);
+            self.len += 1;
+        }
+    }
+
+    impl<C: CellStore + PartialEq> KeyIndex<()> for Ranked<C> {
+        const VACANT: Self = Self {
+            cells: <C as CellStore>::VACANT,
+            len: 0,
+        };
+        type Place = usize;
+
+        unsafe fn write_vacant(dst: *mut Self) {
+            // SAFETY: the caller's contract, for each field of the index,
+            // written through its own address.
+            unsafe {
+                C::write_vacant(core::ptr::addr_of_mut!((*dst).cells));
+                core::ptr::addr_of_mut!((*dst).len).write(0);
+            }
+        }
+
+        fn find<K: MapKey, V, G, Q: MapKey + ?Sized>(
+            &self,
+            _seed: &MapSeed,
+            slots: &[Slot<K, V, (), G>],
+            _head: u32,
+            key: &Q,
+        ) -> Lookup<usize, ()> {
+            match self.search(slots, key) {
+                Ok(place) => Lookup::Found {
+                    slot: self.link(place),
+                    place,
+                },
+                Err(place) => Lookup::Absent {
+                    stamp: (),
+                    vacant: Some(place),
+                },
+            }
+        }
+
+        /// The entry takes the position its key's search answered, `vacant`,
+        /// and is searched for only where it was handed none.
+        fn enter<K: MapKey, V, G>(
+            &mut self,
+            slots: &mut [Slot<K, V, (), G>],
+            _head: u32,
+            at: u32,
+            limit: usize,
+            vacant: Option<usize>,
+        ) {
+            self.allot(limit);
+            let place = match vacant.filter(|&place| place <= self.len as usize) {
+                Some(place) => place,
+                None => match slots[slot_number(at)].entry.as_ref() {
+                    Some((key, _)) => self.search(slots, key).unwrap_or_else(|place| place),
+                    None => return,
+                },
+            };
+            self.open(place, at);
+        }
+
+        fn leave<K, V, G>(&mut self, _slots: &mut [Slot<K, V, (), G>], place: usize) {
+            let len = self.len as usize;
+            crate::steps::add(len.saturating_sub(place + 1) as u64);
+            for position in place + 1..len {
+                let moved = self.link(position);
+                self.cells.set_cell(position - 1, moved);
+            }
+            self.len -= 1;
+        }
+
+        /// Every position let go at once: the count is all that says which
+        /// cells are positions.
+        fn let_go<K, V, G>(&mut self, _slots: &[Slot<K, V, (), G>]) {
+            self.len = 0;
+        }
+
+        fn empty(&mut self) {
+            self.len = 0;
+        }
+
+        /// The order of the keys is of their atoms, no seed's.
+        fn restamp<K: MapKey, V, G>(
+            &mut self,
+            _seed: &MapSeed,
+            _slots: &mut [Slot<K, V, (), G>],
+            _head: u32,
+        ) {
+        }
+
+        const KEEPS_POSITIONS: bool = true;
+
+        fn position_link(&self, at: usize) -> u32 {
+            self.link(at)
+        }
+
+        fn adopt(
+            &mut self,
+            limit: usize,
+            live: usize,
+            position: impl Fn(usize) -> u32,
+            walk: impl Iterator<Item = u32>,
+        ) {
+            if live == 0 {
+                return;
+            }
+            self.allot(limit);
+            crate::steps::add(2 * live as u64);
+            // The rank in the walk of each slot of the map copied, by its
+            // number, which is below that map's bound and so below `limit`.
+            for (rank, link) in walk.enumerate() {
+                self.cells.set_cell(limit + slot_number(link), rank as u32);
+            }
+            for at in 0..live {
+                let rank = self.cells.cell(limit + slot_number(position(at)));
+                self.cells.set_cell(at, super::link_to(rank as usize));
+            }
+            self.len = live as u32;
+        }
+
+        #[cfg(test)]
+        fn occupied(&self) -> Option<usize> {
+            Some(self.len as usize)
+        }
+
+        #[cfg(test)]
+        fn names_its_slots<K, V, G>(&self, slots: &[Slot<K, V, (), G>]) -> bool {
+            slots.iter().enumerate().all(|(number, slot)| {
+                slot.entry.is_none()
+                    || (0..self.len as usize).any(|at| self.link(at) == super::link_to(number))
             })
         }
     }
@@ -1610,15 +1931,6 @@ mod storage {
             _seed: &MapSeed,
             _slots: &mut [Slot<K, V, (), G>],
             _head: u32,
-        ) {
-        }
-
-        fn refill<K, V, G>(
-            &mut self,
-            _slots: &mut [Slot<K, V, (), G>],
-            _head: u32,
-            _live: usize,
-            _limit: usize,
         ) {
         }
 
@@ -2732,6 +3044,33 @@ impl<K: MapKey, V, const N: usize, S: MapStorage, O: MapOrder<K>> BoundedMap<K, 
         self.insert_at(key, value, stamp, live, vacant).0
     }
 
+    /// [`Self::put_last`] of an entry the index is not told of, into a map
+    /// whose index takes the whole order at once when every entry is in
+    /// ([`Self::widened_map`]).
+    fn put_unindexed(&mut self, key: K, value: V) -> PutOutcome {
+        let Lookup::Absent { stamp, .. } =
+            self.index
+                .find(&self.seed, self.slots.taken(), self.head, &key)
+        else {
+            return PutOutcome::Replaced;
+        };
+        let live = self.len();
+        if live >= self.limit() {
+            return PutOutcome::Full;
+        }
+        let Some(at) = self.take(key, value, stamp) else {
+            return PutOutcome::Full;
+        };
+        self.record.inserted(slot_number(at));
+        if O::PLACES {
+            self.link_at(at, live, live);
+        } else {
+            self.link_last(at);
+        }
+        self.live += 1;
+        PutOutcome::Inserted
+    }
+
     /// [`Self::put`] at the key `found` was searched for, with no search of
     /// its own (docs/adr/0161, D2): the value written where the entry stands
     /// ([`PutOutcome::Replaced`]), or the key inserted under the stamp the
@@ -2974,11 +3313,32 @@ impl<K: MapKey, V, const N: usize, S: MapStorage<Owned = S>, O: MapOrder<K>>
     ) -> Self {
         let () = crate::Fits::<M, N>::OK;
         let mut map = Self::with_seed(from.seed);
+        // A map that keeps its keys in order takes the order the map copied
+        // already holds, ranked, rather than searching each key's place and
+        // moving the positions after it (docs/adr/0263, D3): the copy then
+        // costs what the walk of it does.
+        let adopts = <S::Cells<N> as KeyIndex<S::Stamp>>::KEEPS_POSITIONS
+            && <S2::Cells<M> as KeyIndex<S2::Stamp>>::KEEPS_POSITIONS;
         for (k, v) in from.iter() {
             // At most `M <= N` keys, none of them alike.
-            if map.put_last(key(k), value(v)) != PutOutcome::Inserted {
+            let put = if adopts {
+                map.put_unindexed(key(k), value(v))
+            } else {
+                map.put_last(key(k), value(v))
+            };
+            if put != PutOutcome::Inserted {
                 break;
             }
+        }
+        if adopts {
+            let limit = map.limit();
+            let live = map.len();
+            let walk = core::iter::successors((from.head != NIL).then_some(from.head), |&at| {
+                let next = from.slot(at).next;
+                (next != NIL).then_some(next)
+            });
+            map.index
+                .adopt(limit, live, |at| from.index.position_link(at), walk);
         }
         map
     }
@@ -4009,6 +4369,13 @@ mod tests {
         #[cfg(feature = "alloc")]
         any_sequence_keeps_the_order(BoundedMap::<u16, u32, ORDER_BOUND, Rows>::with_seed(SEED));
         any_sequence_keeps_the_order(BoundedMap::<u16, u32, ORDER_BOUND, Linear>::with_seed(SEED));
+        any_sequence_keeps_the_order(
+            BoundedMap::<u16, u32, ORDER_BOUND, Sorted<Inline>>::with_seed(SEED),
+        );
+        #[cfg(feature = "alloc")]
+        any_sequence_keeps_the_order(
+            BoundedMap::<u16, u32, ORDER_BOUND, Sorted<Heap>>::with_seed(SEED),
+        );
         let mut slots: [LentSlot<u16, u32>; ORDER_BOUND] = lent_run();
         any_sequence_keeps_the_order(
             BoundedMap::<u16, u32, ORDER_BOUND, Lent<'_>>::over(SEED, &mut slots)
@@ -4036,6 +4403,48 @@ mod tests {
     /// storage.
     fn indexed_run<K, V, const C: usize>() -> [LentIndexedSlot<K, V>; C] {
         core::array::from_fn(|_| LentIndexedSlot::empty())
+    }
+
+    /// docs/adr/0263, D4: a map of the sorted lookup answers as an inline map
+    /// does ([`answers_as_inline`]).
+    #[test]
+    fn a_sorted_map_answers_as_an_inline_map_does() {
+        const BOUND: usize = ANSWER_BOUND;
+        let mut sorted = BoundedMap::<u16, u32, BOUND, Sorted<Inline>>::with_seed(SEED);
+        let inline = answers_as_inline(&mut sorted);
+        let crossed =
+            BoundedMap::<u16, u32, BOUND, Inline>::widened_map(&sorted, Clone::clone, Clone::clone);
+        assert!(crossed == inline);
+        #[cfg(feature = "alloc")]
+        {
+            let mut heap = BoundedMap::<u16, u32, BOUND, Sorted<Heap>>::with_seed(SEED);
+            let _ = answers_as_inline(&mut heap);
+        }
+    }
+
+    /// docs/adr/0263, D3: a copy into a sorted map of a larger bound takes the
+    /// positions of the source over, and finds each of its keys after and
+    /// before a put of its own.
+    #[test]
+    fn a_sorted_map_copied_into_a_larger_one_finds_each_key() {
+        let mut narrow = BoundedMap::<u16, u32, 8, Sorted<Inline>>::with_seed(SEED);
+        for key in [40u16, 10, 70, 20, 60, 30, 50] {
+            assert_eq!(narrow.put(key, u32::from(key) + 1), PutOutcome::Inserted);
+        }
+        assert_eq!(narrow.remove(&20), RemoveOutcome::Removed);
+        let mut wide = BoundedMap::<u16, u32, 16, Sorted<Inline>>::widened_map(
+            &narrow,
+            Clone::clone,
+            Clone::clone,
+        );
+        assert_eq!(wide.put(25, 26), PutOutcome::Inserted);
+        for key in [10u16, 25, 30, 40, 50, 60, 70] {
+            assert_eq!(wide.get(&key), Some(&(u32::from(key) + 1)), "key {key}");
+        }
+        for absent in [0u16, 20, 35, 80] {
+            assert_eq!(wide.get(&absent), None, "key {absent}");
+        }
+        assert!(wide.index.names_its_slots(wide.slots.taken()));
     }
 
     /// The sequence of `order_survives_any_sequence_of_puts_removes_and_clears`
@@ -5944,6 +6353,21 @@ mod tests {
         any_sequence_keeps_the_named_order(
             BoundedMap::<u16, u32, ORDER_BOUND, Linear, Ascending>::with_seed(SEED),
         );
+        any_sequence_keeps_the_named_order(BoundedMap::<
+            u16,
+            u32,
+            ORDER_BOUND,
+            Sorted<Inline>,
+            Ascending,
+        >::with_seed(SEED));
+        #[cfg(feature = "alloc")]
+        any_sequence_keeps_the_named_order(BoundedMap::<
+            u16,
+            u32,
+            ORDER_BOUND,
+            Sorted<Heap>,
+            Ascending,
+        >::with_seed(SEED));
         let mut slots: [LentSlot<u16, u32>; ORDER_BOUND] = lent_run();
         any_sequence_keeps_the_named_order(
             BoundedMap::<u16, u32, ORDER_BOUND, Lent<'_>, Ascending>::over(SEED, &mut slots)

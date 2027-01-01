@@ -649,6 +649,8 @@ fn parameter_kind(ty: &AlgorithmValueType, scope: &TypeScope) -> Result<Held, St
             value,
             max,
             order,
+            // How a key is found is nothing the model holds (docs/adr/0263).
+            lookup: _,
         } => {
             if let MapOrder::By(_) = order {
                 return Err(unwritten(

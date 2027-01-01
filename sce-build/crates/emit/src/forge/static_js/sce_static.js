@@ -1453,7 +1453,10 @@
      them, order: the function of two keys that answers whether the first is
      walked before the second. Nothing but a put of an absent key calls it
      (docs/adr/0207, D4): a read, a replace and a remove find their key by
-     its text. */
+     its text. One whose type names the sorted lookup, lookup: 'sorted'
+     (docs/adr/0263, D4), is read through a SortedIndex instead: the keys'
+     texts in order, searched by halving, which is the lookup its cost is
+     declared by. */
   var INDEXES = new WeakMap();
   var DIGITS = /^-?(0|[1-9][0-9]*)$/;
 
@@ -1502,6 +1505,74 @@
     return type.set === true ? entry : entry[0];
   }
 
+  /* The texts of the keys of a map or a set of the sorted lookup in their
+     order, each beside the position of its entry (docs/adr/0263, D4). The
+     order is that of the texts' UTF-16 units, one of the index's own: no
+     walk reads it, and any total order of the texts finds a key. Never
+     changed in place. */
+  function SortedIndex(texts, positions) {
+    this.texts = texts;
+    this.positions = positions;
+  }
+
+  /* Where text stands among the texts: {at, found}, at the first place that
+     holds no earlier text. */
+  SortedIndex.prototype.find = function (text) {
+    var low = 0;
+    var high = this.texts.length;
+    while (low < high) {
+      var middle = low + Math.floor((high - low) / 2);
+      if (this.texts[middle] < text) {
+        low = middle + 1;
+      } else {
+        high = middle;
+      }
+    }
+    return { at: low, found: this.texts[low] === text };
+  };
+
+  SortedIndex.prototype.get = function (text) {
+    var place = this.find(text);
+    return place.found ? this.positions[place.at] : undefined;
+  };
+
+  SortedIndex.prototype.has = function (text) {
+    return this.find(text).found;
+  };
+
+  /* The index with text, absent, entered at position of the entries, each
+     entry from there on one further. */
+  SortedIndex.prototype.entered = function (text, position) {
+    var at = this.find(text).at;
+    var positions = this.positions.map(function (held) { return held < position ? held : held + 1; });
+    positions.splice(at, 0, position);
+    var texts = this.texts.slice();
+    texts.splice(at, 0, text);
+    return new SortedIndex(texts, positions);
+  };
+
+  /* The index without text, present, each entry after its own one earlier. */
+  SortedIndex.prototype.left = function (text) {
+    var at = this.find(text).at;
+    var gone = this.positions[at];
+    var positions = this.positions.map(function (held) { return held < gone ? held : held - 1; });
+    positions.splice(at, 1);
+    var texts = this.texts.slice();
+    texts.splice(at, 1);
+    return new SortedIndex(texts, positions);
+  };
+
+  /* The sorted index of the texts of the keys of map, an array of entries of
+     type. */
+  function sortedIndexOf(map, type) {
+    var pairs = [];
+    for (var i = 0; i < map.length; i++) {
+      pairs.push([keyText(type.key, entryKey(type, map[i])), i]);
+    }
+    pairs.sort(function (a, b) { return a[0] < b[0] ? -1 : (a[0] > b[0] ? 1 : 0); });
+    return new SortedIndex(pairs.map(function (pair) { return pair[0]; }), pairs.map(function (pair) { return pair[1]; }));
+  }
+
   /* The Map from the text of each key of map, an array of entries of type, to
      the position of its entry: built the first time the array is read, and
      kept for it from then on, since the array never changes. */
@@ -1511,9 +1582,13 @@
     }
     var index = INDEXES.get(map);
     if (index === undefined) {
-      index = new Map();
-      for (var i = 0; i < map.length; i++) {
-        index.set(keyText(type.key, entryKey(type, map[i])), i);
+      if (type.lookup === 'sorted') {
+        index = sortedIndexOf(map, type);
+      } else {
+        index = new Map();
+        for (var i = 0; i < map.length; i++) {
+          index.set(keyText(type.key, entryKey(type, map[i])), i);
+        }
       }
       INDEXES.set(map, index);
     }
@@ -1613,6 +1688,12 @@
       return { map: map, outcome: 'full' };
     }
     var entry = type.set === true ? key : [key, value];
+    if (type.lookup === 'sorted') {
+      var into = type.order === undefined ? map.length : placeIn(map, type, key);
+      var filled = map.slice(0, into).concat([entry], map.slice(into));
+      INDEXES.set(filled, index.entered(text, into));
+      return { map: filled, outcome: 'inserted' };
+    }
     if (type.order === undefined) {
       var grown = map.concat([entry]);
       var reindexed = new Map(index);
@@ -1634,11 +1715,17 @@
      sce:std/collection/remove_outcome. The entries after it keep their
      order, and a key that is absent leaves the map as it was. */
   function mapRemove(map, type, key) {
-    var at = indexOf(map, type).get(keyText(type.key, key));
+    var index = indexOf(map, type);
+    var text = keyText(type.key, key);
+    var at = index.get(text);
     if (at === undefined) {
       return { map: map, outcome: 'absent' };
     }
-    return { map: map.slice(0, at).concat(map.slice(at + 1)), outcome: 'removed' };
+    var rest = map.slice(0, at).concat(map.slice(at + 1));
+    if (type.lookup === 'sorted') {
+      INDEXES.set(rest, index.left(text));
+    }
+    return { map: rest, outcome: 'removed' };
   }
 
   /* A write through the value at key of map, an array of entries of type

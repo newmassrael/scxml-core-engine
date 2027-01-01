@@ -1334,6 +1334,8 @@ fn written_types() -> Vec<WrittenType> {
         "map<uint32, bool, order:Before>[4]",
         "set<string[4]>",
         "set<uint16, order:B>[8]",
+        "map<uint32, bool, order:Before, lookup:sorted>[4]",
+        "set<uint16, lookup:sorted>[8]",
         "$E",
         "union:Shape[3]",
         "json_object[256, depth 4, members 8]",

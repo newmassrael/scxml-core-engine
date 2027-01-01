@@ -8395,6 +8395,16 @@ impl AlgorithmModel {
         self.first_held(|ty| ty.ordered_map().is_some())
     }
 
+    /// The first parameter, local or return whose type holds a map or a set of
+    /// the sorted lookup (docs/adr/0263, D1), at any depth, named as
+    /// [`Self::first_map`] names a map, with its type: what a lane that keeps no
+    /// such map in an algorithm refuses it by
+    /// ([`crate::forge::codegen_matrix::ALGORITHM_MAP_LOOKUP_BACKENDS`]).
+    /// `None` for an algorithm that holds none.
+    pub fn first_sorted_map(&self) -> Option<(&str, &AlgorithmValueType)> {
+        self.first_held(|ty| ty.sorted_map().is_some())
+    }
+
     /// Each type the algorithm declares a value of, with the element that
     /// declares it: each parameter's, each local's and its return's, in that
     /// order. What a rule of a type is judged at, where the rule reads the
@@ -13710,7 +13720,7 @@ mod tests {
     /// arm of `FieldStart::of` starts a field otherwise.
     #[test]
     fn a_field_with_no_writer_starts_as_its_type_says() {
-        use crate::forge::value_type::{Bound, MapOrder, ValueType};
+        use crate::forge::value_type::{Bound, MapLookup, MapOrder, ValueType};
         let number = || ValueType::Scalar(SceType::Uint8);
         let list = |min: u32| ValueType::List {
             elem: Box::new(number()),
@@ -13743,11 +13753,13 @@ mod tests {
                 value: Box::new(number()),
                 max: Bound::of(4),
                 order: MapOrder::Put,
+                lookup: MapLookup::Hashed,
             },
             ValueType::Set {
                 key: Box::new(number()),
                 max: Bound::of(4),
                 order: MapOrder::Put,
+                lookup: MapLookup::Hashed,
             },
         ] {
             assert!(

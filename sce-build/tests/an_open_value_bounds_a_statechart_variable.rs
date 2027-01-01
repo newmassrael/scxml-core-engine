@@ -399,6 +399,15 @@ fn rust_refuses_what_it_does_not_hold_of_a_striped_map_by_name() {
             ),
             "only in a map whose count and whose values' bound are open values",
         ),
+        (
+            striped(
+                "",
+                r#"    <data id="sorted" sce:type="map&lt;uint32, bytes[@room], lookup:sorted&gt;[@instances]"/>"#,
+                STRIPED_WRITES,
+            ),
+            // docs/adr/0263, D6: its values lie in no stripes.
+            "whose values lie in no stripes",
+        ),
     ];
     for (doc, part) in cases {
         let (ok, out) = check(&["check", "-l", "rust"], &doc);

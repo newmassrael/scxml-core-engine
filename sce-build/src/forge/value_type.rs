@@ -18,6 +18,7 @@
 //!     | list<T>[B]
 //!     | map<K, T>[B] | set<K>[B]
 //!     | map<K, T, order:<alias>>[B] | set<K, order:<alias>>[B]
+//!     | map<K, T, lookup:sorted>[B] | set<K, lookup:sorted>[B]   -- each with an order or without
 //!     | json_object[N, depth N, members N]              -- a JSON object of no schema
 //!     | $<name>                    -- a type parameter of the document (docs/adr/0166, D1)
 //! K ::= uint8 | uint16 | uint32 | uint64 | int8 | int16 | int32 | int64 | bool
@@ -656,6 +657,7 @@ pub enum TypeOf<B> {
         value: Box<TypeOf<B>>,
         max: B,
         order: MapOrder,
+        lookup: MapLookup,
     },
     /// `set<K>[B]`: at most `max` keys of `key`, no two equal, walked in
     /// `order`: a map whose value carries nothing (docs/adr/0108, D1;
@@ -664,6 +666,7 @@ pub enum TypeOf<B> {
         key: Box<TypeOf<B>>,
         max: B,
         order: MapOrder,
+        lookup: MapLookup,
     },
     /// `decimal(P, S)`: a number of at most `P` significant digits, `S` of them
     /// after the point, held exactly as its coefficient at that scale
@@ -758,6 +761,45 @@ impl MapOrder {
         match self {
             Self::Put => String::new(),
             Self::By(alias) => format!(", {}:{alias}", Self::WORD),
+        }
+    }
+}
+
+/// How a map or a set finds a key (docs/adr/0263, D1): by the hash index a lane
+/// keeps (docs/adr/0108, D8), where its type names none, or by a binary search
+/// of its keys in order, `lookup:sorted`, whose worst case is the binary digits
+/// of the entries held. It is part of the type, as a bound is: two maps of two
+/// lookups are two types, and a map is taken whole only into a place of its own
+/// lookup. It changes nothing a document or a host sees.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum MapLookup {
+    /// No lookup is written: the lane's hash index.
+    #[default]
+    Hashed,
+    /// `lookup:sorted`: a binary search of the keys in order.
+    Sorted,
+}
+
+impl MapLookup {
+    /// The word a type writes its lookup after, before `:` and its name.
+    pub const WORD: &'static str = "lookup";
+    /// The name of the one lookup a type writes.
+    pub const SORTED: &'static str = "sorted";
+
+    /// The name the type writes, or `None` for the hashed lookup, which is
+    /// written by nothing.
+    pub fn word(self) -> Option<&'static str> {
+        match self {
+            Self::Hashed => None,
+            Self::Sorted => Some(Self::SORTED),
+        }
+    }
+
+    /// The lookup as the type writes it after its order.
+    fn written_after(self) -> &'static str {
+        match self {
+            Self::Hashed => "",
+            Self::Sorted => ", lookup:sorted",
         }
     }
 }
@@ -870,10 +912,15 @@ impl<B: BoundSlot> Serialize for TypeOf<B> {
                 value,
                 max,
                 order,
+                lookup,
             } => {
                 let stated = max.stated();
                 let comparison = order.comparison();
-                let entries = 2 + usize::from(stated.is_some()) + usize::from(comparison.is_some());
+                let lookup = lookup.word();
+                let entries = 2
+                    + usize::from(stated.is_some())
+                    + usize::from(comparison.is_some())
+                    + usize::from(lookup.is_some());
                 let mut map = serializer.serialize_map(Some(entries))?;
                 map.serialize_entry("map", &**key)?;
                 map.serialize_entry("value", &**value)?;
@@ -883,12 +930,24 @@ impl<B: BoundSlot> Serialize for TypeOf<B> {
                 if let Some(alias) = comparison {
                     map.serialize_entry(MapOrder::WORD, alias)?;
                 }
+                if let Some(word) = lookup {
+                    map.serialize_entry(MapLookup::WORD, word)?;
+                }
                 map.end()
             }
-            Self::Set { key, max, order } => {
+            Self::Set {
+                key,
+                max,
+                order,
+                lookup,
+            } => {
                 let stated = max.stated();
                 let comparison = order.comparison();
-                let entries = 1 + usize::from(stated.is_some()) + usize::from(comparison.is_some());
+                let lookup = lookup.word();
+                let entries = 1
+                    + usize::from(stated.is_some())
+                    + usize::from(comparison.is_some())
+                    + usize::from(lookup.is_some());
                 let mut map = serializer.serialize_map(Some(entries))?;
                 map.serialize_entry("set", &**key)?;
                 if let Some(bound) = stated {
@@ -896,6 +955,9 @@ impl<B: BoundSlot> Serialize for TypeOf<B> {
                 }
                 if let Some(alias) = comparison {
                     map.serialize_entry(MapOrder::WORD, alias)?;
+                }
+                if let Some(word) = lookup {
+                    map.serialize_entry(MapLookup::WORD, word)?;
                 }
                 map.end()
             }
@@ -1003,13 +1065,19 @@ impl<B: BoundSlot> schemars::JsonSchema for TypeOf<B> {
                         "map": this,
                         "value": this,
                         "max": upper,
-                        "order": {"type": "string"}
+                        "order": {"type": "string"},
+                        "lookup": {"const": "sorted"}
                     }
                 },
                 {
                     "type": "object",
                     "required": set_required,
-                    "properties": {"set": this, "max": upper, "order": {"type": "string"}}
+                    "properties": {
+                        "set": this,
+                        "max": upper,
+                        "order": {"type": "string"},
+                        "lookup": {"const": "sorted"}
+                    }
                 },
                 {
                     "type": "object",
@@ -1140,12 +1208,28 @@ impl<B: BoundSlot> fmt::Display for TypeOf<B> {
                 value,
                 max,
                 order,
+                lookup,
             } => {
-                write!(f, "map<{key}, {value}{}>", order.written_after())?;
+                write!(
+                    f,
+                    "map<{key}, {value}{}{}>",
+                    order.written_after(),
+                    lookup.written_after()
+                )?;
                 bracket(f, max)
             }
-            Self::Set { key, max, order } => {
-                write!(f, "set<{key}{}>", order.written_after())?;
+            Self::Set {
+                key,
+                max,
+                order,
+                lookup,
+            } => {
+                write!(
+                    f,
+                    "set<{key}{}{}>",
+                    order.written_after(),
+                    lookup.written_after()
+                )?;
                 bracket(f, max)
             }
             Self::Decimal(decimal) => write!(f, "{decimal}"),
@@ -1208,6 +1292,50 @@ impl<B> TypeOf<B> {
     pub fn map_key(&self) -> Option<&Self> {
         match self {
             Self::Map { key, .. } | Self::Set { key, .. } => Some(key),
+            Self::Scalar(_)
+            | Self::Text { .. }
+            | Self::Regexp { .. }
+            | Self::Bytes { .. }
+            | Self::Optional { .. }
+            | Self::Record { .. }
+            | Self::Union { .. }
+            | Self::List { .. }
+            | Self::Decimal(_)
+            | Self::Param { .. }
+            | Self::JsonObject(_)
+            | Self::Inductive { .. } => None,
+        }
+    }
+
+    /// The outermost map or set the type holds at any depth, itself included,
+    /// whose type names the sorted lookup (docs/adr/0263, D1), or `None`: what
+    /// a lowering that keeps no such map refuses by name (D6).
+    pub fn sorted_map(&self) -> Option<&Self> {
+        let mut found = None;
+        self.walk(&mut |ty| {
+            if found.is_none()
+                && matches!(
+                    ty,
+                    Self::Map {
+                        lookup: MapLookup::Sorted,
+                        ..
+                    } | Self::Set {
+                        lookup: MapLookup::Sorted,
+                        ..
+                    }
+                )
+            {
+                found = Some(ty);
+            }
+        });
+        found
+    }
+
+    /// How a map or a set finds a key (docs/adr/0263, D1), or `None` for any
+    /// other type.
+    pub fn map_lookup(&self) -> Option<MapLookup> {
+        match self {
+            Self::Map { lookup, .. } | Self::Set { lookup, .. } => Some(*lookup),
             Self::Scalar(_)
             | Self::Text { .. }
             | Self::Regexp { .. }
@@ -2210,20 +2338,24 @@ impl WrittenType {
                 value,
                 max: None,
                 order,
+                lookup,
             } => Ok(Self::Map {
                 key,
                 value,
                 max: Some(bound),
                 order,
+                lookup,
             }),
             Self::Set {
                 key,
                 max: None,
                 order,
+                lookup,
             } => Ok(Self::Set {
                 key,
                 max: Some(bound),
                 order,
+                lookup,
             }),
             Self::Text { max: Some(_) }
             | Self::Regexp { max: Some(_) }
@@ -2326,6 +2458,7 @@ impl WrittenType {
                 value,
                 max,
                 order,
+                lookup,
             } => {
                 let max = required(max)?;
                 ValueType::Map {
@@ -2333,14 +2466,21 @@ impl WrittenType {
                     value: Box::new(value.bounded()?),
                     max,
                     order,
+                    lookup,
                 }
             }
-            Self::Set { key, max, order } => {
+            Self::Set {
+                key,
+                max,
+                order,
+                lookup,
+            } => {
                 let max = required(max)?;
                 ValueType::Set {
                     key: Box::new(key.bounded()?),
                     max,
                     order,
+                    lookup,
                 }
             }
         })
@@ -2443,6 +2583,7 @@ impl WrittenType {
                 value,
                 max,
                 order,
+                lookup,
             } => {
                 let max = bound(max)?;
                 Self::Map {
@@ -2450,14 +2591,21 @@ impl WrittenType {
                     value: Box::new(value.bind_open_values(bind)?),
                     max,
                     order,
+                    lookup,
                 }
             }
-            Self::Set { key, max, order } => {
+            Self::Set {
+                key,
+                max,
+                order,
+                lookup,
+            } => {
                 let max = bound(max)?;
                 Self::Set {
                     key: Box::new(key.bind_open_values(bind)?),
                     max,
                     order,
+                    lookup,
                 }
             }
         })
@@ -2520,6 +2668,7 @@ impl WrittenType {
                 value,
                 max,
                 order,
+                lookup,
             } => {
                 let max = bound(max);
                 Self::Map {
@@ -2527,14 +2676,21 @@ impl WrittenType {
                     value: Box::new(value.resolve_limits(resolve)),
                     max,
                     order,
+                    lookup,
                 }
             }
-            Self::Set { key, max, order } => {
+            Self::Set {
+                key,
+                max,
+                order,
+                lookup,
+            } => {
                 let max = bound(max);
                 Self::Set {
                     key: Box::new(key.resolve_limits(resolve)),
                     max,
                     order,
+                    lookup,
                 }
             }
         }
@@ -2733,16 +2889,24 @@ impl ValueType {
                 value,
                 max,
                 order,
+                lookup,
             } => WrittenType::Map {
                 key: Box::new(key.written()),
                 value: Box::new(value.written()),
                 max: Some(max.clone()),
                 order: order.clone(),
+                lookup: *lookup,
             },
-            Self::Set { key, max, order } => WrittenType::Set {
+            Self::Set {
+                key,
+                max,
+                order,
+                lookup,
+            } => WrittenType::Set {
                 key: Box::new(key.written()),
                 max: Some(max.clone()),
                 order: order.clone(),
+                lookup: *lookup,
             },
             Self::Param { name } => WrittenType::Param { name: name.clone() },
             Self::Inductive {
@@ -2761,33 +2925,51 @@ impl ValueType {
     }
 }
 
-/// The order a map or a set writes after its key, and after its value for a
-/// map, from the cursor on (docs/adr/0207, D1): `, order:<alias>`, or the put
-/// order where no `,` follows. Which document the alias names, and whether it
-/// is a comparison of the key, is judged where the type's imports are read.
-fn read_map_order(cursor: &mut Cursor<'_>, start: usize) -> Result<MapOrder, TypeRefusal> {
+/// What a map or a set writes after its key, and after its value for a map,
+/// from the cursor on: `, order:<alias>` (docs/adr/0207, D1), `, lookup:sorted`
+/// (docs/adr/0263, D1), both in that order, or neither, the put order and the
+/// hashed lookup. Which document an alias names, and whether it is a
+/// comparison of the key, is judged where the type's imports are read.
+fn read_map_modes(
+    cursor: &mut Cursor<'_>,
+    start: usize,
+) -> Result<(MapOrder, MapLookup), TypeRefusal> {
     const EXPECTED: &str = "after a map's value, or a set's key, a `,` is followed by the order \
                             its keys are walked in, `order:<alias>`, naming the comparison the \
-                            document imports under that alias (docs/adr/0207, D1)";
-    if !cursor.eat(',') {
-        return Ok(MapOrder::Put);
+                            document imports under that alias (docs/adr/0207, D1), or by \
+                            `lookup:sorted` (docs/adr/0263, D1), the order before the lookup";
+    let mut order = MapOrder::Put;
+    let mut lookup = MapLookup::Hashed;
+    while cursor.eat(',') {
+        cursor.skip_ws();
+        let word = cursor.take_while(is_word);
+        if cursor.peek() != Some(':') {
+            return Err(TypeRefusal::Malformed {
+                place: cursor.since(start),
+                expected: EXPECTED,
+            });
+        }
+        cursor.pos += 1;
+        let written = cursor.take_while(is_word);
+        if word == MapOrder::WORD
+            && order == MapOrder::Put
+            && lookup == MapLookup::Hashed
+            && is_alias(written)
+        {
+            order = MapOrder::By(written.to_string());
+        } else if word == MapLookup::WORD
+            && lookup == MapLookup::Hashed
+            && written == MapLookup::SORTED
+        {
+            lookup = MapLookup::Sorted;
+        } else {
+            return Err(TypeRefusal::Malformed {
+                place: cursor.since(start),
+                expected: EXPECTED,
+            });
+        }
     }
-    cursor.skip_ws();
-    if cursor.take_while(is_word) != MapOrder::WORD || cursor.peek() != Some(':') {
-        return Err(TypeRefusal::Malformed {
-            place: cursor.since(start),
-            expected: EXPECTED,
-        });
-    }
-    cursor.pos += 1;
-    let alias = cursor.take_while(is_word);
-    if !is_alias(alias) {
-        return Err(TypeRefusal::Malformed {
-            place: cursor.since(start),
-            expected: EXPECTED,
-        });
-    }
-    Ok(MapOrder::By(alias.to_string()))
+    Ok((order, lookup))
 }
 
 /// One type, from the cursor on: the cursor is a type deeper within it.
@@ -2869,7 +3051,7 @@ fn one_type(cursor: &mut Cursor<'_>) -> Result<WrittenType, TypeRefusal> {
             } else {
                 None
             };
-            let order = read_map_order(cursor, start)?;
+            let (order, lookup) = read_map_modes(cursor, start)?;
             if !cursor.eat('>') {
                 return Err(TypeRefusal::Malformed {
                     place: cursor.since(start),
@@ -2885,11 +3067,13 @@ fn one_type(cursor: &mut Cursor<'_>) -> Result<WrittenType, TypeRefusal> {
                     value: Box::new(value),
                     max,
                     order,
+                    lookup,
                 },
                 None => WrittenType::Set {
                     key: Box::new(key),
                     max,
                     order,
+                    lookup,
                 },
             };
             return match refused {
@@ -3500,6 +3684,20 @@ pub const MAP_CALL_LANDING: &str = "docs/adr/0108, Order of work, step 7";
 /// lane, one step at a time (docs/adr/0207, D8).
 pub const MAP_ORDER_LANDING: &str = "docs/adr/0207, D8";
 
+/// The record a refusal of a map or a set of the sorted lookup names, on a
+/// lane that keeps none (docs/adr/0263, D6).
+pub const MAP_LOOKUP_LANDING: &str = "docs/adr/0263, D6";
+
+/// The sentence of the refusal of a map or a set of the sorted lookup that a
+/// record's field holds (docs/adr/0263, D6).
+pub fn record_map_lookup_unheld(place: &str) -> String {
+    format!(
+        "`{place}`: a map or a set an event schema's field holds finds a key by the lane's hash \
+         index, and one of the sorted lookup is held by a statechart's variable and an \
+         algorithm's slot alone ({MAP_LOOKUP_LANDING})"
+    )
+}
+
 /// The step that lowers, lane by lane, a map or a set walked in the order of
 /// a comparison in an algorithm's parameter, local or return (docs/adr/0207,
 /// D6), which a refusal of one there cites.
@@ -4068,20 +4266,28 @@ impl WrittenType {
                 value,
                 max,
                 order,
+                lookup,
             } => (
                 Self::Map {
                     key,
                     value,
                     max: None,
                     order,
+                    lookup,
                 },
                 max,
             ),
-            Self::Set { key, max, order } => (
+            Self::Set {
+                key,
+                max,
+                order,
+                lookup,
+            } => (
                 Self::Set {
                     key,
                     max: None,
                     order,
+                    lookup,
                 },
                 max,
             ),
@@ -7754,6 +7960,9 @@ pub enum MisfitReason {
     /// Two maps or two sets walked in two orders (docs/adr/0207, D1): a map is
     /// taken whole only into a place of its own order.
     Order,
+    /// Two maps or two sets found by two lookups (docs/adr/0263, D1): a map is
+    /// taken whole only into a place of its own lookup.
+    Lookup,
     /// The place's bound is an open value (docs/adr/0206, D2), and the value's
     /// is neither that open value nor at most the least the open value's range
     /// admits, so the build does not prove the value fits on every open (D5).
@@ -7794,6 +8003,11 @@ impl Misfit {
             MisfitReason::Order => format!(
                 "'{place}' is a {}, walked in another order than the {} expected there, and a \
                  map is taken whole only into a place of its own order (docs/adr/0207, D1)",
+                self.from, self.to
+            ),
+            MisfitReason::Lookup => format!(
+                "'{place}' is a {}, found by another lookup than the {} expected there, and a \
+                 map is taken whole only into a place of its own lookup (docs/adr/0263, D1)",
                 self.from, self.to
             ),
             MisfitReason::OpenUnproved => format!(
@@ -7990,18 +8204,22 @@ fn fits_at(
                 value: s,
                 max: a,
                 order: o,
+                lookup: x,
             },
             ValueType::Map {
                 key: l,
                 value: t,
                 max: b,
                 order: p,
+                lookup: y,
             },
         ) => {
             fits_at(k, l, identity, &format!("{path}/*/key"))?;
             fits_at(s, t, identity, &format!("{path}/*/value"))?;
             if o != p {
                 Err(misfit(MisfitReason::Order))
+            } else if x != y {
+                Err(misfit(MisfitReason::Lookup))
             } else if !at_most(a, b) {
                 Err(misfit(bound_misfit(a, b)))
             } else {
@@ -8013,16 +8231,20 @@ fn fits_at(
                 key: k,
                 max: a,
                 order: o,
+                lookup: x,
             },
             ValueType::Set {
                 key: l,
                 max: b,
                 order: p,
+                lookup: y,
             },
         ) => {
             fits_at(k, l, identity, &format!("{path}/*"))?;
             if o != p {
                 Err(misfit(MisfitReason::Order))
+            } else if x != y {
+                Err(misfit(MisfitReason::Lookup))
             } else if !at_most(a, b) {
                 Err(misfit(bound_misfit(a, b)))
             } else {
@@ -13095,6 +13317,7 @@ mod tests {
             key: Box::new(ty("uint8")),
             max: Bound::of(2),
             order: MapOrder::Put,
+            lookup: MapLookup::Hashed,
         };
         assert_eq!(
             refusal(&set),

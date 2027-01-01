@@ -13863,6 +13863,9 @@
         },
         {
           "properties": {
+            "lookup": {
+              "const": "sorted"
+            },
             "map": {
               "$ref": "#/definitions/ValueType"
             },
@@ -13895,6 +13898,9 @@
         },
         {
           "properties": {
+            "lookup": {
+              "const": "sorted"
+            },
             "max": {
               "anyOf": [
                 {
@@ -15324,6 +15330,9 @@
         },
         {
           "properties": {
+            "lookup": {
+              "const": "sorted"
+            },
             "map": {
               "$ref": "#/definitions/WrittenType"
             },
@@ -15355,6 +15364,9 @@
         },
         {
           "properties": {
+            "lookup": {
+              "const": "sorted"
+            },
             "max": {
               "anyOf": [
                 {

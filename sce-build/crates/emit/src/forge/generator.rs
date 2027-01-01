@@ -47153,6 +47153,36 @@ fn reject_map_order_in_unsupported_lang(
     .into())
 }
 
+/// docs/adr/0263, D6: an algorithm that holds a map or a set of the sorted
+/// lookup generates only on a backend that keeps one in an algorithm
+/// ([`crate::forge::codegen_matrix::ALGORITHM_MAP_LOOKUP_BACKENDS`]); on any
+/// other it is refused by name before any statement of its body is lowered, so
+/// that no lane finds a key by a search the type's cost does not bound.
+fn reject_map_lookup_in_unsupported_lang(
+    m: &AlgorithmModel,
+    lang: crate::generator::Language,
+) -> Result<(), ForgeError> {
+    use crate::forge::codegen_matrix::ALGORITHM_MAP_LOOKUP_BACKENDS;
+    if ALGORITHM_MAP_LOOKUP_BACKENDS.contains(&lang) {
+        return Ok(());
+    }
+    let Some((name, ty)) = m.first_sorted_map() else {
+        return Ok(());
+    };
+    let held = algorithm_held(name, ty);
+    Err(GenerateError::unsupported_at(
+        format!(
+            "algorithm '{}' holds {held}, a map or a set of the sorted lookup, and {} does not \
+             keep one in an algorithm yet ({})",
+            m.name,
+            lang.canonical_name(),
+            crate::forge::value_type::MAP_LOOKUP_LANDING
+        ),
+        m.source_location.clone(),
+    )
+    .into())
+}
+
 /// SCE_FORGE.md §4.12: an algorithm that holds a list of the values of an enum —
 /// a parameter, a local or its return — generates only on a backend that lowers
 /// one ([`crate::forge::codegen_matrix::ALGORITHM_ENUM_LIST_BACKENDS`]); on any
@@ -56153,6 +56183,7 @@ fn render_algorithm(
     }
     reject_map_in_unsupported_lang(m, lang)?;
     reject_map_order_in_unsupported_lang(m, lang)?;
+    reject_map_lookup_in_unsupported_lang(m, lang)?;
     reject_enum_list_in_unsupported_lang(m, lang)?;
     reject_text_buffer_in_unsupported_lang(m, lang)?;
     // docs/adr/0175, D11: the parameters a C11 algorithm is lent by a const

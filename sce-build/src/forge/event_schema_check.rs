@@ -287,6 +287,12 @@ pub struct ComposedLowering {
     /// lowering walks one, so the gate every route asks lets one through
     /// ([`Self::ANY_BACKEND`]).
     pub map_orders: bool,
+    /// Whether it keeps a map or a set whose type names the sorted lookup,
+    /// `lookup:sorted` (docs/adr/0263, D1 and D4): a binary search of its keys in
+    /// order, whose worst case its cost is declared by. A lowering that keeps
+    /// none refuses one by name (D6). As with [`Self::maps`], the checker judges
+    /// one before any lowering keeps one ([`Self::ANY_BACKEND`]).
+    pub map_lookups: bool,
     /// Whether it holds a statechart's variable of `list<string[N]>[M]`
     /// (docs/adr/0086, section 7.3): a list of texts, each element held to the
     /// bound its element type states as a `string[N]` variable is, read by
@@ -366,6 +372,7 @@ impl ComposedLowering {
         maps: true,
         map_values: true,
         map_orders: true,
+        map_lookups: true,
         text_lists: true,
         record_lists: true,
         record_maps: true,
@@ -391,6 +398,7 @@ impl ComposedLowering {
         maps: true,
         map_values: true,
         map_orders: true,
+        map_lookups: true,
         text_lists: true,
         record_lists: true,
         record_maps: true,
@@ -426,6 +434,7 @@ impl ComposedLowering {
             maps: false,
             map_values: false,
             map_orders: false,
+            map_lookups: false,
             text_lists: false,
             record_lists: false,
             record_maps: false,
@@ -460,6 +469,7 @@ impl ComposedLowering {
                 maps: true,
                 map_values: true,
                 map_orders: true,
+                map_lookups: true,
                 text_lists: true,
                 record_lists: true,
                 record_maps: true,
@@ -626,6 +636,7 @@ fn first_unlowered_composed_use(
         maps: lowers_maps,
         map_values: lowers_map_values,
         map_orders: lowers_map_orders,
+        map_lookups: lowers_map_lookups,
         text_lists: lowers_text_lists,
         record_lists: lowers_record_lists,
         record_maps: lowers_record_maps,
@@ -821,6 +832,24 @@ fn first_unlowered_composed_use(
                          language, and has no {lowering} lowering of one yet ({})",
                         var.id,
                         crate::forge::value_type::MAP_ORDER_LANDING
+                    ),
+                    at,
+                );
+            }
+        }
+        // A map or a set of the sorted lookup is kept where the lowering keeps
+        // its keys in order beside it (docs/adr/0263, D4), and refused by name
+        // by a lowering that holds a map but none such (D6): it would not
+        // meet the cost its type declares.
+        if lowers_maps && !lowers_map_lookups {
+            if let Some(sorted) = ty.sorted_map() {
+                return not_lowered(
+                    format!(
+                        "<data id=\"{}\">: `{sorted}` in a statechart's variable is a map or a \
+                         set of the sorted lookup, a type of the language, and has no {lowering} \
+                         lowering of one yet ({})",
+                        var.id,
+                        crate::forge::value_type::MAP_LOOKUP_LANDING
                     ),
                     at,
                 );

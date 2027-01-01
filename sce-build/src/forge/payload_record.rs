@@ -1180,6 +1180,7 @@ mod tests {
                         value: Box::new(TypeOf::Scalar(SceType::Uint8)),
                         max: Bound::of(4),
                         order: crate::forge::value_type::MapOrder::Put,
+                        lookup: crate::forge::value_type::MapLookup::Hashed,
                     },
                 )],
                 scope: TypeScope::default(),

@@ -1092,6 +1092,11 @@ impl StaticTarget for JsTarget {
     fn lends_ordered_maps(&self) -> bool {
         true
     }
+    // And one of the sorted lookup, which the module keeps beside its keys
+    // (docs/adr/0263, D4).
+    fn lends_sorted_maps(&self) -> bool {
+        true
+    }
     // The element that replaces the `<sce:call>` (docs/adr/0108, D6 item 2): a
     // `<script>` that builds the holder of each map the call writes in place,
     // `{map, capacity}` under its placeholder, makes the call, and then writes
@@ -4548,6 +4553,17 @@ mod tests {
             map_descriptor(&replies, None).as_deref(),
             Some("{key: 'integer'}"),
             "a read names no comparison"
+        );
+        // docs/adr/0263, D4: a type of the sorted lookup says so, for a read
+        // and a put.
+        let sorted = place_of("map<uint16, uint16, lookup:sorted>[4]");
+        assert_eq!(
+            map_descriptor(&sorted, None).as_deref(),
+            Some("{key: 'integer', lookup: 'sorted'}")
+        );
+        assert_eq!(
+            put_descriptor(&sorted, None, &|_| None).as_deref(),
+            Some("{key: 'integer', lookup: 'sorted'}")
         );
         // The put order names none in a put either.
         assert_eq!(

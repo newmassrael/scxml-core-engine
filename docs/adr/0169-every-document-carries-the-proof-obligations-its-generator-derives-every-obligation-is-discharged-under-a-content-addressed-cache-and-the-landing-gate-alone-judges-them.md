@@ -4,6 +4,8 @@
   textbook in its foundations, cost ignored. The main session reviews it and accepts it, or returns it with its
   amendments. Amended before review (2026-11-29) by six additions the owner approved, relayed by the main session: D10
   to D15.
+- Amended by: ADR 0263 (2027-01-01): a map's or a set's type may name `lookup:sorted`, a binary search of its keys
+  in order, with its own cost contract (`KeyedSearch`); the hash index is what a type that names no lookup keeps.
 - Amended by: ADR 0179 (2026-12-02, the owner): D6's cache holds a TLAPS module's per-obligation statuses, keyed by
   the digest of the module, of every module it reads, and of the pinned tlapm and its back ends.
 - Amended 2026-12-07: the commands of D5 and D14 built for a downstream repository, order steps 4 and 13 in part,

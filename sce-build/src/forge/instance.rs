@@ -486,16 +486,24 @@ pub(crate) fn substituted(ty: &WrittenType, at: &Substitution<'_>) -> WrittenTyp
             value,
             max,
             order,
+            lookup,
         } => TypeOf::Map {
             key: Box::new(substituted(key, at)),
             value: Box::new(substituted(value, at)),
             max: bound(max),
             order: order_at(order, at),
+            lookup: *lookup,
         },
-        TypeOf::Set { key, max, order } => TypeOf::Set {
+        TypeOf::Set {
+            key,
+            max,
+            order,
+            lookup,
+        } => TypeOf::Set {
             key: Box::new(substituted(key, at)),
             max: bound(max),
             order: order_at(order, at),
+            lookup: *lookup,
         },
         TypeOf::Decimal(decimal) => TypeOf::Decimal(*decimal),
         // Its three bounds are numbers of its own text, never a parameter.

@@ -5413,6 +5413,7 @@ mod tests {
                 value: Box::new(ValueType::Scalar(SceType::Uint8)),
                 max: Bound::of(8),
                 order: crate::forge::value_type::MapOrder::Put,
+                lookup: crate::forge::value_type::MapLookup::Hashed,
             }),
         );
         ctx.insert_var("k", InferredType::from_sce_type(&SceType::Uint8));

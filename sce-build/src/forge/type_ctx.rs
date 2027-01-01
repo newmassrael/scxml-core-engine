@@ -1373,7 +1373,9 @@ pub enum PlaceStep {
     /// written.
     Key {
         key: String,
-        map: crate::forge::value_path::Place,
+        /// Boxed: a place carries a whole type, so held here it would make
+        /// every step the size of one.
+        map: Box<crate::forge::value_path::Place>,
     },
     /// `.field`: a field of a record value.
     Field(String),
@@ -1655,23 +1657,36 @@ fn same_entries(held: &AlgorithmValueType, slot: &AlgorithmValueType) -> bool {
     match (held, slot) {
         (
             AlgorithmValueType::Map {
-                key, value, order, ..
+                key,
+                value,
+                order,
+                lookup,
+                ..
             },
             AlgorithmValueType::Map {
                 key: slot_key,
                 value: slot_value,
                 order: slot_order,
+                lookup: slot_lookup,
                 ..
             },
-        ) => same_type(key, slot_key) && same_type(value, slot_value) && order == slot_order,
+        ) => {
+            same_type(key, slot_key)
+                && same_type(value, slot_value)
+                && order == slot_order
+                && lookup == slot_lookup
+        }
         (
-            AlgorithmValueType::Set { key, order, .. },
+            AlgorithmValueType::Set {
+                key, order, lookup, ..
+            },
             AlgorithmValueType::Set {
                 key: slot_key,
                 order: slot_order,
+                lookup: slot_lookup,
                 ..
             },
-        ) => same_type(key, slot_key) && order == slot_order,
+        ) => same_type(key, slot_key) && order == slot_order && lookup == slot_lookup,
         _ => false,
     }
 }
@@ -1711,27 +1726,41 @@ fn same_type(a: &AlgorithmValueType, b: &AlgorithmValueType) -> bool {
                 value,
                 max,
                 order,
+                lookup,
             },
             AlgorithmValueType::Map {
                 key: b,
                 value: other_value,
                 max: other,
                 order: other_order,
+                lookup: other_lookup,
             },
         ) => {
             same_type(a, b)
                 && same_type(value, other_value)
                 && bound(max) == bound(other)
                 && order == other_order
+                && lookup == other_lookup
         }
         (
-            AlgorithmValueType::Set { key: a, max, order },
+            AlgorithmValueType::Set {
+                key: a,
+                max,
+                order,
+                lookup,
+            },
             AlgorithmValueType::Set {
                 key: b,
                 max: other,
                 order: other_order,
+                lookup: other_lookup,
             },
-        ) => same_type(a, b) && bound(max) == bound(other) && order == other_order,
+        ) => {
+            same_type(a, b)
+                && bound(max) == bound(other)
+                && order == other_order
+                && lookup == other_lookup
+        }
         // docs/adr/0162, D1: one type, of one precision and one scale.
         (AlgorithmValueType::Decimal(a), AlgorithmValueType::Decimal(b)) => a == b,
         _ => false,
@@ -2469,7 +2498,10 @@ impl StaticScope {
                         return Some(Err(why));
                     };
                     reached = format!("{reached}[{key}]");
-                    steps.push(PlaceStep::Key { key, map: place });
+                    steps.push(PlaceStep::Key {
+                        key,
+                        map: Box::new(place),
+                    });
                     place = value;
                 }
                 WrittenStep::Field(name) => {

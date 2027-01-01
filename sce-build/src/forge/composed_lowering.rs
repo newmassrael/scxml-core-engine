@@ -417,16 +417,24 @@ pub fn statechart_type(
             value,
             max,
             order,
+            lookup,
         } => ValueType::Map {
             key: part(key)?,
             value: part(value)?,
             max: max.clone(),
             order: order.clone(),
+            lookup: *lookup,
         },
-        ValueType::Set { key, max, order } => ValueType::Set {
+        ValueType::Set {
+            key,
+            max,
+            order,
+            lookup,
+        } => ValueType::Set {
             key: part(key)?,
             max: max.clone(),
             order: order.clone(),
+            lookup: *lookup,
         },
         ValueType::Scalar(_)
         | ValueType::Text { .. }
@@ -1936,6 +1944,21 @@ fn put_order(ty: &ValueType, order: &crate::forge::value_type::MapOrder) -> Resu
     }
 }
 
+/// `Ok` for the map or the set `ty` of the hashed lookup, the one a record's
+/// field holds, and the sentence of the refusal of one whose type names the
+/// sorted lookup (docs/adr/0263, D6).
+fn hashed_lookup(
+    ty: &ValueType,
+    lookup: crate::forge::value_type::MapLookup,
+) -> Result<(), String> {
+    match lookup {
+        crate::forge::value_type::MapLookup::Hashed => Ok(()),
+        crate::forge::value_type::MapLookup::Sorted => Err(
+            crate::forge::value_type::record_map_lookup_unheld(&ty.to_string()),
+        ),
+    }
+}
+
 /// The type the machine holds a value of `ty` in, written in the scope
 /// `within` names ([`RecordEnv::record`]).
 pub fn machine_type(
@@ -1976,16 +1999,24 @@ pub fn machine_type(
             value,
             max,
             order,
+            lookup,
         } => {
             put_order(ty, order)?;
+            hashed_lookup(ty, *lookup)?;
             let key = machine_type(key, within, records, enums, spelling)?;
             let value = machine_type(value, within, records, enums, spelling)?;
             spelling
                 .map_type(&key, Some(&value), max.max)
                 .ok_or_else(|| crate::forge::value_type::map_unlowered(&ty.to_string()))?
         }
-        ValueType::Set { key, max, order } => {
+        ValueType::Set {
+            key,
+            max,
+            order,
+            lookup,
+        } => {
             put_order(ty, order)?;
+            hashed_lookup(ty, *lookup)?;
             let key = machine_type(key, within, records, enums, spelling)?;
             spelling
                 .map_type(&key, None, max.max)
@@ -3354,6 +3385,23 @@ mod tests {
                 typed(refused),
                 Err(crate::forge::value_type::record_map_order_unheld(
                     &ty(ordered).to_string()
+                ))
+            );
+            assert_eq!(
+                statechart_type(&ty(refused), "Batch", &held),
+                Ok(ty(refused))
+            );
+        }
+        // docs/adr/0263, D6: a field's type holds no map of the sorted lookup,
+        // and a statechart's own variable keeps one.
+        for refused in [
+            "map<uint8, uint16, lookup:sorted>[2]",
+            "set<uint8, lookup:sorted>[2]",
+        ] {
+            assert_eq!(
+                typed(refused),
+                Err(crate::forge::value_type::record_map_lookup_unheld(
+                    &ty(refused).to_string()
                 ))
             );
             assert_eq!(

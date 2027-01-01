@@ -9111,6 +9111,20 @@ and loop above, and
 `sce-build/tests/a_map_variable_is_judged_by_the_checker_and_generated_by_the_lanes_that_lower_it.rs`
 holds what is accepted and each refusal.
 
+**A map of the sorted lookup** (docs/adr/0263). A map's or a set's type may
+name, after its order where it has one, `lookup:sorted`:
+`map<K, V, lookup:sorted>[N]`, `set<K, lookup:sorted>[N]`. A key of such a map is
+found by a binary search of its keys in the runtime's order of them, whose worst
+case the type's cost is: a `has` and an `m[k]` are charged one key for each
+halving of the entries, where a map of no lookup is charged each entry, and a put
+and a remove add the move of the positions. Nothing a document or a host sees
+changes: a walk, a saved state and a snapshot are in the order the map had. A
+map is taken whole only into a place of its own lookup. Rust and the Interpreter
+run one; C11, C++, Kotlin, Go, Python and Swift refuse it as
+`generate/unsupported-feature`, naming docs/adr/0263, D6. It is refused by the
+same code as a field of a schema or a record, as a map whose values lie in
+stripes, and as a table a deployment keeps by its rows.
+
 **A map walked in the order of its keys** (docs/adr/0207). A map's or a set's
 type may name, after its value or its key, the order its keys are walked in:
 `map<K, T, order:KeyBefore>[N]`, `set<K, order:KeyBefore>[N]`, at any depth a

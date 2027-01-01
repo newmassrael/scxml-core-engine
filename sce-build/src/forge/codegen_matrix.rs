@@ -715,6 +715,17 @@ pub const ALGORITHM_MAP_BACKENDS: &[Language] = &[Language::Rust, Language::C11]
 /// comparison (`static_lowering::c11_ordered_map_type_decl`).
 pub const ALGORITHM_MAP_ORDER_BACKENDS: &[Language] = &[Language::Rust, Language::C11];
 
+/// The backends that lower an algorithm over a map or a set whose type names
+/// the sorted lookup, `lookup:sorted` (docs/adr/0263, D4 and D6), each among
+/// [`ALGORITHM_MAP_BACKENDS`]. One not listed refuses such an algorithm by name
+/// (`generate/unsupported-feature`) where it renders it, and a statechart's
+/// call that lends such a map or takes one back where the statechart is
+/// lowered (`static_lowering::lent_map_lookup_unlowered`), so that no lane
+/// finds a key by a scan whose worst case the type does not declare. The
+/// Interpreter's ECMAScript lowering lowers both and is no [`Language`]: its
+/// target answers for itself.
+pub const ALGORITHM_MAP_LOOKUP_BACKENDS: &[Language] = &[Language::Rust];
+
 /// The backends that lower a graph and the statements over one
 /// (docs/adr/0165, D7): `<sce:graph>` and `<sce:reach>`,
 /// `<sce:breadth-first>`, `<sce:shortest-paths>`,

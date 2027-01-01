@@ -729,6 +729,7 @@ pub fn held<B: BoundSlot>(ty: &TypeOf<B>, scope: &TypeScope) -> Result<Held, Unh
             value,
             max,
             order,
+            lookup: _,
         } => {
             walked_as_put(order, MAP_OF_AN_ORDER)?;
             Ok(Held::Map {
@@ -737,7 +738,14 @@ pub fn held<B: BoundSlot>(ty: &TypeOf<B>, scope: &TypeScope) -> Result<Held, Unh
                 bound: counted(max.stated(), &MAP_COUNT)?.max,
             })
         }
-        TypeOf::Set { key, max, order } => {
+        // How a key is found is nothing the model holds: a sorted lookup
+        // (docs/adr/0263) changes no value a document sees.
+        TypeOf::Set {
+            key,
+            max,
+            order,
+            lookup: _,
+        } => {
             walked_as_put(order, SET_OF_AN_ORDER)?;
             Ok(Held::Set {
                 key: Box::new(held(key, scope)?),
@@ -1139,6 +1147,7 @@ pub fn events_with_data(model: &SCXMLModel) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::forge::value_type::MapLookup;
 
     /// docs/adr/0156, D17: the model holds an event's data whole or not at
     /// all, so where a field has no form each field the schema declares is
@@ -1227,11 +1236,13 @@ mod tests {
             value: flag(),
             max: Bound::of(4),
             order,
+            lookup: MapLookup::Hashed,
         };
         let set = |order: MapOrder| TypeOf::Set {
             key: flag(),
             max: Bound::of(4),
             order,
+            lookup: MapLookup::Hashed,
         };
         let by = || MapOrder::By("by_rank".to_string());
         assert_eq!(held(&map(by()), &scope), Err(Unheld::Kind(MAP_OF_AN_ORDER)));

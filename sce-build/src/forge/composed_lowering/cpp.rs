@@ -1988,6 +1988,7 @@ mod tests {
                 maps: false,
                 map_values: false,
                 map_orders: false,
+                map_lookups: false,
                 text_lists: false,
                 record_lists: false,
                 record_maps: false,

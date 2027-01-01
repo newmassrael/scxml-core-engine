@@ -259,6 +259,48 @@ fn only_the_tables_of_a_machine_record_what_moved_in_them() {
     }
 }
 
+/// docs/adr/0263, D6: a table the deployment keeps by its rows is searched by
+/// its hash index, and one whose type names the sorted lookup is refused by
+/// name, as the same machine generates where the tables are kept whole. Red if
+/// a sorted table is held in the storage that records what moved, which keeps
+/// no order of its keys.
+#[test]
+fn a_table_of_the_sorted_lookup_is_not_kept_by_its_rows() {
+    let document = DOCUMENT.replace(
+        "  </datamodel>",
+        r#"    <data id="seen" sce:type="set&lt;uint32, lookup:sorted&gt;[4]"/>
+  </datamodel>"#,
+    );
+    let pool = |tables: &str| {
+        let (dir, path) = written_as(&document);
+        let deploy = dir.path().join("deploy.yaml");
+        std::fs::write(
+            &deploy,
+            format!(
+                "version: \"1.0\"\ntopology:\n  device:\n    machines:\n      storage_probe:\n        \
+                 source: storage_probe.scxml\n        sessions: {{ key_from: none, idle_ms: \
+                 1000{tables} }}\n"
+            ),
+        )
+        .expect("write the deployment");
+        sce_build::compile_scxml_lang_with_deploy(
+            path.to_str().expect("a UTF-8 path"),
+            &sce_build::find_template_dir_for(Language::Rust),
+            Language::Rust,
+            &deploy,
+            None,
+        )
+        .map(|_| ())
+        .map_err(|refusal| refusal.to_string())
+    };
+    assert_eq!(pool(""), Ok(()));
+    let refusal = pool(", tables: rows").expect_err("a sorted table is kept by no rows");
+    assert!(
+        refusal.contains("the sorted lookup") && refusal.contains("docs/adr/0263, D6"),
+        "{refusal}"
+    );
+}
+
 /// The Rust files a build script writes into its `OUT_DIR` for the machine,
 /// through `compile_scxml_for_class` where `class` is given and through
 /// `compile_scxml` where none is, Cargo stating the target's system as

@@ -99,7 +99,8 @@ pub use frame::{FrameBytes, FrameHold, FramePool, FrameText};
 pub use map::{
     BoundedMap, BoundedSet, FieldAtoms, FromSeed, Inline, KeyAtom, LendRefused, Lent, LentCell,
     LentIndexed, LentIndexedSlot, LentSlot, Linear, MapCursor, MapFound, MapKey, MapOrder, MapSeed,
-    MapSeeds, MapSlot, MapStorage, PutOrder, PutOutcome, RecordAtoms, RemoveOutcome,
+    MapSeeds, MapSlot, MapStorage, PutOrder, PutOutcome, RecordAtoms, RemoveOutcome, SearchedByKey,
+    Sorted, SortedBase,
 };
 /// A collection's storage on the heap ([`map::Heap`]), beside [`Inline`] in one
 /// build; and the storage of a table a store keeps by its rows ([`map::Rows`]).

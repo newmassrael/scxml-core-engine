@@ -22,7 +22,9 @@
 //! removed, every key put back, and the full map cleared. The most steps of
 //! each kind of operation in each run is held to its contract at the bound,
 //! and an index's absent lookup in the full map reaches `KeyedAccess` exactly,
-//! so the runs are the worst case and not one the contract holds by luck.
+//! so the runs are the worst case and not one the contract holds by luck. The
+//! sorted storages (docs/adr/0263), whose lookup halves the keys in order, are
+//! held to `KeyedSearch`, and their puts and removes to it and `KeyedOrder`.
 
 use crate::common;
 
@@ -39,7 +41,7 @@ const BOUND: u64 = 16;
 const PROBE: &str = r#"
 use sce_forge_runtime::portable::{
     steps, BoundedMap, Heap, Inline, Lent, LentCell, LentIndexed, LentIndexedSlot, LentSlot,
-    Linear, MapOrder, MapSeed, MapStorage, PutOrder, PutOutcome, RemoveOutcome, Rows,
+    Linear, MapOrder, MapSeed, MapStorage, PutOrder, PutOutcome, RemoveOutcome, Rows, Sorted,
 };
 
 const N: usize = 16;
@@ -153,6 +155,16 @@ fn main() {
             ),
         ),
         (
+            "put",
+            "sorted-inline",
+            most(BoundedMap::<u32, u32, N, Sorted<Inline>, PutOrder>::with_seed(SEED), &keys),
+        ),
+        (
+            "put",
+            "sorted-heap",
+            most(BoundedMap::<u32, u32, N, Sorted<Heap>, PutOrder>::with_seed(SEED), &keys),
+        ),
+        (
             "named",
             "inline",
             most(BoundedMap::<u32, u32, N, Inline, Descending>::with_seed(SEED), &keys),
@@ -190,6 +202,16 @@ fn main() {
                 &keys,
             ),
         ),
+        (
+            "named",
+            "sorted-inline",
+            most(BoundedMap::<u32, u32, N, Sorted<Inline>, Descending>::with_seed(SEED), &keys),
+        ),
+        (
+            "named",
+            "sorted-heap",
+            most(BoundedMap::<u32, u32, N, Sorted<Heap>, Descending>::with_seed(SEED), &keys),
+        ),
     ];
     for (order, storage, [put, remove, lookup, absent_in_full, clear]) in runs {
         println!("{order}:{storage}:{put}:{remove}:{lookup}:{absent_in_full}:{clear}");
@@ -197,16 +219,29 @@ fn main() {
 }
 "#;
 
-/// Each storage of a map, by the name its line prints, and whether it keeps an
-/// index: the most an absent key's lookup reads is every entry and the empty
-/// cell after them in an index, and every entry where there is none.
-const STORAGES: [(&str, bool); 6] = [
-    ("inline", true),
-    ("lent-indexed", true),
-    ("heap", true),
-    ("rows", true),
-    ("linear", false),
-    ("lent", false),
+/// How a storage finds a key, which says what an absent key's lookup in the
+/// full map reads.
+#[derive(Clone, Copy, PartialEq)]
+enum Finds {
+    /// A hash index: every entry and the empty cell after them.
+    Index,
+    /// No index: every entry.
+    Scan,
+    /// The positions of the keys in order (docs/adr/0263): one key for each
+    /// halving of the entries.
+    Halving,
+}
+
+/// Each storage of a map, by the name its line prints, and how it finds a key.
+const STORAGES: [(&str, Finds); 8] = [
+    ("inline", Finds::Index),
+    ("lent-indexed", Finds::Index),
+    ("heap", Finds::Index),
+    ("rows", Finds::Index),
+    ("linear", Finds::Scan),
+    ("lent", Finds::Scan),
+    ("sorted-inline", Finds::Halving),
+    ("sorted-heap", Finds::Halving),
 ];
 
 /// The most `operation` may cost over `BOUND` entries.
@@ -226,7 +261,8 @@ struct Run {
     clear: u64,
 }
 
-/// Turns red if a remove leaves a tombstone a later probe passes or rebuilds
+/// Turns red if a sorted map scans in place of halving, or moves more than its
+/// positions; if a remove leaves a tombstone a later probe passes or rebuilds
 /// the index, if a put probes again for the cell its search found, if a map
 /// with no index compares a key twice, if an index on the heap is built again
 /// as it fills, if a clear reads every cell of the index, or if a map whose
@@ -314,19 +350,37 @@ fn a_keyed_access_costs_no_more_than_its_contract() {
     let access = at_bound(Operation::KeyedAccess);
     let order = at_bound(Operation::KeyedOrder);
     let clear = at_bound(Operation::KeyedClear);
+    // A map of the sorted lookup is searched at `KeyedSearch`, a key compared
+    // for each halving of the entries, and its put and remove move the
+    // positions after the key's, as a named order moves its own.
+    let halvings = placing_comparisons(BOUND);
+    let search_contract = operation_cost(Operation::KeyedSearch);
+    let search = search_contract.base + search_contract.per_unit * halvings;
     let mut wrong = Vec::new();
     for run in &runs {
         let at = format!("{} order, {}", run.order, run.storage);
         let placed = run.order == "named";
+        let finds = STORAGES
+            .iter()
+            .find(|(storage, _)| *storage == run.storage)
+            .map(|(_, finds)| *finds)
+            .expect("a storage of the table");
+        let (lookup, moved) = match finds {
+            Finds::Index | Finds::Scan => (access, 0),
+            Finds::Halving => (search, order),
+        };
         let (put, remove) = if placed {
-            (access + order + placing_comparisons(BOUND), access + order)
+            (
+                lookup + moved + order + placing_comparisons(BOUND),
+                lookup + moved + order,
+            )
         } else {
-            (access, access)
+            (lookup + moved, lookup + moved)
         };
         let held = [
             ("a put", run.put, put),
             ("a remove", run.remove, remove),
-            ("a lookup", run.lookup, access),
+            ("a lookup", run.lookup, lookup),
             ("a clear", run.clear, clear),
         ];
         for (operation, took, most) in held {
@@ -336,13 +390,17 @@ fn a_keyed_access_costs_no_more_than_its_contract() {
                 ));
             }
         }
-        let indexed = STORAGES
-            .iter()
-            .any(|(storage, indexed)| *indexed && *storage == run.storage);
-        let worst = if indexed { BOUND + 1 } else { BOUND };
-        if run.absent_in_full != worst {
+        // The runs are the worst case and not one a contract holds by luck:
+        // an index's absent lookup reaches its contract exactly, and a halving
+        // search makes all but one of its halvings at least.
+        let exact = match finds {
+            Finds::Index => run.absent_in_full == BOUND + 1,
+            Finds::Scan => run.absent_in_full == BOUND,
+            Finds::Halving => (halvings - 1..=halvings).contains(&run.absent_in_full),
+        };
+        if !exact {
             wrong.push(format!(
-                "{at}: an absent key's lookup in the full map took {} steps, not {worst}",
+                "{at}: an absent key's lookup in the full map took {} steps",
                 run.absent_in_full
             ));
         }

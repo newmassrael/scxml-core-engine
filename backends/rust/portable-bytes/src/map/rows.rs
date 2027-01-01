@@ -58,6 +58,8 @@ impl MapStorage for Rows {
     type Owned = Rows;
     type Generation = ();
     type Record<K> = Moves<K>;
+    type ByKey = super::Sorted<super::Heap>;
+    type Plain = Rows;
 
     fn owned_parts<K: Clone, V: Clone, const N: usize>(
         slots: &Self::Slots<K, V, N>,

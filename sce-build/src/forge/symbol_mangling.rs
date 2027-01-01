@@ -36,7 +36,7 @@ use crate::forge::instance::CanonicalArgument;
 use crate::forge::model::{EnumRef, ForgeDocument, SceType};
 use crate::forge::provenance::forge_doc_source_location;
 use crate::forge::value_type::{
-    Bound, DecimalType, JsonObjectType, MapOrder, MemberSort, TypeOf, WrittenType,
+    Bound, DecimalType, JsonObjectType, MapLookup, MapOrder, MemberSort, TypeOf, WrittenType,
 };
 use crate::model::{Action, SCXMLModel, State, Transition};
 use sha2::Digest as _;
@@ -757,6 +757,11 @@ fn push_written_bound(out: &mut String, bound: Option<&Bound>) {
 /// D1) is `w` and the comparison's alias as a segment before it, so a map of
 /// the put order encodes as it always did.
 fn push_type(out: &mut String, ty: &WrittenType) {
+    // docs/adr/0263: a map of the sorted lookup is `q` before it, so one of
+    // the hashed lookup encodes as it always did.
+    if ty.map_lookup() == Some(MapLookup::Sorted) {
+        out.push('q');
+    }
     if let Some(alias) = ty.map_order().and_then(MapOrder::comparison) {
         out.push('w');
         push_segment(out, alias);
@@ -971,11 +976,42 @@ impl Reader<'_> {
                 value: Box::new(self.ty()?),
                 max: self.written_bound()?,
                 order: MapOrder::Put,
+                lookup: MapLookup::Hashed,
             },
             b's' => TypeOf::Set {
                 key: Box::new(self.ty()?),
                 max: self.written_bound()?,
                 order: MapOrder::Put,
+                lookup: MapLookup::Hashed,
+            },
+            // A map or a set of the sorted lookup (docs/adr/0263, D1): the map
+            // or the set that follows, of the hashed lookup, takes it.
+            b'q' => match self.ty()? {
+                TypeOf::Map {
+                    key,
+                    value,
+                    max,
+                    order,
+                    lookup: MapLookup::Hashed,
+                } => TypeOf::Map {
+                    key,
+                    value,
+                    max,
+                    order,
+                    lookup: MapLookup::Sorted,
+                },
+                TypeOf::Set {
+                    key,
+                    max,
+                    order,
+                    lookup: MapLookup::Hashed,
+                } => TypeOf::Set {
+                    key,
+                    max,
+                    order,
+                    lookup: MapLookup::Sorted,
+                },
+                _ => return None,
             },
             // A map or a set walked in the order of the comparison the segment
             // names (docs/adr/0207, D1): the map or the set that follows, of
@@ -988,17 +1024,25 @@ impl Reader<'_> {
                         value,
                         max,
                         order: MapOrder::Put,
+                        lookup,
                     } => TypeOf::Map {
                         key,
                         value,
                         max,
                         order,
+                        lookup,
                     },
                     TypeOf::Set {
                         key,
                         max,
                         order: MapOrder::Put,
-                    } => TypeOf::Set { key, max, order },
+                        lookup,
+                    } => TypeOf::Set {
+                        key,
+                        max,
+                        order,
+                        lookup,
+                    },
                     _ => return None,
                 }
             }
@@ -1230,6 +1274,7 @@ mod tests {
                     }),
                     max: Some(bound(0, 16)),
                     order: MapOrder::By("colour_before".to_string()),
+                    lookup: MapLookup::Sorted,
                 },
             }],
             vec![CanonicalArgument::Type {
@@ -1244,6 +1289,7 @@ mod tests {
                         open: None,
                     }),
                     order: MapOrder::Put,
+                    lookup: MapLookup::Hashed,
                 },
             }],
             vec![CanonicalArgument::Type {

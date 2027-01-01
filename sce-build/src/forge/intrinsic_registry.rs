@@ -1145,12 +1145,19 @@ pub enum Operation {
     /// each entry's, a tick and each cell of it (docs/adr/0169, R4 as amended
     /// 2026-12-31).
     KeyedAccess,
+    /// `has(m, k)`, `m[k]`, a put or a remove of a map or a set whose type
+    /// names the sorted lookup (docs/adr/0263, D5): a binary search of its
+    /// keys in order, one key compared for each halving of the entries, the
+    /// key read once and each compared key a tick and each cell of it. The
+    /// move of the positions after a put's or a remove's is `KeyedOrder`'s.
+    KeyedSearch,
     /// A clear of a map or a set: each slot it took let go, the cell of each
     /// entry's key emptied with it and no other cell read (docs/adr/0108, D8
     /// as amended 2026-12-09).
     KeyedClear,
     /// A put into a map or a set whose type names its order, or a remove from
-    /// one (docs/adr/0207, D5), beside its search (`KeyedAccess`): the
+    /// one (docs/adr/0207, D5), or from one of the sorted lookup (docs/adr/0263,
+    /// D5), beside its search (`KeyedAccess` or `KeyedSearch`): the
     /// positions of the order after its entry's, moved by one, and a remove's
     /// scan of the positions for its own. The calls of the comparison that
     /// place an absent key are the comparison's own work, one call for each
@@ -1273,6 +1280,12 @@ pub const OPERATION_COSTS: &[OperationCost] = &[
         base: 1,
         per_unit: 1,
         per: "entry of the map or the set and cell of the keys read",
+    },
+    OperationCost {
+        operation: Operation::KeyedSearch,
+        base: 1,
+        per_unit: 1,
+        per: "halving of the entries and cell of the keys read",
     },
     OperationCost {
         operation: Operation::KeyedClear,
@@ -1513,7 +1526,7 @@ mod tests {
             operations, sorted,
             "one contract each, in declaration order"
         );
-        assert_eq!(operations.len(), 23, "a contract for every operation");
+        assert_eq!(operations.len(), 24, "a contract for every operation");
         for cost in OPERATION_COSTS {
             assert!(
                 cost.base >= 1,

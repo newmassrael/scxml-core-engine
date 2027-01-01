@@ -3,6 +3,8 @@
 - Status: Accepted (2026-12-08), under the owner's standing rule: the most long-term correct, textbook structure,
   cost ignored, decided and not asked. Amended 2026-12-09 (D5): the cost of the array is a contract of the build's
   table, `KeyedOrder`, read beside a put's and a remove's search, on ADR 0169's R4 (its item 7).
+- Amended by: ADR 0263 (2027-01-01): a map's or a set's type may name `lookup:sorted`, a binary search of its keys
+  in order, with its own cost contract (`KeyedSearch`); the hash index is what a type that names no lookup keeps.
 - Requested by: a downstream consumer that moves a protocol stack's logic into SCE documents. Its table of what fits
   (the row "Walks in key order") holds four tables whose logic reads a map in the order of its keys: protocols put on
   the wire in ascending order, a lost link's tokens dropped lowest id first, the replies of a fetching merge ordered

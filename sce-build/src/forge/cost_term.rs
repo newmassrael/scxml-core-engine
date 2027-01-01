@@ -78,7 +78,7 @@ use crate::forge::regexp_literal::{self, Walk};
 use crate::forge::term::{Atom, Term};
 use crate::forge::text_bound::{integer_text_bound, longest_text};
 use crate::forge::types::InferredType;
-use crate::forge::value_type::{Bound, DecimalType, TypeOf, WrittenType};
+use crate::forge::value_type::{Bound, DecimalType, MapLookup, TypeOf, WrittenType};
 use sce_rust_regexp::Test;
 
 /// The budget of a call of an algorithm that declares none: 2^24 ticks
@@ -141,14 +141,24 @@ pub fn copied(shape: &Shape) -> Term {
 }
 
 /// What a search of a map or a set of at most `entries` entries for a key costs, a
-/// lookup's, a put's or a remove's (`KeyedAccess`): the key read once, where a lane
-/// hashes it, and each entry's key compared with it, a tick and each cell of the key
-/// at its bound (docs/adr/0169, R4 as amended 2026-12-31). A number is hashed and
-/// compared in the tick.
-fn searched(entries: &Term, key: &Shape) -> Term {
+/// lookup's, a put's or a remove's: the key read once, where a lane hashes it, and
+/// the keys compared with it, a tick and each cell of the key at its bound
+/// (docs/adr/0169, R4 as amended 2026-12-31). A number is hashed and compared in the
+/// tick. Of a map whose type names no lookup the keys are each entry's
+/// (`KeyedAccess`); of one of the sorted lookup one for each halving of the entries
+/// (`KeyedSearch`, docs/adr/0263, D5).
+fn searched(entries: &Term, key: &Shape, lookup: MapLookup) -> Term {
     let read = copied(key);
     let each = Term::constant(1).plus(&read);
-    contract(Operation::KeyedAccess, &entries.times(&each).plus(&read))
+    match lookup {
+        MapLookup::Hashed => contract(Operation::KeyedAccess, &entries.times(&each).plus(&read)),
+        // docs/adr/0263, D5: a binary search compares one key for each
+        // halving of the entries, and hashes none.
+        MapLookup::Sorted => contract(
+            Operation::KeyedSearch,
+            &halvings(entries).times(&each).plus(&read),
+        ),
+    }
 }
 
 /// The cells of each of `fields`.
@@ -180,6 +190,8 @@ pub enum Shape {
         key: Box<Shape>,
         value: Box<Shape>,
         order: Option<String>,
+        /// How a key is found (docs/adr/0263, D1).
+        lookup: MapLookup,
     },
     /// A record, each field with what it holds.
     Record(Fields),
@@ -1018,19 +1030,27 @@ fn shape_of<B: Slot>(
             value,
             max,
             order,
+            lookup,
         } => Shape::Keyed {
             len: fixed_length(of, max.stated()),
             key: Box::new(shape_of(key, &format!("{of} key"), composites)),
             value: Box::new(shape_of(value, &format!("{of} value"), composites)),
             order: order.comparison().map(str::to_string),
+            lookup: *lookup,
         },
-        TypeOf::Set { key, max, order } => {
+        TypeOf::Set {
+            key,
+            max,
+            order,
+            lookup,
+        } => {
             let key = shape_of(key, &format!("{of} key"), composites);
             Shape::Keyed {
                 len: fixed_length(of, max.stated()),
                 key: Box::new(key.clone()),
                 value: Box::new(key),
                 order: order.comparison().map(str::to_string),
+                lookup: *lookup,
             }
         }
         // The canonical text it is held as, of at most its bound of bytes.
@@ -1046,12 +1066,17 @@ fn with_length(shape: Shape, length: Term) -> Shape {
         Shape::Text(_) => Shape::Text(length),
         Shape::Seq { elem, .. } => Shape::Seq { len: length, elem },
         Shape::Keyed {
-            key, value, order, ..
+            key,
+            value,
+            order,
+            lookup,
+            ..
         } => Shape::Keyed {
             len: length,
             key,
             value,
             order,
+            lookup,
         },
         other => other,
     }
@@ -1431,6 +1456,7 @@ impl Analysis<'_> {
             key,
             value,
             order,
+            lookup,
         }) = self.declared(target.trim())
         else {
             return contract(Operation::KeyedAccess, &self.entries(target));
@@ -1440,7 +1466,12 @@ impl Analysis<'_> {
         } else {
             copied(key)
         };
-        let put = searched(len, key).plus(&entry);
+        // A sorted lookup moves the positions after an absent key's by one, as
+        // a named order does its own (docs/adr/0263, D5).
+        let mut put = searched(len, key, *lookup).plus(&entry);
+        if *lookup == MapLookup::Sorted {
+            put = put.plus(&contract(Operation::KeyedOrder, len));
+        }
         let Some(order) = order else {
             return put;
         };
@@ -1458,17 +1489,23 @@ impl Analysis<'_> {
     /// No remove calls the comparison (D4).
     fn remove(&self, target: &str) -> Term {
         let Some(Shape::Keyed {
-            len, key, order, ..
+            len,
+            key,
+            order,
+            lookup,
+            ..
         }) = self.declared(target.trim())
         else {
             return contract(Operation::KeyedAccess, &self.entries(target));
         };
-        let removed = searched(len, key);
-        if order.is_some() {
-            removed.plus(&contract(Operation::KeyedOrder, len))
-        } else {
-            removed
+        let mut removed = searched(len, key, *lookup);
+        if *lookup == MapLookup::Sorted {
+            removed = removed.plus(&contract(Operation::KeyedOrder, len));
         }
+        if order.is_some() {
+            removed = removed.plus(&contract(Operation::KeyedOrder, len));
+        }
+        removed
     }
 
     /// What a store into a place of `shape` costs, the statement's own tick
@@ -1529,7 +1566,9 @@ impl Analysis<'_> {
                 .plus(&self.binary(op, left, right, src)),
             ExprKind::Index { object, index } => {
                 let own = match self.shape(object) {
-                    Shape::Keyed { len, key, .. } => searched(&len, &key),
+                    Shape::Keyed {
+                        len, key, lookup, ..
+                    } => searched(&len, &key, lookup),
                     _ => Term::constant(1),
                 };
                 self.node(object, src)
@@ -1638,7 +1677,9 @@ impl Analysis<'_> {
     fn call(&self, callee: &TypedExpr, args: &[TypedExpr], src: &str) -> Term {
         match &callee.kind {
             ExprKind::Ident(name) if name == "has" => match args.first().map(|m| self.shape(m)) {
-                Some(Shape::Keyed { len, key, .. }) => searched(&len, &key),
+                Some(Shape::Keyed {
+                    len, key, lookup, ..
+                }) => searched(&len, &key, lookup),
                 _ => Term::constant(1),
             },
             ExprKind::Ident(name) => {

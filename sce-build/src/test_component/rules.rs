@@ -1214,23 +1214,26 @@ fn same_type(a: &ValueType, a_scope: &ImportScope, b: &ValueType, b_scope: &Impo
         | (TypeOf::Union { alias: x }, TypeOf::Union { alias: y }) => one_document(x, y),
         // One shape with the same bound, its key and its value one type
         // (docs/adr/0108, D1).
-        // ... and one order (docs/adr/0207, D1).
+        // ... and one order (docs/adr/0207, D1) and lookup (docs/adr/0263, D1).
         (
             TypeOf::Map {
                 key: x_key,
                 value: x_value,
                 max: x_bound,
                 order: x_order,
+                lookup: x_lookup,
             },
             TypeOf::Map {
                 key: y_key,
                 value: y_value,
                 max: y_bound,
                 order: y_order,
+                lookup: y_lookup,
             },
         ) => {
             x_bound.max == y_bound.max
                 && x_order == y_order
+                && x_lookup == y_lookup
                 && same_type(x_key, a_scope, y_key, b_scope)
                 && same_type(x_value, a_scope, y_value, b_scope)
         }
@@ -1239,15 +1242,18 @@ fn same_type(a: &ValueType, a_scope: &ImportScope, b: &ValueType, b_scope: &Impo
                 key: x_key,
                 max: x_bound,
                 order: x_order,
+                lookup: x_lookup,
             },
             TypeOf::Set {
                 key: y_key,
                 max: y_bound,
                 order: y_order,
+                lookup: y_lookup,
             },
         ) => {
             x_bound.max == y_bound.max
                 && x_order == y_order
+                && x_lookup == y_lookup
                 && same_type(x_key, a_scope, y_key, b_scope)
         }
         // docs/adr/0162, D1: one type, of one precision and one scale.

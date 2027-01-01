@@ -81,7 +81,7 @@ use crate::forge::composed_lowering::RUST_STORAGE;
 use crate::forge::error::{ForgeError, GenerateError};
 use crate::forge::map_order::RustOrder;
 use crate::forge::model::{AlgorithmBinding, AlgorithmModel, AlgorithmValueType, SceType};
-use crate::forge::value_type::MapOrder;
+use crate::forge::value_type::{MapLookup, MapOrder};
 
 /// How a key or a value of a map that is no text and no byte string is
 /// spelled as a Rust type, or `None` for a part no Rust algorithm's map holds
@@ -259,11 +259,11 @@ pub struct RustAlgorithmMaps {
     /// What a working local's seed is drawn from: the first map parameter, or
     /// the destination, as the body spells it.
     seed_source: Option<String>,
-    /// The storage a working local is kept in: the owned storage of the map
-    /// its seed is drawn from ([`owned_storage`] of `S<i>` of the first map
-    /// parameter, or of the destination's), and the default where the seed is
-    /// the caller's.
-    working_storage: Option<String>,
+    /// The map a working local's storage follows: the storage it is kept in,
+    /// `S<i>` of the first map parameter or the destination's, and the lookup
+    /// its type names ([`working_storage`]). `None` where the seed is the
+    /// caller's.
+    followed: Option<(String, MapLookup)>,
     /// Whether the function takes its caller's seed ([`RUST_ALGORITHM_SEED_PARAM`]).
     seed_param: bool,
     /// Each imported algorithm the body calls that takes its caller's seed, by
@@ -330,7 +330,8 @@ impl RustAlgorithmMaps {
                 ))
             })?;
             maps.bounds.extend(spelled.generics.iter().cloned());
-            maps.bounds.push(storage_bound(&storage));
+            maps.bounds
+                .push(storage_bound(&storage, lookup(&param.sce_type)));
             if let Some(order) = &order {
                 maps.bounds.push(order_bound(order, &spelled.key));
                 maps.declare_order(
@@ -350,7 +351,7 @@ impl RustAlgorithmMaps {
             );
             if maps.seed_source.is_none() {
                 maps.seed_source = Some(local(&param.name));
-                maps.working_storage = Some(owned_storage(&storage));
+                maps.followed = Some((storage, lookup(&param.sce_type)));
             }
         }
         let locals: Vec<(&str, &AlgorithmValueType)> = m
@@ -379,8 +380,11 @@ impl RustAlgorithmMaps {
         maps.output = crate::forge::algorithm_types::map_output(m).map(str::to_string);
         // A working local follows the owned storage of the map its seed is
         // drawn from: the first map lent, or else the destination.
-        if maps.working_storage.is_none() && maps.output.is_some() {
-            maps.working_storage = Some(owned_storage(RUST_ALGORITHM_OUTPUT_STORAGE));
+        if maps.followed.is_none() {
+            maps.followed = map_locals
+                .iter()
+                .find(|(name, _)| maps.output.as_deref() == Some(*name))
+                .map(|(_, ty)| (RUST_ALGORITHM_OUTPUT_STORAGE.to_string(), lookup(ty)));
         }
         let mut ordinal = 0u32;
         for &(name, ty) in &map_locals {
@@ -405,17 +409,15 @@ impl RustAlgorithmMaps {
             let storage = match role {
                 MapRole::Output => {
                     maps.bounds
-                        .push(storage_bound(RUST_ALGORITHM_OUTPUT_STORAGE));
+                        .push(storage_bound(RUST_ALGORITHM_OUTPUT_STORAGE, lookup(ty)));
                     Some(RUST_ALGORITHM_OUTPUT_STORAGE.to_string())
                 }
                 // A working map no lent map or destination gives a storage is
                 // held in the value, as every working collection of an algorithm
                 // with no destination is (docs/adr/0086, section 16.3).
-                MapRole::Working { .. } => Some(
-                    maps.working_storage
-                        .clone()
-                        .unwrap_or_else(|| format!("{RUST_ALGORITHM_MAP_CRATE}::Inline")),
-                ),
+                MapRole::Working { .. } => {
+                    Some(working_storage(maps.followed.as_ref(), lookup(ty)))
+                }
                 MapRole::Lent { .. } => None,
             };
             // The order of the destination is the caller's, and the order of a
@@ -805,9 +807,43 @@ impl MapSpelling {
 }
 
 /// The bound a function states on the storage it is generic over, named
-/// `storage`: one of the runtime's (D4 "Storage").
-fn storage_bound(storage: &str) -> String {
-    format!("{storage}: {RUST_ALGORITHM_MAP_CRATE}::MapStorage")
+/// `storage`: one of the runtime's (D4 "Storage"), and, of a map whose type
+/// names the sorted lookup, one that searches its keys in order
+/// (docs/adr/0263, D4), so no caller hands it a map whose search the type's
+/// cost does not bound.
+fn storage_bound(storage: &str, lookup: MapLookup) -> String {
+    let bound = match lookup {
+        MapLookup::Hashed => "MapStorage",
+        MapLookup::Sorted => "SearchedByKey",
+    };
+    format!("{storage}: {RUST_ALGORITHM_MAP_CRATE}::{bound}")
+}
+
+/// The lookup the type `ty` of a map or a set names (docs/adr/0263, D1); the
+/// hashed one for a type that is neither.
+fn lookup(ty: &AlgorithmValueType) -> MapLookup {
+    ty.map_lookup().unwrap_or_default()
+}
+
+/// The storage a working map or set of the lookup `of` is built in: the owned
+/// storage of the map its seed is drawn from, `followed` (its storage's name
+/// and its type's lookup), or the value's own where the seed is the caller's;
+/// searched as its own type says, whatever the followed one's does.
+fn working_storage(followed: Option<&(String, MapLookup)>, of: MapLookup) -> String {
+    let inline = || format!("{RUST_ALGORITHM_MAP_CRATE}::Inline");
+    match (followed, of) {
+        (None, MapLookup::Hashed) => inline(),
+        (None, MapLookup::Sorted) => {
+            format!("{RUST_ALGORITHM_MAP_CRATE}::Sorted<{}>", inline())
+        }
+        (Some((storage, MapLookup::Hashed)), MapLookup::Hashed) => owned_storage(storage),
+        (Some((storage, _)), MapLookup::Sorted) => {
+            format!("<{storage} as {RUST_ALGORITHM_MAP_CRATE}::MapStorage>::ByKey")
+        }
+        (Some((storage, MapLookup::Sorted)), MapLookup::Hashed) => owned_storage(&format!(
+            "<{storage} as {RUST_ALGORITHM_MAP_CRATE}::MapStorage>::Plain"
+        )),
+    }
 }
 
 /// The alias of the comparison the type `ty` of a map or a set names as its
@@ -1209,9 +1245,43 @@ mod tests {
         .expect("spelled")
         .is_none());
         assert_eq!(
-            storage_bound("SR"),
+            storage_bound("SR", MapLookup::Hashed),
             "SR: ::sce_forge_runtime::portable::MapStorage"
         );
+        // docs/adr/0263, D4: a map of the sorted lookup is lent in a storage
+        // that searches its keys in order, and one built beside a lent map is
+        // searched as its own type says.
+        assert_eq!(
+            storage_bound("S0", MapLookup::Sorted),
+            "S0: ::sce_forge_runtime::portable::SearchedByKey"
+        );
+        let sorted = ("S0".to_string(), MapLookup::Sorted);
+        let hashed = ("S0".to_string(), MapLookup::Hashed);
+        for (followed, of, storage) in [
+            (
+                None,
+                MapLookup::Sorted,
+                "::sce_forge_runtime::portable::Sorted<::sce_forge_runtime::portable::Inline>",
+            ),
+            (
+                Some(&hashed),
+                MapLookup::Sorted,
+                "<S0 as ::sce_forge_runtime::portable::MapStorage>::ByKey",
+            ),
+            (
+                Some(&sorted),
+                MapLookup::Sorted,
+                "<S0 as ::sce_forge_runtime::portable::MapStorage>::ByKey",
+            ),
+            (
+                Some(&sorted),
+                MapLookup::Hashed,
+                "<<S0 as ::sce_forge_runtime::portable::MapStorage>::Plain as \
+                 ::sce_forge_runtime::portable::MapStorage>::Owned",
+            ),
+        ] {
+            assert_eq!(working_storage(followed, of), storage);
+        }
         // docs/adr/0154, D3: a map the function builds is kept in the owned
         // storage of the one it follows, which a lent map has.
         assert_eq!(
