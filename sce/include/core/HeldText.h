@@ -23,10 +23,8 @@ public:
     }
 
     HeldText &operator=(std::string &&value) & {
-        if (!held_.has_value()) {
-            held_.emplace();
-        }
-        held_->swap(value);
+        std::string &held = held_.has_value() ? *held_ : held_.emplace();
+        held.swap(value);
         return *this;
     }
 
