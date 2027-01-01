@@ -37,7 +37,7 @@
 //! needs, and the signature base is RFC 9421's, so that any implementation of the RFC makes and
 //! checks the same bytes (Appendix B.2.6 is held below).
 //!
-//! **The blob routes** (SCE_MESH.md section 22.10; docs/adr/0153, D6) carry other fields, so they
+//! **The blob routes** (SCE_MESH.md §mesh-22.10; docs/adr/0153, D6) carry other fields, so they
 //! are signed by a table of their own ([`BLOB_TABLE`]) under a tag of their own ([`BLOB_TAG`]):
 //! neither kind of message is ever read as the other. A request of them is a [`BlobAsk`].
 
@@ -82,7 +82,7 @@ pub const ALGORITHM: &str = "ed25519";
 /// The application tag of RFC 9421 section 2.3, which keeps a signature this profile makes from
 /// being taken for one another application of the same key makes.
 pub const TAG: &str = "sce-mesh-1";
-/// The application tag of a message of the blob routes (SCE_MESH.md section 22.10), so that no
+/// The application tag of a message of the blob routes (SCE_MESH.md §mesh-22.10), so that no
 /// signature of one is taken for an exchange's.
 pub const BLOB_TAG: &str = "sce-mesh-blob-1";
 /// The random bytes of a nonce.
@@ -946,7 +946,7 @@ pub const TABLE: &[Row] = &[
     },
 ];
 
-/// Every field the blob routes define and a party acts on (SCE_MESH.md section 22.10;
+/// Every field the blob routes define and a party acts on (SCE_MESH.md §mesh-22.10;
 /// docs/adr/0153, D6), in the order each signature covers them. A request is signed over its method
 /// and target, the digest and the length of what it uploads, the range it asks for, the freshness
 /// value, the incarnation it is made under and its nonce; an answer over its status, the digest of

@@ -1331,7 +1331,7 @@ impl HttpsServer {
     }
 
     /// Serve the blob routes of the clients `machine` is bound to (docs/adr/0153, D6; SCE_MESH.md
-    /// section 22.10): each uploads to, downloads from and lets go of the blobs it has a grant of in
+    /// §mesh-22.10): each uploads to, downloads from and lets go of the blobs it has a grant of in
     /// `store`, the one the machine's pool keeps its sessions in, by handles made under `handles`,
     /// the key the pool's are ([`HandleKey::from_keyring`]), within what its binding declares under
     /// `blobs:`. The transfers of an instance of an open machine need its members

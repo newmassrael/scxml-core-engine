@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial
 // SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael
 
-//! The blob routes of the HTTPS binding (SCE_MESH.md section 22.10; docs/adr/0153, D6): beside the
+//! The blob routes of the HTTPS binding (SCE_MESH.md §mesh-22.10; docs/adr/0153, D6): beside the
 //! exchange of the name `<name>`, a client uploads to `<name>/blobs` with a `POST`, downloads
 //! `<name>/blobs/<handle>` with a `GET`, the whole or from a byte on, and ends its own hold of it
 //! with a `DELETE`. This module is what both ends read and write alike.

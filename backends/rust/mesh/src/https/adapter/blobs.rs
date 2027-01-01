@@ -7,6 +7,8 @@
 //! A transfer has a connection of its own. Its body is read once, so nothing of it may be lost to a
 //! kept connection that had closed; and the bytes of a blob share no window of flow control with the
 //! exchange that waits for the server's envelopes.
+//!
+//! The blob routes of the https binding: SCE_MESH.md §mesh-22.10.
 
 use alloc::boxed::Box;
 use alloc::string::ToString;

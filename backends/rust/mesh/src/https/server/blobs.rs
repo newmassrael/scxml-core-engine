@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial
 // SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael
 
-//! The server's half of the blob routes (docs/adr/0153, D6 and D7; SCE_MESH.md section 22.10): a
+//! The server's half of the blob routes (docs/adr/0153, D6 and D7; SCE_MESH.md §mesh-22.10): a
 //! client uploads, downloads and lets go of the blobs it holds.
 //!
 //! A request is let in by the rule an exchange is (`let_in`), and an instance's is made under an

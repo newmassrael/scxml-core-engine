@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael
 
 //! The half of a browser node's blob transfers that runs in the page's WebAssembly module
-//! (docs/adr/0153, D6; SCE_MESH.md section 22.10): what the module `transfer` decides, handed to the
+//! (docs/adr/0153, D6; SCE_MESH.md §mesh-22.10): what the module `transfer` decides, handed to the
 //! page's script as JSON. The script reads a `File`, sends it with `fetch`, which writes its length,
 //! and keeps what a download brings.
 //!

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial
 // SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael
 
-//! The native shell of a client's blob transfers (docs/adr/0153, D6; SCE_MESH.md section 22.10), over
+//! The native shell of a client's blob transfers (docs/adr/0153, D6; SCE_MESH.md §mesh-22.10), over
 //! the port [`BlobTransport`]: what the module `transfer` decides, this moves, on the thread of the
 //! host that asks.
 

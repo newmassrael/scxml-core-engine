@@ -66,6 +66,8 @@
 //! **The person behind an instance** (docs/adr/0117, the amendment of 2026-12-27;
 //! docs/formal/BrowserPerson.tla) is the module `trip`'s: the join that announces a proof and the
 //! proof itself, on the lane that carries, what the server answers them, and the leave.
+//!
+//! The blob routes of the https binding: SCE_MESH.md §mesh-22.10.
 
 use alloc::boxed::Box;
 use alloc::collections::VecDeque;

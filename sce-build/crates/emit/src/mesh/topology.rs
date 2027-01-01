@@ -10,6 +10,8 @@
 //! omit `skip_serializing_if` (serialize JSON `null`); truthy / subfield /
 //! `| default(y)` consumers keep it (omit from JSON). When adding a new
 //! `Option<T>` field, consult that docstring before picking a shape.
+//!
+//! The blob routes of the https binding: SCE_MESH.md §mesh-22.10.
 
 use crate::forge::static_datamodel::origin_stores;
 use crate::host_processor_analyzer::{

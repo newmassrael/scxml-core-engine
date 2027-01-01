@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial
 // SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael
 
-//! The client's half of the blob routes (docs/adr/0153, D6; SCE_MESH.md section 22.10), as far as
+//! The client's half of the blob routes (docs/adr/0153, D6; SCE_MESH.md §mesh-22.10), as far as
 //! it moves nothing: [`Transfer`] makes the request a shell signs and carries, and judges the head
 //! of its answer; [`Received`] holds the bytes of a download to the reference they were asked by.
 //! Both shells of the client run it, as both run the core of its exchanges (docs/adr/0117, D1).
