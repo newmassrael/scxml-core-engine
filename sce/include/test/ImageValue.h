@@ -39,10 +39,11 @@ enum class Kind : std::uint8_t {
 };
 
 /// One value. An integer and the number of an enum are held as the 64 bits of
-/// its two's complement, and their type says how they are read. A record holds
-/// one item for each field of its type, in the order declared, an absent one
-/// Null; a union names its case in `text` and holds its record, or nothing; a
-/// list holds its elements.
+/// its two's complement, and `flag` says whether they are read as signed. A
+/// record holds one item for each field of its type, an absent one Null, and
+/// `names` the field of each; a union names its case in `text`, holds its
+/// record or nothing, and `names` holds its tag where it was read from a value;
+/// a list holds its elements.
 struct Datum {
     Kind kind = Kind::Null;
     bool flag = false;
@@ -51,6 +52,7 @@ struct Datum {
     std::string text;
     std::vector<std::uint8_t> octets;
     std::vector<Datum> items;
+    std::vector<std::string> names;
 
     static Datum boolean(bool value) {
         Datum out;
@@ -59,16 +61,18 @@ struct Datum {
         return out;
     }
 
-    static Datum integer(std::uint64_t bits) {
+    static Datum integer(std::uint64_t bits, bool isSigned) {
         Datum out;
         out.kind = Kind::Int;
+        out.flag = isSigned;
         out.number = bits;
         return out;
     }
 
-    static Datum enumerated(std::uint64_t bits) {
+    static Datum enumerated(std::uint64_t bits, bool isSigned) {
         Datum out;
         out.kind = Kind::Enum;
+        out.flag = isSigned;
         out.number = bits;
         return out;
     }
@@ -94,7 +98,7 @@ struct Datum {
     friend bool operator==(const Datum &left, const Datum &right) {
         return left.kind == right.kind && left.flag == right.flag && left.number == right.number &&
                left.real == right.real && left.text == right.text && left.octets == right.octets &&
-               left.items == right.items;
+               left.items == right.items && left.names == right.names;
     }
 
     friend bool operator!=(const Datum &left, const Datum &right) {
@@ -169,7 +173,13 @@ inline Canonical::Value canonical(const std::vector<Type> &types, std::uint32_t 
     case TypeKind::Record: {
         std::vector<Canonical::Field> fields;
         for (std::size_t i = 0; i < held.fields.size(); ++i) {
-            const Datum &item = value.items.at(i);
+            std::size_t at = i;
+            for (std::size_t each = 0; each < value.names.size(); ++each) {
+                if (value.names[each] == held.fields[i].first) {
+                    at = each;
+                }
+            }
+            const Datum &item = value.items.at(at);
             std::optional<Canonical::Value> written;
             const std::uint32_t field = held.fields[i].second;
             if (types.at(field).kind == TypeKind::Optional) {
@@ -216,19 +226,20 @@ inline Datum fromCanonical(const std::vector<Type> &types, std::uint32_t type, c
         return Datum::boolean(From::boolean(value, what));
     case TypeKind::Int: {
         const bool isSigned = held.integer.isSigned;
+        const auto whole = [isSigned](std::uint64_t bits) { return Datum::integer(bits, isSigned); };
         switch (held.integer.bits) {
         case 8:
-            return Datum::integer(isSigned ? static_cast<std::uint64_t>(From::integer<std::int8_t>(value, what))
-                                           : From::integer<std::uint8_t>(value, what));
+            return whole(isSigned ? static_cast<std::uint64_t>(From::integer<std::int8_t>(value, what))
+                                  : From::integer<std::uint8_t>(value, what));
         case 16:
-            return Datum::integer(isSigned ? static_cast<std::uint64_t>(From::integer<std::int16_t>(value, what))
-                                           : From::integer<std::uint16_t>(value, what));
+            return whole(isSigned ? static_cast<std::uint64_t>(From::integer<std::int16_t>(value, what))
+                                  : From::integer<std::uint16_t>(value, what));
         case 32:
-            return Datum::integer(isSigned ? static_cast<std::uint64_t>(From::integer<std::int32_t>(value, what))
-                                           : From::integer<std::uint32_t>(value, what));
+            return whole(isSigned ? static_cast<std::uint64_t>(From::integer<std::int32_t>(value, what))
+                                  : From::integer<std::uint32_t>(value, what));
         default:
-            return Datum::integer(isSigned ? static_cast<std::uint64_t>(From::integer<std::int64_t>(value, what))
-                                           : From::integer<std::uint64_t>(value, what));
+            return whole(isSigned ? static_cast<std::uint64_t>(From::integer<std::int64_t>(value, what))
+                                  : From::integer<std::uint64_t>(value, what));
         }
     }
     case TypeKind::Float:
@@ -244,7 +255,7 @@ inline Datum fromCanonical(const std::vector<Type> &types, std::uint32_t type, c
         const std::string &name = value.asString();
         for (const Variant &variant : held.variants) {
             if (variant.name == name) {
-                return Datum::enumerated(detail::bitsOf(variant.value));
+                return Datum::enumerated(detail::bitsOf(variant.value), held.integer.isSigned);
             }
         }
         if (held.strict) {
@@ -264,7 +275,7 @@ inline Datum fromCanonical(const std::vector<Type> &types, std::uint32_t type, c
             throw From::detail::refused(what,
                                         name + " is the number of a declared variant, which is written by its name");
         }
-        return Datum::enumerated(*raw);
+        return Datum::enumerated(*raw, held.integer.isSigned);
     }
     case TypeKind::Record: {
         if (!value.isObject()) {
@@ -280,6 +291,7 @@ inline Datum fromCanonical(const std::vector<Type> &types, std::uint32_t type, c
         for (const auto &[name, field] : held.fields) {
             const FromCanonical::Value *member = value.asObject().get(name);
             const std::string at = what + "." + name;
+            out.names.push_back(name);
             if (types.at(field).kind == TypeKind::Optional) {
                 out.items.push_back(member == nullptr ? Datum{}
                                                       : fromCanonical(types, types[field].element, *member, at));
@@ -309,6 +321,9 @@ inline Datum fromCanonical(const std::vector<Type> &types, std::uint32_t type, c
             Datum out;
             out.kind = Kind::Union;
             out.text = variant;
+            out.names = {held.tag};
+            out.number = detail::bitsOf(each.value);
+            out.flag = held.cases.empty() || types.at(held.tagEnum).integer.isSigned;
             if (each.record) {
                 out.items.push_back(fromCanonical(types, *each.record, members.valueAt(0), what));
             } else {

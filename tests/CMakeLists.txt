@@ -303,6 +303,8 @@ add_executable(sce_scxml_tests
     # The reader of a suite image (docs/adr/0242, D3), on images written by
     # hand.
     test_runtime/ImageTest.cpp
+    # Its evaluator, on an image written by hand.
+    test_runtime/ImageEvalTest.cpp
     # The JSON Canonicalization Scheme (RFC 8785) the test log is written in
     # (docs/SCE_TEST_PROFILE.md §12.5).
     test_runtime/CanonicalJsonTest.cpp
