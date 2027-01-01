@@ -4621,6 +4621,15 @@ impl<P: StatePolicy> EngineState<P> {
         self.core.main_loop.max_external_events_per_call = limit.get();
     }
 
+    /// The most microsteps one macrostep of this machine takes before it is
+    /// stopped (`MAX_MACROSTEP_MICROSTEPS` where never set), which a host that
+    /// has proven the length of its document's macrosteps sets to that length
+    /// (docs/adr/0242, D6). Settable at any time, and held for every macrostep
+    /// from then on.
+    pub fn set_max_microsteps_per_macrostep(&mut self, limit: core::num::NonZeroU32) {
+        self.core.main_loop.max_microsteps_per_macrostep = limit.get() as usize;
+    }
+
     /// Whether the macrostep the last host call drove was stopped at
     /// the microstep ceiling (`MAX_MACROSTEP_MICROSTEPS`) rather than reaching a stable
     /// configuration — the one macrostep's answer, where `truncated_macrosteps`
@@ -7523,6 +7532,9 @@ pub(crate) struct LoopState {
     /// refusal separately. Cleared where the algorithm's main event loop starts
     /// a macrostep, which is the external dequeue, and where a run starts.
     pub(crate) macrostep_truncated: bool,
+    /// Microsteps one macrostep may take — see
+    /// [`EngineState::set_max_microsteps_per_macrostep`].
+    pub(crate) max_microsteps_per_macrostep: usize,
     /// How many links the current error chain has, reset the moment the drain
     /// does anything else, and when a run starts — see
     /// [`EngineState::error_cascade_events`].
@@ -7542,6 +7554,7 @@ impl LoopState {
         terminal_state: None,
         macrostep_microsteps_taken: 0,
         macrostep_truncated: false,
+        max_microsteps_per_macrostep: MAX_MACROSTEP_MICROSTEPS,
         error_cascade_depth: 0,
         max_external_events_per_call: MAX_EXTERNAL_EVENTS_PER_CALL,
     };
@@ -7809,7 +7822,9 @@ impl EngineCore {
         self.last_truncated_macrostep_state = Some(self.current_state);
         log_event!(
             ENGINE_MACROSTEP_TRUNCATED,
-            U32(crate::log_seam::count(MAX_MACROSTEP_MICROSTEPS))
+            U32(crate::log_seam::count(
+                self.main_loop.max_microsteps_per_macrostep
+            ))
         );
     }
 
@@ -8430,7 +8445,7 @@ impl Turn<'_> {
         }
     }
 
-    /// With this macrostep's budget of [`MAX_MACROSTEP_MICROSTEPS`] spent, stop
+    /// With this macrostep's budget of microsteps spent, stop
     /// it, say so, and answer `true`: the next microstep must not be taken.
     ///
     /// The one place a macrostep is refused, for both branches of the inner loop,
@@ -8439,7 +8454,7 @@ impl Turn<'_> {
     /// the document.
     fn refuse_spent_macrostep(&mut self) -> bool {
         let state = self.loop_state();
-        if state.macrostep_microsteps_taken < MAX_MACROSTEP_MICROSTEPS {
+        if state.macrostep_microsteps_taken < state.max_microsteps_per_macrostep {
             return false;
         }
         state.macrostep_truncated = true;

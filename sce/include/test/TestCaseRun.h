@@ -261,6 +261,14 @@ public:
 
     /// The machine has entered a top-level `<final>` (P10).
     virtual bool terminated() const = 0;
+
+    /// A macrostep of the machine was stopped before it ended, which ends the
+    /// test case with `error` (docs/adr/0242, D6): the ceiling is the length
+    /// the document is proven to take, so no accepted document meets it. A
+    /// component that runs no macrostep of its own answers no.
+    virtual bool macrostepCut() const {
+        return false;
+    }
 };
 
 /// Builds the machine of a component type, or none for a type it does not make,
@@ -857,6 +865,7 @@ private:
             entity.context->branchTaken_ = false;
             entity.machine->deliverSnapshot();
             anyTaken = anyTaken || entity.context->branchTaken_;
+            failCutMacrostep(name, *entity.machine);
             settle(name);
         }
         if (fault_ || failure_ || ended() || anyTaken) {
@@ -926,6 +935,14 @@ private:
         if (guard_ && now_ >= *guard_) {
             failBy(ErrorCause::Guard, MTC_NAME,
                    "the test case did not end within its guard of " + std::to_string(*guard_) + " microseconds");
+        }
+    }
+
+    /// The dynamic error of a macrostep of `name` that `machine` cut.
+    void failCutMacrostep(const std::string &name, const ComponentMachine &machine) {
+        if (machine.macrostepCut()) {
+            fail(name,
+                 "a macrostep of '" + name + "' did not end within the microsteps its document is proven to take");
         }
     }
 
@@ -1015,6 +1032,7 @@ private:
         record(name, name == MTC_NAME ? LogKind::Start : LogKind::Create, type);
         trace(TestLog::ComponentCreated{name, type});
         started.start(context);
+        failCutMacrostep(name, started);
         settle(name);
     }
 

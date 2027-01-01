@@ -209,6 +209,9 @@ class {{ machine_name }}Component : com.sce.runtime.test.ComponentMachine {
             event.cancel?.let { context.kill(it.invokeId) }
             null
         }
+        // §5.2: a macrostep of the component is cut at the length its document
+        // is proven to take (docs/adr/0242, D6), which only a defect meets.
+        machine.setMaxMicrostepsPerMacrostep({{ test_macrostep_ceiling }})
         machine.initialize()
         sceMachine = machine
     }
@@ -222,6 +225,8 @@ class {{ machine_name }}Component : com.sce.runtime.test.ComponentMachine {
         machine.send({{ machine_name }}Event.{{ snapshot_event | to_event_ref }})
         machine.tick()
     }
+
+    override fun macrostepCut(): Boolean = (sceMachine?.truncatedMacrosteps() ?: 0) > 0
 
     // P10: the machine entered a top-level `<final>`.
     override fun terminated(): Boolean = sceMachine?.isInFinalState == true

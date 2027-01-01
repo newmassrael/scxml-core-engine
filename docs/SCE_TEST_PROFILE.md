@@ -361,6 +361,8 @@ not be carried out as its documents say, and it is a verdict on the test case. T
   are a message (§2.2);
 - the guard of §4.11;
 - the round past the most rounds the test case allows one instant (§4.11; docs/adr/0242, D7);
+- a macrostep of a component cut at the length its document is proven to take (§12.3; docs/adr/0242, D6), which only a
+  defect of SCE does;
 - a message appended to a port queue that holds its capacity (§2.2; docs/adr/0242, D8). Once the run has ended in a
   dynamic error, nothing more of what a component does happens or is recorded: the test log holds the `verdict-set` of
   the error and then `test-case-ended`;
@@ -2280,8 +2282,11 @@ the run's value into it before the machine starts, as a host writes a restored v
 as on any initial value.
 
 A component has no other source of external events: `<raise>` and `<cancel>` are refused (§8.2), a send has no delay
-(P6) and goes to a port, and every `<invoke>` is a PTC. So when the engine returns from delivering the snapshot event,
-the component's macrostep has completed and it is waiting (§3.2) or terminated (P10).
+(P6) and goes to a port, and every `<invoke>` is a PTC. A component's macrostep ends by the structure of its document
+(§8.2), and each lane gives the engine the length it is proven to take, `(1 + D) x (1 + E)` microsteps, as the ceiling
+of the component's macrosteps (docs/adr/0242, D6). So when the engine returns from delivering the snapshot event, the
+component's macrostep has completed and it is waiting (§3.2) or terminated (P10); where the engine cut it instead,
+which only a defect of SCE does, the runtime ends the test case with `error` (P13).
 
 ### 12.4 The scheduler
 

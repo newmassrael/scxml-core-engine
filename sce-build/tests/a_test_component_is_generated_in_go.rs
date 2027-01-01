@@ -1073,3 +1073,19 @@ fn a_part_in_a_union_is_stored_and_a_replacement_past_the_end_is_an_error() {
     }
     assert!(!code.contains("ChunkBatchPayload"), "{code}");
 }
+
+/// docs/adr/0242, D6: a component's macrosteps have the length its document is
+/// proven to take as their ceiling, and it says when one was cut.
+#[test]
+fn a_component_is_cut_at_the_length_its_macrosteps_are_proven_to_take() {
+    let asker = text("asker");
+    for needle in [
+        "machine.SetMaxMicrostepsPerMacrostep(",
+        "MacrostepCut() bool {",
+    ] {
+        assert!(
+            asker.contains(needle),
+            "the asker holds `{needle}`:\n{asker}"
+        );
+    }
+}

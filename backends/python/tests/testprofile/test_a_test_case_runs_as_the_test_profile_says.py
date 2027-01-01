@@ -112,6 +112,9 @@ class _Scripted:
         assert self._context is not None, "a snapshot is delivered only to a started machine"
         self._on_snapshot(self._context, self)
 
+    def macrostep_cut(self) -> bool:
+        return False
+
     def terminated(self) -> bool:
         return self._ended
 
@@ -866,6 +869,9 @@ class _DoorsTester:
         self._invoker(HostInvokeEvent(cancel=HostInvokeCancel(processor_type=TEST_COMPONENT, invoke_id="echo")))
         context.setverdict(Verdict.PASS)
         self._ended = True
+
+    def macrostep_cut(self) -> bool:
+        return False
 
     def terminated(self) -> bool:
         return self._ended

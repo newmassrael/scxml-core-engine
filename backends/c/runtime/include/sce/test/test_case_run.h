@@ -319,6 +319,10 @@ typedef struct sce_test_component_machine_vtable_s {
     void (*deliver_snapshot)(sce_test_component_machine_t *self);
     /** The machine has entered a top-level `<final>` (P10). */
     bool (*terminated)(const sce_test_component_machine_t *self);
+    /** A macrostep of the machine was stopped before it ended, which ends the
+        test case with `error` (docs/adr/0242, D6). NULL for a machine that runs
+        no macrostep of its own. */
+    bool (*macrostep_cut)(const sce_test_component_machine_t *self);
     /** The machine's component is removed, or its run has ended: the factory
         that made it may hand its storage out again. NULL for a machine whose
         storage is given back by no call. */
@@ -494,6 +498,17 @@ static inline sce_test_timer_t *sce_test_entity_timer_(sce_test_entity_t *entity
     return timer;
 }
 
+/* The dynamic error of a macrostep of `entity` that its machine cut
+   (docs/adr/0242, D6). */
+static inline void sce_test_run_fail_cut_(sce_test_case_run_t *run, const sce_test_entity_t *entity) {
+    const sce_test_component_machine_t *machine = entity->machine;
+    if (machine->vtable->macrostep_cut != NULL && machine->vtable->macrostep_cut(machine)) {
+        sce_test_run_fail_(run, entity->name,
+                           "a macrostep of '%s' did not end within the microsteps its document is proven to take",
+                           entity->name);
+    }
+}
+
 /* A component that has just run: if it terminated, P10 applies. */
 static inline void sce_test_run_settle_(sce_test_case_run_t *run, sce_test_entity_t *entity) {
     if (!entity->in_use || entity->terminated || !entity->machine->vtable->terminated(entity->machine)) {
@@ -621,6 +636,7 @@ static inline void sce_test_run_create_entity_(sce_test_case_run_t *run, const c
     entity->running = true;
     machine->vtable->start(machine, &context);
     entity->running = false;
+    sce_test_run_fail_cut_(run, entity);
     sce_test_run_settle_(run, entity);
 }
 
@@ -900,6 +916,7 @@ static inline void sce_test_run_round_(sce_test_case_run_t *run) {
         entity->machine->vtable->deliver_snapshot(entity->machine);
         entity->running = false;
         any_taken = any_taken || entity->branch_taken;
+        sce_test_run_fail_cut_(run, entity);
         sce_test_run_settle_(run, entity);
     }
     if (sce_test_run_ended_(run) || any_taken) {

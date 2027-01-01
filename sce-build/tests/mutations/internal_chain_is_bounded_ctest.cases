@@ -32,7 +32,7 @@ mutation_oracles tests/integration/InternalChainIsBoundedTest.cpp tests/integrat
 
 mutation_case "the cpp aot internal drain has no ceiling" <<'PY'
 edit("sce/include/static/StaticExecutionEngine.h",
-     """                if (macrostepMicrostepsTaken_ < MAX_MACROSTEP_MICROSTEPS) {
+     """                if (macrostepMicrostepsTaken_ < maxMicrostepsPerMacrostep_) {
                     return true;
                 }""",
      """                if (true) {
@@ -74,8 +74,8 @@ PY
 # 1000, which is exactly what `AnAlternatingChainSpendsOneSharedBudget` reads.
 mutation_case "the cpp aot internal branch budgets itself" <<'PY'
 edit("sce/include/static/StaticExecutionEngine.h",
-     """                if (macrostepMicrostepsTaken_ < MAX_MACROSTEP_MICROSTEPS) {""",
-     """                if (macrostepMicrostepsTaken_ < MAX_MACROSTEP_MICROSTEPS * 2) {""")
+     """                if (macrostepMicrostepsTaken_ < maxMicrostepsPerMacrostep_) {""",
+     """                if (macrostepMicrostepsTaken_ < maxMicrostepsPerMacrostep_ * 2) {""")
 PY
 
 # ── C++ AOT: the microstep that was answered is the one counted ────

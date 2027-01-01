@@ -2038,9 +2038,8 @@ pub(crate) fn refuse_script_engine(
 
 /// docs/adr/0242, D6: a test component's macrostep ends by the structure of
 /// its document, so one whose length is not proven is refused, with the cause
-/// the analysis of the internal queue names. Read from the model the static
-/// lowering leaves, which knows which statement and which guard can fail; a
-/// document the lowering refuses is refused by it where it is generated.
+/// the analysis of the internal queue names. Read from the component's
+/// branches as written, which no backend's lowering changes the length of.
 pub(crate) fn refuse_unbounded_macrostep(
     root: &roxmltree::Node,
     model: &SCXMLModel,
@@ -2055,10 +2054,10 @@ pub(crate) fn refuse_unbounded_macrostep(
     let Ok(branched) = super::snapshot::lower(model, Language::Rust) else {
         return Ok(());
     };
-    let Ok(lowered) = crate::internal_queue_bound::as_lowered(&branched) else {
-        return Ok(());
-    };
-    let Some((cause, reason)) = crate::internal_queue_bound::MacrostepLength::unproven(&lowered)
+    // Read as written: which statement and which guard can fail is known only
+    // once a backend lowers them, and in a component a failure ends the test
+    // case (docs/adr/0242, D9) instead of queueing an event.
+    let Some((cause, reason)) = crate::internal_queue_bound::MacrostepLength::unproven(&branched)
     else {
         return Ok(());
     };

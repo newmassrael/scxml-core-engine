@@ -912,10 +912,13 @@ public final class {{ machine_name }}Component: {{ test_runtime }}.ComponentMach
                 }
                 return nil
             }
+            // §5.2: a macrostep of the component is cut at the length its document
+            // is proven to take (docs/adr/0242, D6), which only a defect meets.
+            try machine.setMaxMicrostepsPerMacrostep({{ test_macrostep_ceiling }})
         } catch {
             // Neither type is under the prefix the runtime reserves for its own
             // processors (`reservedProcessorTypePrefix`), which is all a
-            // registration refuses.
+            // registration refuses, and the ceiling is one microstep at least.
             Swift.preconditionFailure("the test profile's doors are no reserved processor type: \(error)")
         }
         // A test component runs no script engine (`test_component::rules::refuse_script_engine`),
@@ -933,6 +936,10 @@ public final class {{ machine_name }}Component: {{ test_runtime }}.ComponentMach
     // none and discards the event (§7).
     public func deliverSnapshot() {
         sceMachine?.processEvent(.{{ snapshot_event | to_event_variant }})
+    }
+
+    public var macrostepCut: Bool {
+        (sceMachine?.truncatedMacrosteps ?? 0) > 0
     }
 
     // P10: the machine entered a top-level `<final>`.

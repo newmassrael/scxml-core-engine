@@ -1605,6 +1605,15 @@ fn rust_optional_id(id_type: &str, id: Option<u16>) -> String {
     }
 }
 
+/// The ceiling of the macrosteps of a test component's machine (docs/adr/0242,
+/// D6), and none for any other machine, which takes no ceiling from its document.
+fn test_macrostep_ceiling(model: &SCXMLModel) -> Result<Option<u32>, GenerateError> {
+    if model.test_component.is_none() {
+        return Ok(None);
+    }
+    Ok(Some(crate::test_component::macrostep_ceiling(model)?))
+}
+
 /// The journals the states of `model` take (docs/adr/0243, D5), each by its name with the ids of
 /// the states whose `sce:takes` names it, in document order: what a policy's `TAKES` lists. In
 /// the order of the journals' names; empty for a document whose states name none.
@@ -5621,6 +5630,7 @@ fn render_rust(
         test_port_processor => crate::test_component::TEST_PORT_PROCESSOR,
         test_component_invoke_type => crate::test_component::TEST_COMPONENT_INVOKE_TYPE,
         snapshot_event => crate::test_component::SNAPSHOT_EVENT,
+        test_macrostep_ceiling => test_macrostep_ceiling(model)?,
     };
     tmpl.render(ctx).map_err(render_error)
 }
@@ -6019,6 +6029,7 @@ fn render_cpp(
         test_port_processor => crate::test_component::TEST_PORT_PROCESSOR,
         test_component_invoke_type => crate::test_component::TEST_COMPONENT_INVOKE_TYPE,
         snapshot_event => crate::test_component::SNAPSHOT_EVENT,
+        test_macrostep_ceiling => test_macrostep_ceiling(model)?,
     };
     let header_code = header_tmpl.render(&header_ctx).map_err(render_error)?;
     let header_code = postprocess_cpp_header(&header_code);
@@ -6999,6 +7010,7 @@ fn render_c11(
         test_port_processor => crate::test_component::TEST_PORT_PROCESSOR,
         test_component_invoke_type => crate::test_component::TEST_COMPONENT_INVOKE_TYPE,
         snapshot_event => crate::test_component::SNAPSHOT_EVENT,
+        test_macrostep_ceiling => test_macrostep_ceiling(model)?,
     };
     let source_code = source_tmpl.render(&source_ctx).map_err(render_error)?;
     // docs/adr/0110, D2: a machine whose state a saved state holds is saved and
@@ -7413,6 +7425,7 @@ fn render_kotlin(
         test_port_processor => crate::test_component::TEST_PORT_PROCESSOR,
         test_component_invoke_type => crate::test_component::TEST_COMPONENT_INVOKE_TYPE,
         snapshot_event => crate::test_component::SNAPSHOT_EVENT,
+        test_macrostep_ceiling => test_macrostep_ceiling(model)?,
     };
 
     let output = tmpl.render(ctx).map_err(render_error)?;
@@ -7976,6 +7989,7 @@ fn render_swift(env: &mut Environment, model: &SCXMLModel) -> Result<String, Gen
         test_port_processor => crate::test_component::TEST_PORT_PROCESSOR,
         test_component_invoke_type => crate::test_component::TEST_COMPONENT_INVOKE_TYPE,
         snapshot_event => crate::test_component::SNAPSHOT_EVENT,
+        test_macrostep_ceiling => test_macrostep_ceiling(model)?,
         test_runtime => crate::std_imports::SWIFT_TEST_RUNTIME_MODULE,
     };
     tmpl.render(ctx).map_err(render_error)
@@ -8404,6 +8418,7 @@ fn render_python(env: &mut Environment, model: &SCXMLModel) -> Result<String, Ge
         test_port_processor => crate::test_component::TEST_PORT_PROCESSOR,
         test_component_invoke_type => crate::test_component::TEST_COMPONENT_INVOKE_TYPE,
         snapshot_event => crate::test_component::SNAPSHOT_EVENT,
+        test_macrostep_ceiling => test_macrostep_ceiling(model)?,
         test_runtime => crate::forge::static_lowering::PYTHON_TEST_RUNTIME,
         test_runtime_path => crate::std_imports::PYTHON_TEST_RUNTIME_PATH,
     };
@@ -8538,6 +8553,7 @@ fn render_go(
             test_port_processor => crate::test_component::TEST_PORT_PROCESSOR,
             test_component_invoke_type => crate::test_component::TEST_COMPONENT_INVOKE_TYPE,
             snapshot_event => crate::test_component::SNAPSHOT_EVENT,
+        test_macrostep_ceiling => test_macrostep_ceiling(model)?,
             test_runtime => crate::forge::static_lowering::GO_TEST_RUNTIME,
             test_runtime_path => crate::std_imports::GO_TEST_RUNTIME_PATH,
         };

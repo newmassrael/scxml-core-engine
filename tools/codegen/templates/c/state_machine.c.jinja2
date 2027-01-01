@@ -8258,6 +8258,10 @@ SCE_SM_FN static void {{ P }}_component_deliver_snapshot(sce_test_component_mach
 }
 
 /* P10: the machine entered a top-level `<final>`. */
+SCE_SM_FN static bool {{ P }}_component_macrostep_cut(const sce_test_component_machine_t *self) {
+    return {{ csym_prefix }}{{ model.name }}_truncated_macrosteps(&((const {{ P }}_component_t *)(const void *)self)->machine) > 0u;
+}
+
 SCE_SM_FN static bool {{ P }}_component_terminated(const sce_test_component_machine_t *self) {
     return {{ P }}_is_in_final_state(&((const {{ P }}_component_t *)(const void *)self)->machine);
 }
@@ -8274,6 +8278,7 @@ static const sce_test_component_machine_vtable_t {{ P }}_component_vtable = {
     .start = {{ P }}_component_start,
     .deliver_snapshot = {{ P }}_component_deliver_snapshot,
     .terminated = {{ P }}_component_terminated,
+    .macrostep_cut = {{ P }}_component_macrostep_cut,
     .release = {{ P }}_component_release,
 };
 

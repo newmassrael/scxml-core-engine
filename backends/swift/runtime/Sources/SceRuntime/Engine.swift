@@ -312,6 +312,8 @@ public final class Engine<Policy: StatePolicy> {
     /// inside a single macrostep, so a counter that lives in either one alone is reset
     /// by the other and bounds nothing.
     private var macrostepMicrostepsTaken = 0
+    /// The most microsteps one macrostep takes, see `setMaxMicrostepsPerMacrostep(_:)`.
+    private var maxMicrostepsPerMacrostep = maxMacrostepMicrosteps
 
     /// The state the drain was in when it last stopped that way; nil while
     /// `truncatedMacrosteps` is zero.
@@ -1838,6 +1840,19 @@ public final class Engine<Policy: StatePolicy> {
         maxExternalEventsPerCallChosen = UInt32(limit)
     }
 
+    /// Sets the most microsteps one macrostep of this machine takes before it is
+    /// stopped (a thousand where never set), which a host that has proven the length
+    /// of its document's macrosteps sets to that length (docs/adr/0242, D6). A limit
+    /// below one is refused and changes nothing.
+    public func setMaxMicrostepsPerMacrostep(_ limit: Int) throws {
+        if limit < 1 {
+            throw EngineError(
+                "sce: a macrostep takes a whole number of microsteps, at least one; got \(limit)"
+            )
+        }
+        maxMicrostepsPerMacrostep = limit
+    }
+
     /// Says that a call was handed back with work still waiting: the count, and what
     /// it was still taking. The bound itself is enforced by the caller; this is only
     /// the report.
@@ -2170,7 +2185,7 @@ public final class Engine<Policy: StatePolicy> {
         while isRunning && !isInFinalState && !macrostepTruncated {
             let enabled = selectTransitions(policy.nullEvent())
             if !enabled.isEmpty {
-                if macrostepMicrostepsTaken == maxMacrostepMicrosteps {
+                if macrostepMicrostepsTaken == maxMicrostepsPerMacrostep {
                     // The chain is still going one microstep past the budget, so this
                     // is the case the specification calls a macrostep that does not
                     // terminate. Refuse the microstep and not take it, and publish the
@@ -2199,7 +2214,7 @@ public final class Engine<Policy: StatePolicy> {
                 errorCascadeDepth = 0
                 return
             }
-            if macrostepMicrostepsTaken == maxMacrostepMicrosteps {
+            if macrostepMicrostepsTaken == maxMicrostepsPerMacrostep {
                 // Work is still queued one microstep past the budget. Refuse the
                 // microstep and not take it: the event stays on the queue, which is
                 // where the next macrostep will find it.
@@ -2219,7 +2234,7 @@ public final class Engine<Policy: StatePolicy> {
     /// the refused microstep would have entered.
     private func refuseMacrostep(stoppedIn: State) {
         recordTruncatedMacrostep(stoppedIn)
-        sceLog("Engine.completeMacrostep: macrostep still going after \(maxMacrostepMicrosteps) microsteps; stopped")
+        sceLog("Engine.completeMacrostep: macrostep still going after \(maxMicrostepsPerMacrostep) microsteps; stopped")
     }
 
     /// The metadata the policy reads `_event` from: the event's own, typed by the queue it was

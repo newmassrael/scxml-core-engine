@@ -435,6 +435,8 @@ class Engine(Generic[S, E]):
         # counter that lives in either one alone is reset by the other and
         # bounds nothing.
         self._macrostep_microsteps_taken: int = 0
+        # See set_max_microsteps_per_macrostep.
+        self._max_microsteps_per_macrostep: int = MAX_MACROSTEP_MICROSTEPS
         # Whether the macrostep now in progress has already been stopped that
         # way. The drain is reached more than once per macrostep, so without
         # this the ceiling is not a ceiling: each caller would get a fresh
@@ -1330,6 +1332,17 @@ class Engine(Generic[S, E]):
                 f"got {limit!r}"
             )
         self._max_external_events_per_call = limit
+
+    def set_max_microsteps_per_macrostep(self, microsteps: int) -> None:
+        """Set the most microsteps one macrostep of this machine takes before
+        it is stopped (a thousand where never set), which a host that has proven
+        the length of its document's macrosteps sets to that length
+        (docs/adr/0242, D6). Refused below one, and changes nothing."""
+        if isinstance(microsteps, bool) or not isinstance(microsteps, int) or microsteps < 1:
+            raise ValueError(
+                f"a macrostep takes a whole number of microsteps, at least one; got {microsteps!r}"
+            )
+        self._max_microsteps_per_macrostep = microsteps
 
     def active_configuration(self) -> Set[S]:
         """W3C SCXML 3.3 — every active state (atomic + ancestors)."""
@@ -3247,7 +3260,7 @@ class Engine(Generic[S, E]):
                 # budget. Dequeuing now would hand the chain a second one.
                 return
             if self._internal_queue and (
-                self._macrostep_microsteps_taken == MAX_MACROSTEP_MICROSTEPS
+                self._macrostep_microsteps_taken == self._max_microsteps_per_macrostep
             ):
                 # Work is still queued one microstep past the budget, so this
                 # is the case the specification calls a macrostep that cannot
@@ -3500,7 +3513,7 @@ class Engine(Generic[S, E]):
                 # reached the stable configuration the clause describes, and
                 # nothing was refused however long the chain was.
                 return
-            if self._macrostep_microsteps_taken == MAX_MACROSTEP_MICROSTEPS:
+            if self._macrostep_microsteps_taken == self._max_microsteps_per_macrostep:
                 # The chain is still going one microstep past the budget, so
                 # this is the case the specification calls a macrostep that
                 # cannot end. Refuse the microstep rather than take it, and

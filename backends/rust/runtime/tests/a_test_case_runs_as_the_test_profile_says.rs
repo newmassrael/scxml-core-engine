@@ -3127,3 +3127,60 @@ fn an_input_past_the_capacity_of_a_queue_ends_the_test_case() {
         .count();
     assert_eq!(detected, 1, "{:?}", result.records);
 }
+
+/// A component whose machine says a macrostep of it was cut.
+struct Cut;
+
+impl ComponentMachine for Cut {
+    fn start(&mut self, context: ComponentContext) {
+        context.setverdict(Verdict::Pass, "");
+    }
+
+    fn deliver_snapshot(&mut self) {}
+
+    fn terminated(&self) -> bool {
+        false
+    }
+
+    fn macrostep_cut(&self) -> bool {
+        true
+    }
+}
+
+// docs/adr/0242, D6: a macrostep that was cut is a dynamic error, recorded as
+// every dynamic error is.
+#[test]
+fn a_cut_macrostep_ends_the_test_case_with_error() {
+    let factory: MachineFactory = Arc::new(|_| Some(Box::new(Cut)));
+    let result = TestCaseRun::new(
+        mtc_and_echo(),
+        factory,
+        Box::new(TraceAdapter::default()),
+        None,
+        ModuleParameters::default(),
+    )
+    .run()
+    .expect("no call of the adapter fails");
+    assert_eq!(result.verdict, Verdict::Error, "{:?}", result.log);
+    let last: Vec<&TestLogEvent> = result
+        .records
+        .iter()
+        .rev()
+        .take(2)
+        .map(|record| &record.event)
+        .collect();
+    assert!(
+        matches!(
+            last.as_slice(),
+            [
+                TestLogEvent::TestCaseEnded { .. },
+                TestLogEvent::VerdictSet {
+                    verdict: Verdict::Error,
+                    ..
+                }
+            ]
+        ),
+        "{:?}",
+        result.records
+    );
+}

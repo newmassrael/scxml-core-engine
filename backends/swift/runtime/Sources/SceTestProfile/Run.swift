@@ -247,6 +247,15 @@ public protocol ComponentMachine: AnyObject {
 
     /// Whether the machine has entered a top-level `<final>` (P10).
     var terminated: Bool { get }
+
+    /// Whether a macrostep of the machine was stopped before it ended, which ends the test case with
+    /// `error` (docs/adr/0242, D6): the ceiling is the length the document is proven to take, so no
+    /// accepted document meets it. A component that runs no macrostep of its own answers no.
+    var macrostepCut: Bool { get }
+}
+
+extension ComponentMachine {
+    public var macrostepCut: Bool { false }
 }
 
 /// Builds the machine of a component type, or answers nil for a type it does not make, which ends the
@@ -665,6 +674,12 @@ final class RunState {
 
     /// A dynamic error (P13): the run ends with `error`. The test log records the verdict without `why`,
     /// which is this runtime's own prose.
+    func failCutMacrostep(_ component: String, _ cut: Bool) {
+        if cut {
+            fail(component, "a macrostep of '\(component)' did not end within the microsteps its document is proven to take")
+        }
+    }
+
     func fail(_ component: String, _ why: String) {
         record(component, .error, why)
         trace(.verdictSet(component: component, verdict: .error, reason: nil))
@@ -703,7 +718,11 @@ private func createEntity(_ run: RunState, _ name: String, _ componentType: Stri
     let serial = run.access(name) { $0.enter(name, componentType) }
     machine.start(ComponentContext(run: run, name: name, serial: serial))
     let terminated = machine.terminated
-    run.access(name) { $0.settle(name, serial, machine, terminated: terminated) }
+    let cut = machine.macrostepCut
+    run.access(name) { state in
+        state.failCutMacrostep(name, cut)
+        state.settle(name, serial, machine, terminated: terminated)
+    }
 }
 
 /// One round (§3.2, §12.4).
@@ -725,8 +744,10 @@ private func runRound(_ run: RunState) {
         }
         machine.deliverSnapshot()
         let terminated = machine.terminated
+        let cut = machine.macrostepCut
         let taken = run.access(name) { state -> Bool in
             let branch = state.branchTaken(name, serial)
+            state.failCutMacrostep(name, cut)
             state.settle(name, serial, machine, terminated: terminated)
             return branch
         }

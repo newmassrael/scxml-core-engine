@@ -256,6 +256,12 @@ class ComponentMachine(Protocol):
     def terminated(self) -> bool:
         """Whether the machine has entered a top-level ``<final>`` (P10)."""
 
+    def macrostep_cut(self) -> bool:
+        """Whether a macrostep of the machine was stopped before it ended,
+        which ends the test case with ``error`` (docs/adr/0242, D6): the ceiling
+        is the length the document is proven to take, so no accepted document
+        meets it."""
+
 
 #: Builds the machine of a component type, or answers ``None`` for a type it
 #: does not make, which ends the run with ``error`` where a component of that
@@ -616,6 +622,14 @@ class _RunState:
 
     # -- The verdict and the log (§5, §12.5) ----------------------------------
 
+    def fail_cut_macrostep(self, component: str, cut: bool) -> None:
+        if cut:
+            self.fail(
+                component,
+                f"a macrostep of '{component}' did not end within the microsteps its "
+                "document is proven to take",
+            )
+
     def fail(self, component: str, why: str) -> None:
         """A dynamic error (P13): the run ends with ``error``. The test log
         records the verdict without ``why``, which is this runtime's own
@@ -674,7 +688,9 @@ def _create_entity(run: _RunState, name: str, component_type: str) -> None:
         serial = state.enter(name, component_type)
     machine.start(ComponentContext(run, name, serial))
     terminated = machine.terminated()
+    cut = machine.macrostep_cut()
     with _held(run, name) as state:
+        state.fail_cut_macrostep(name, cut)
         state.settle(name, serial, machine, terminated)
 
 
@@ -698,8 +714,10 @@ def _round(run: _RunState) -> None:
             continue
         machine.deliver_snapshot()
         terminated = machine.terminated()
+        cut = machine.macrostep_cut()
         with _held(run, name) as state:
             taken = state.branch_taken(name, serial)
+            state.fail_cut_macrostep(name, cut)
             state.settle(name, serial, machine, terminated)
         any_taken = any_taken or taken
     with _held(run, MTC_NAME) as state:

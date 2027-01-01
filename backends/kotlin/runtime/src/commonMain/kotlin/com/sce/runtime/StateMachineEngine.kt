@@ -2954,6 +2954,8 @@ abstract class StateMachineEngine<S : State, E : Event>(
      * bounds only half of it.
      */
     private var macrostepMicrostepsTaken: Int = 0
+    /** The most microsteps one macrostep takes, see [setMaxMicrostepsPerMacrostep]. */
+    private var maxMicrostepsPerMacrostep: Int = MAX_MACROSTEP_MICROSTEPS
 
     /**
      * §scxml-3.7: Mark that a top-level final state has been entered.
@@ -5027,6 +5029,19 @@ abstract class StateMachineEngine<S : State, E : Event>(
             "the budget of one call is a whole number of events, at least one; got $limit"
         }
         maxExternalEventsPerCallValue = limit
+    }
+
+    /**
+     * Sets the most microsteps one macrostep of this machine takes before it is
+     * stopped (a thousand where never set), which a host that has proven the
+     * length of its document's macrosteps sets to that length (docs/adr/0242,
+     * D6). Refused below one, and changes nothing.
+     */
+    fun setMaxMicrostepsPerMacrostep(microsteps: Int) {
+        require(microsteps >= 1) {
+            "a macrostep takes a whole number of microsteps, at least one; got $microsteps"
+        }
+        maxMicrostepsPerMacrostep = microsteps
     }
 
     /**
@@ -7160,7 +7175,7 @@ abstract class StateMachineEngine<S : State, E : Event>(
             // the internal queue — §scxml-D-selectEventlessTransitions.
             val eventless = Microstep.selectTransitions(run, null)
             if (eventless.isNotEmpty()) {
-                if (macrostepMicrostepsTaken == MAX_MACROSTEP_MICROSTEPS) {
+                if (macrostepMicrostepsTaken == maxMicrostepsPerMacrostep) {
                     // The chain is still going one microstep past the budget,
                     // so this is the case the specification calls a macrostep
                     // that cannot end. Refuse the microstep rather than take it,
@@ -7179,7 +7194,7 @@ abstract class StateMachineEngine<S : State, E : Event>(
 
             // §scxml-3.12.1: Internal events next
             if (internalEventQueue.isNotEmpty()) {
-                if (macrostepMicrostepsTaken == MAX_MACROSTEP_MICROSTEPS) {
+                if (macrostepMicrostepsTaken == maxMicrostepsPerMacrostep) {
                     // Work is still queued one microstep past the budget, so
                     // this is the case the specification calls a macrostep
                     // that cannot end. Refuse the microstep rather than take

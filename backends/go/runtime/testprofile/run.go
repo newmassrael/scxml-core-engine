@@ -203,6 +203,11 @@ type ComponentMachine interface {
 	// Terminated reports whether the machine has entered a top-level `<final>`
 	// (P10).
 	Terminated() bool
+	// MacrostepCut reports that a macrostep of the machine was stopped before
+	// it ended, which ends the test case with `error` (docs/adr/0242, D6): the
+	// ceiling is the length the document is proven to take, so no accepted
+	// document meets it.
+	MacrostepCut() bool
 }
 
 // MachineFactory builds the machine of a component type, or returns a nil
@@ -726,7 +731,20 @@ func createEntity(run *runState, name, componentType string) {
 	serial := access(run, name, func(r *runState) uint64 { return r.enter(name, componentType) })
 	machine.Start(&ComponentContext{run: run, name: name, serial: serial})
 	terminated := machine.Terminated()
-	perform(run, name, func(r *runState) { r.settle(name, serial, machine, terminated) })
+	cut := machine.MacrostepCut()
+	perform(run, name, func(r *runState) {
+		r.failCutMacrostep(name, cut)
+		r.settle(name, serial, machine, terminated)
+	})
+}
+
+// failCutMacrostep ends the run with the dynamic error of a macrostep of name
+// that was cut.
+func (r *runState) failCutMacrostep(name string, cut bool) {
+	if cut {
+		r.fail(name, fmt.Sprintf(
+			"a macrostep of '%s' did not end within the microsteps its document is proven to take", name))
+	}
 }
 
 // countRound counts the round about to begin at `NOW`. It answers false where
@@ -772,8 +790,10 @@ func round(run *runState) {
 		}
 		machine.DeliverSnapshot()
 		terminated := machine.Terminated()
+		cut := machine.MacrostepCut()
 		taken := access(run, w.name, func(r *runState) bool {
 			branch := r.branchTaken(w.name, w.serial)
+			r.failCutMacrostep(w.name, cut)
 			r.settle(w.name, w.serial, machine, terminated)
 			return branch
 		})

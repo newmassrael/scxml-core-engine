@@ -538,7 +538,12 @@ static const sce_loop_layout_t k_loop_layout = {
     .configuration = (uint32_t)offsetof({{ csym_prefix }}{{ model.name }}_t, active),
     .completion = (uint32_t)offsetof({{ csym_prefix }}{{ model.name }}_t, completion_callback),
     .completion_context = (uint32_t)offsetof({{ csym_prefix }}{{ model.name }}_t, completion_callback_user_data),
+{% if model.test_component %}
+    /* The length the component's document is proven to take (docs/adr/0242, D6). */
+    .microstep_budget = UINT32_C({{ test_macrostep_ceiling }}),
+{% else %}
     .microstep_budget = (uint32_t)SCE_MAX_MACROSTEP_MICROSTEPS,
+{% endif %}
     .default_external_budget = (uint32_t)SCE_MAX_EXTERNAL_EVENTS_PER_CALL,
 };
 {% if model.needs_event_scheduler %}

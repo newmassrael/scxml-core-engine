@@ -1125,6 +1125,9 @@ class {{ machine_name }}Component:
         # (docs/adr/0096): `initialize` raises `ScriptSessionUnavailable` out of
         # this `start`, as the construction of its session used to, and the
         # component stays one that has not started.
+        # §5.2: a macrostep of the component is cut at the length its document
+        # is proven to take (docs/adr/0242, D6), which only a defect meets.
+        engine.set_max_microsteps_per_macrostep({{ test_macrostep_ceiling }})
         engine.initialize()
         self._engine = engine
 
@@ -1135,6 +1138,11 @@ class {{ machine_name }}Component:
         if self._engine is None:
             return
         self._engine.send_event({{ machine_name }}Event.{{ snapshot_event | to_python_const }})
+
+    def macrostep_cut(self) -> bool:
+        """Whether a macrostep of the machine was stopped at its ceiling
+        (docs/adr/0242, D6)."""
+        return self._engine is not None and self._engine.truncated_macrosteps() > 0
 
     def terminated(self) -> bool:
         """Whether the machine entered a top-level `<final>` (P10)."""

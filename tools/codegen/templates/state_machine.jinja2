@@ -2173,6 +2173,9 @@ public:
         // the start answers nothing, which the assertion holds at compile time.
         static_assert(!decltype(machine_)::START_MAY_BE_REFUSED,
                       "a test component has no script session whose failure could refuse its start");
+        // §5.2: a macrostep of the component is cut at the length its document is
+        // proven to take (docs/adr/0242, D6), which only a defect meets.
+        static_cast<void>(machine_.setMaxMicrostepsPerMacrostep({{ test_macrostep_ceiling }}u));
         static_cast<void>(machine_.initialize());
     }
 
@@ -2181,6 +2184,10 @@ public:
     // none and discards the event (§7).
     void deliverSnapshot() override {
         machine_.processEvent(Event::{{ snapshot_event | to_cpp_event_variant }});
+    }
+
+    bool macrostepCut() const override {
+        return machine_.truncatedMacrosteps() > 0;
     }
 
     // P10: the machine entered a top-level `<final>`.

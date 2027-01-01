@@ -56,6 +56,26 @@ pub const TEST_COMPONENT_INVOKE_TYPE: &str = "http://sce.dev/ext/test-component"
 /// component names no `event` but `done.invoke.<id>` (`test-profile/branch`).
 pub const SNAPSHOT_EVENT: &str = "sce.test.snapshot";
 
+/// The most microsteps one macrostep of `branched`, a component's machine as
+/// [`snapshot::lower`] leaves it, takes: the length the analysis of its internal
+/// queue proves, `(1 + D) x (1 + E)` (docs/adr/0169), which every lane sets as
+/// the ceiling of the component's macrosteps (docs/adr/0242, D6). A component
+/// with no proven length is refused where it is read.
+///
+/// It is read from the machine as it is written, not from a backend's static
+/// lowering: what that adds is which statement and which guard can fail, and a
+/// failure ends the test case (D9) rather than queueing an event, so no lane's
+/// lowering changes the length.
+pub fn macrostep_ceiling(
+    branched: &crate::model::SCXMLModel,
+) -> Result<u32, crate::forge::error::GenerateError> {
+    let length = crate::internal_queue_bound::MacrostepLength::of(branched)
+        .map_err(crate::forge::error::GenerateError::unsupported)?;
+    let microsteps = (1 + length.eventless_depth as u128)
+        .saturating_mul(length.internal_events.saturating_add(1));
+    Ok(u32::try_from(microsteps).unwrap_or(u32::MAX))
+}
+
 /// What a test component reads of a `test-template` it imports, for the
 /// machine it is generated into (docs/SCE_TEST_PROFILE.md §11.5, §12.3).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]

@@ -80,6 +80,8 @@ func (s *scripted) DeliverSnapshot() {
 	s.onSnapshot(s.context, s)
 }
 
+func (s *scripted) MacrostepCut() bool { return false }
+
 func (s *scripted) Terminated() bool {
 	return s.ended
 }
@@ -1083,6 +1085,8 @@ func (d *doorsTester) DeliverSnapshot() {
 	d.context.Setverdict(VerdictPass, "")
 	d.ended = true
 }
+
+func (d *doorsTester) MacrostepCut() bool { return false }
 
 func (d *doorsTester) Terminated() bool {
 	return d.ended

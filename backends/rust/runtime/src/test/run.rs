@@ -489,6 +489,14 @@ pub trait ComponentMachine: Send {
 
     /// The machine has entered a top-level `<final>` (P10).
     fn terminated(&self) -> bool;
+
+    /// A macrostep of the machine was stopped before it ended, which ends the
+    /// test case with `error` (docs/adr/0242, D6): the ceiling is the length the
+    /// document is proven to take, so no accepted document meets it. A
+    /// component that runs no macrostep of its own answers no.
+    fn macrostep_cut(&self) -> bool {
+        false
+    }
 }
 
 /// Builds the machine of a component type, or none for a type it does not make,
@@ -1300,7 +1308,19 @@ fn create_entity(run: &SharedRun, name: &str, component_type: &str) {
         serial,
     });
     let terminated = machine.terminated();
-    lock(run, name).settle(name, serial, machine, terminated);
+    let mut state = lock(run, name);
+    if machine.macrostep_cut() {
+        state.fail(name, cut_macrostep(name));
+    }
+    state.settle(name, serial, machine, terminated);
+}
+
+/// Why a cut macrostep of `component` ends the run.
+fn cut_macrostep(component: &str) -> String {
+    format!(
+        "a macrostep of '{component}' did not end within the microsteps its document is proven to \
+         take"
+    )
 }
 
 /// One round (§3.2, §12.4). It is cut short where `stop` is raised while the
@@ -1335,6 +1355,9 @@ fn round(run: &SharedRun, stop: &Stop) {
         let terminated = machine.terminated();
         let mut state = lock(run, &name);
         any_taken = any_taken || state.branch_taken(&name, serial);
+        if machine.macrostep_cut() {
+            state.fail(&name, cut_macrostep(&name));
+        }
         state.settle(&name, serial, machine, terminated);
     }
     let mut state = lock(run, MTC_NAME);

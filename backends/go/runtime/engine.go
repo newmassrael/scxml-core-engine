@@ -275,6 +275,9 @@ type Engine[S comparable, E comparable] struct {
 	// counter that lives in either one alone is reset by the other and bounds
 	// nothing.
 	macrostepMicrostepsTaken int
+	// maxMicrosteps is the most microsteps one macrostep takes, see
+	// SetMaxMicrostepsPerMacrostep; zero for maxMacrostepMicrosteps.
+	maxMicrosteps int
 
 	// lastTruncatedMacrostepState is the state the drain was in when it last
 	// stopped that way; hasTruncatedMacrostep says whether there is one,
@@ -2133,6 +2136,26 @@ func (e *Engine[S, E]) SetMaxExternalEventsPerCall(limit int) error {
 	return nil
 }
 
+// SetMaxMicrostepsPerMacrostep sets the most microsteps one macrostep of this
+// machine takes before it is stopped (a thousand where never set), which a host
+// that has proven the length of its document's macrosteps sets to that length
+// (docs/adr/0242, D6). A limit below one is refused and changes nothing.
+func (e *Engine[S, E]) SetMaxMicrostepsPerMacrostep(limit int) error {
+	if limit < 1 {
+		return fmt.Errorf("sce: a macrostep takes a whole number of microsteps, at least one; got %d", limit)
+	}
+	e.maxMicrosteps = limit
+	return nil
+}
+
+// microstepCeiling is the most microsteps one macrostep takes.
+func (e *Engine[S, E]) microstepCeiling() int {
+	if e.maxMicrosteps == 0 {
+		return maxMacrostepMicrosteps
+	}
+	return e.maxMicrosteps
+}
+
 // recordTruncatedEventChain says that a call was handed back with work still
 // waiting: the count, and what it was still taking. The bound itself is enforced
 // by the caller; this is only the report.
@@ -2426,7 +2449,7 @@ func (e *Engine[S, E]) completeMacrostep() {
 	for e.isRunning && !e.isInFinalState() && !e.macrostepTruncated {
 		enabled := e.selectTransitions(e.policy.NullEvent())
 		if len(enabled) > 0 {
-			if e.macrostepMicrostepsTaken == maxMacrostepMicrosteps {
+			if e.macrostepMicrostepsTaken == e.microstepCeiling() {
 				// The chain is still going one microstep past the budget, so
 				// this is the case the specification calls a macrostep that
 				// does not terminate. Refuse the microstep rather than take it,
@@ -2451,7 +2474,7 @@ func (e *Engine[S, E]) completeMacrostep() {
 			e.errorCascadeDepth = 0
 			return
 		}
-		if e.macrostepMicrostepsTaken == maxMacrostepMicrosteps {
+		if e.macrostepMicrostepsTaken == e.microstepCeiling() {
 			// Work is still queued one microstep past the budget. Refuse the
 			// microstep rather than take it: the event stays on the queue,
 			// which is where the next macrostep will find it.
@@ -2474,7 +2497,7 @@ func (e *Engine[S, E]) completeMacrostep() {
 func (e *Engine[S, E]) refuseMacrostep(stoppedIn S) {
 	e.recordTruncatedMacrostep(stoppedIn)
 	log.Printf("[sce] Engine::completeMacrostep: macrostep still going after %d microsteps; stopped",
-		maxMacrostepMicrosteps)
+		e.microstepCeiling())
 }
 
 // takeInternalEvent binds one event taken off the internal queue as _event,

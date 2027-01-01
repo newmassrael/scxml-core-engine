@@ -5861,6 +5861,12 @@ impl ::sce_rust_runtime::test::ComponentMachine for {{ machine_name }}Component 
         // connected to, or handed to the system adapter where it is mapped. A
         // test-port send always carries its template's value
         // (`forge::static_lowering`, `StaticTarget::test_message`).
+        // §5.2: a macrostep of the component is cut at the length its document is
+        // proven to take (docs/adr/0242, D6), which only a defect meets.
+        machine.set_max_microsteps_per_macrostep(
+            ::core::num::NonZeroU32::new({{ test_macrostep_ceiling }})
+                .expect("a macrostep takes at least one microstep"),
+        );
         let sender = context.clone();
         machine.register_event_processor(
             "{{ test_port_processor | escape_rust }}",
@@ -5900,6 +5906,12 @@ impl ::sce_rust_runtime::test::ComponentMachine for {{ machine_name }}Component 
         // from Rust 1.82 and the runtime this code builds on claims 1.75.
         machine.initialize().unwrap_or_else(|never| match never {});
         self.machine = Some(machine);
+    }
+
+    fn macrostep_cut(&self) -> bool {
+        self.machine
+            .as_ref()
+            .is_some_and(|machine| machine.last_macrostep_truncated())
     }
 
     // §3.2 step 3: the round's snapshot, on which the machine takes the first

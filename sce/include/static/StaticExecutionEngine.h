@@ -1301,6 +1301,8 @@ private:
     bool hasTruncatedMacrostep_ = false;
     bool macrostepTruncated_ = false;
     uint32_t macrostepMicrostepsTaken_ = 0;
+    // The most microsteps one macrostep takes, see setMaxMicrostepsPerMacrostep.
+    uint32_t maxMicrostepsPerMacrostep_ = MAX_MACROSTEP_MICROSTEPS;
     // The budget of one invocation of the main event loop, the invocations this
     // engine handed back with an external event still queued, and the event at
     // the head of the queue when that last happened — see
@@ -2959,6 +2961,21 @@ public:
     }
 
     /**
+     * @brief Set the most microsteps one macrostep takes before it is stopped
+     *
+     * `Core::MAX_MACROSTEP_MICROSTEPS` where never set. A host that has proven
+     * the length of its document's macrosteps sets it to that length
+     * (docs/adr/0242, D6). Refused below one: returns false and changes nothing.
+     */
+    bool setMaxMicrostepsPerMacrostep(uint32_t limit) {
+        if (limit == 0) {
+            return false;
+        }
+        maxMicrostepsPerMacrostep_ = limit;
+        return true;
+    }
+
+    /**
      * @brief Run state machine until completion or timeout (§scxml-6.2)
      *
      * Convenience API for running state machines with delayed send operations.
@@ -3300,7 +3317,7 @@ protected:
                 return true;  // Continue processing
             },
             [this] {
-                if (macrostepMicrostepsTaken_ < MAX_MACROSTEP_MICROSTEPS) {
+                if (macrostepMicrostepsTaken_ < maxMicrostepsPerMacrostep_) {
                     return true;
                 }
                 // Work is still queued one microstep past the budget, so this
@@ -3312,7 +3329,7 @@ protected:
                 recordTruncatedMacrostep(currentState_);
                 SCE_LOG_ERROR("StaticExecutionEngine: macrostep still going after {} microsteps; stopped draining "
                               "the internal queue",
-                              MAX_MACROSTEP_MICROSTEPS);
+                              maxMicrostepsPerMacrostep_);
                 return false;
             });
         if (macrostepTruncated_) {
@@ -3577,7 +3594,7 @@ protected:
                 // (runMainEventLoop or step).
                 break;
             }
-            if (macrostepMicrostepsTaken_ == MAX_MACROSTEP_MICROSTEPS) {
+            if (macrostepMicrostepsTaken_ == maxMicrostepsPerMacrostep_) {
                 // The chain is still going one microstep past the budget, so
                 // this is the case the specification's Principles and
                 // Constraints call a macrostep that does not terminate. The
@@ -3590,7 +3607,7 @@ protected:
                 // whose other states still work.
                 recordTruncatedMacrostep(currentState_);
                 SCE_LOG_ERROR("StaticExecutionEngine: macrostep still going after {} microsteps; stopped taking them",
-                              MAX_MACROSTEP_MICROSTEPS);
+                              maxMicrostepsPerMacrostep_);
                 break;
             }
             ++macrostepMicrostepsTaken_;

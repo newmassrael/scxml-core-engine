@@ -221,6 +221,14 @@ interface ComponentMachine {
 
     /** The machine has entered a top-level `<final>` (P10). */
     fun terminated(): Boolean
+
+    /**
+     * A macrostep of the machine was stopped before it ended, which ends the
+     * test case with `error` (docs/adr/0242, D6): the ceiling is the length the
+     * document is proven to take, so no accepted document meets it. A component
+     * that runs no macrostep of its own answers no.
+     */
+    fun macrostepCut(): Boolean = false
 }
 
 /**
@@ -614,6 +622,12 @@ internal class RunState(
      * A dynamic error (P13): the run ends with `error`. The test log records
      * the verdict without [why], which is this runtime's own prose.
      */
+    fun failCutMacrostep(component: String, cut: Boolean) {
+        if (cut) {
+            fail(component, "a macrostep of '$component' did not end within the microsteps its document is proven to take")
+        }
+    }
+
     fun fail(component: String, why: String) {
         record(component, LogKind.ERROR, why)
         trace(TestLogEvent.VerdictSet(component, Verdict.ERROR, null))
@@ -669,7 +683,11 @@ private fun createEntity(run: RunState, name: String, componentType: String) {
     val serial = run.access(name) { it.enter(name, componentType) }
     machine.start(ComponentContext(run, name, serial))
     val terminated = machine.terminated()
-    run.access(name) { it.settle(name, serial, machine, terminated) }
+    val cut = machine.macrostepCut()
+    run.access(name) {
+        it.failCutMacrostep(name, cut)
+        it.settle(name, serial, machine, terminated)
+    }
 }
 
 /** One round (§3.2, §12.4). */
@@ -690,8 +708,10 @@ private fun round(run: RunState) {
         val machine = run.access(name) { it.takeForDelivery(name, serial) } ?: continue
         machine.deliverSnapshot()
         val terminated = machine.terminated()
+        val cut = machine.macrostepCut()
         val taken = run.access(name) {
             val branch = it.branchTaken(name, serial)
+            it.failCutMacrostep(name, cut)
             it.settle(name, serial, machine, terminated)
             branch
         }
