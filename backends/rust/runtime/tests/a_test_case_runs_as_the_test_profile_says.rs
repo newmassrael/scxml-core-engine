@@ -1637,10 +1637,10 @@ mod the_doors {
         fn start(&mut self, context: ComponentContext) {
             let mut send = test_port_processor(context.clone());
             let mut invoker = test_component_invoker(context.clone());
-            invoker(HostInvokeEvent::Start(HostInvokeRequest {
+            invoker(HostInvokeEvent::Start(Box::new(HostInvokeRequest {
                 invoke_id: "echo".to_string(),
                 ..HostInvokeRequest::default()
-            }));
+            })));
             send(HostSendRequest {
                 event_name: "ping".to_string(),
                 target: "p".to_string(),

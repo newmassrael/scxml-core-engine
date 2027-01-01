@@ -53,7 +53,7 @@ fn serve(engine: &mut Engine<StaticInvokeTreePolicy>) -> Starts {
     let seen = Arc::clone(&starts);
     engine.register_invoker(CLOCK, move |event| {
         if let HostInvokeEvent::Start(request) = event {
-            seen.lock().unwrap().push(request);
+            seen.lock().unwrap().push(*request);
         }
         None
     });

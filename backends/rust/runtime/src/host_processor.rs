@@ -805,8 +805,9 @@ pub struct HostInvokeCancel {
 #[derive(Debug, Clone)]
 pub enum HostInvokeEvent {
     /// §scxml-6.4: the state was entered and the macrostep has settled.
-    /// Begin the invoked process.
-    Start(HostInvokeRequest),
+    /// Begin the invoked process. In a box: a request is several times a
+    /// cancel, and the event is handed on by value.
+    Start(Box<HostInvokeRequest>),
     /// §scxml-6.4: the state exited. Stop it.
     ///
     /// Delivered only for an invocation that is still running: one that
@@ -1061,7 +1062,11 @@ impl HostProcessorRegistry {
             },
         );
         let response = self
-            .call_invoker(&processor_type, HostInvokeEvent::Start(request), acting)
+            .call_invoker(
+                &processor_type,
+                HostInvokeEvent::Start(Box::new(request)),
+                acting,
+            )
             .flatten();
         Some((token, response))
     }

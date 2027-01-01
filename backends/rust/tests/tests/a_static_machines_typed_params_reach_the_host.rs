@@ -50,7 +50,7 @@ fn started() -> (Engine<Policy>, Sends, Starts) {
     let recorder = Arc::clone(&starts);
     engine.register_invoker(DECLARED_TYPE, move |event: HostInvokeEvent| {
         if let HostInvokeEvent::Start(request) = event {
-            recorder.lock().expect("start log").push(request);
+            recorder.lock().expect("start log").push(*request);
         }
         None
     });

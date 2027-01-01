@@ -65,7 +65,7 @@ const SAVED_AT_MS: u64 = 1_700_000_000_000;
 /// What the host was told, in order.
 #[derive(Debug, Clone)]
 enum Told {
-    Start(HostInvokeRequest),
+    Start(Box<HostInvokeRequest>),
     Cancel(HostInvokeCancel),
 }
 
@@ -101,7 +101,7 @@ fn starts(log: &Log) -> Vec<HostInvokeRequest> {
     told(log)
         .into_iter()
         .filter_map(|t| match t {
-            Told::Start(request) => Some(request),
+            Told::Start(request) => Some(*request),
             Told::Cancel(_) => None,
         })
         .collect()

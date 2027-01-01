@@ -524,7 +524,9 @@ struct Pieces<'a> {
 
 enum Piece<'a> {
     Text(String),
-    Blob(Source<'a>),
+    /// Boxed, as it holds the reader's place in the blob beside what the reader
+    /// checks each chunk by: many times a text.
+    Blob(Box<Source<'a>>),
 }
 
 impl<'a> Pieces<'a> {
@@ -541,7 +543,7 @@ impl<'a> Pieces<'a> {
                     let address = address_named(sha256).ok_or(UNKNOWN_BLOB)?;
                     let source = in_hand.source(&address, now_ms)?;
                     length += source.length();
-                    Piece::Blob(source)
+                    Piece::Blob(Box::new(source))
                 }
             };
             left.push_back(piece);

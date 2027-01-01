@@ -189,7 +189,7 @@ fn what_the_request_says_is_evaluated_when_the_invocation_starts() {
     let sink = Arc::clone(&starts);
     engine.register_invoker(DECLARED_TYPE, move |ev: HostInvokeEvent| {
         if let HostInvokeEvent::Start(req) = ev {
-            sink.lock().expect("invoker log").push(req);
+            sink.lock().expect("invoker log").push(*req);
         }
         None
     });

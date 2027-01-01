@@ -51,7 +51,7 @@ fn recording_router(
     let requests = Arc::clone(requests);
     move |event| {
         if let HostInvokeEvent::Start(request) = event {
-            requests.lock().unwrap().push(request);
+            requests.lock().unwrap().push(*request);
         }
         None
     }
