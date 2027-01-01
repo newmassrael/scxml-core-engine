@@ -2,6 +2,10 @@
 {# SPDX-FileCopyrightText: Copyright (c) 2025 newmassrael #}
 
 // W3C SCXML 4.2: <raise>
-AOT_DEBUG("AOT raise: About to raise event {{ action.event }}");
+#if SCE_GENERATED_DEBUG_LOG
+SCE_LOG_DEBUG("AOT raise: About to raise event {{ action.event }}");
+#endif
 engine.raise(typename Engine::EventWithMetadata(Event::{{ action.event | to_cpp_event_variant }}));
-AOT_DEBUG("AOT raise: Successfully raised event {{ action.event }}");
+#if SCE_GENERATED_DEBUG_LOG
+SCE_LOG_DEBUG("AOT raise: Successfully raised event {{ action.event }}");
+#endif

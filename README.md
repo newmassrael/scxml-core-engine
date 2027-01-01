@@ -278,6 +278,18 @@ parameter). A machine that needs no script engine links `SCE::sce_base` alone. T
 so your project may build at C++17; linking a tier never raises it. `tests/install_tree_consumer/` builds and
 runs a generated machine against an installed tree this way, and `scripts/gate install-consumer` runs it.
 
+**Compiling generated C++ straight from a source tree**, with no CMake tier to carry the include path, needs three
+directories of the checkout:
+
+- `sce/include`, SCE's headers;
+- `backends/cpp/forge-runtime/include`, the Forge C++ runtime (`sce/forge/`);
+- `backends/c/runtime/include`, the C engine and its portability headers, which every statechart's header includes
+  (`sce/engine/`), and the table of a link's instances and its lent byte strings (`sce/link_table.h`,
+  `sce/lent_bytes.h`).
+
+A link's header also includes the C forge runtime (`sce/c/forge/`), so a machine that sends over a link needs
+`backends/c/forge-runtime/include` too.
+
 **Installation**:
 ```bash
 cd scxml-core-engine/build

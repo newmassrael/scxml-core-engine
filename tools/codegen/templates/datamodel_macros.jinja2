@@ -22,7 +22,9 @@
                     [&engine](const ::std::string& msg) {
                         engine.raise(Engine::EventWithMetadata::platformError(Event::Error_execution, ::SCE::Common::ErrorReason::ExpressionFailed, msg));
                     });
-                AOT_DEBUG("{{ log_prefix }}: Initialized state {{ state_id }} variable '{{ var.id }}' from expr");
+#if SCE_GENERATED_DEBUG_LOG
+                SCE_LOG_DEBUG("{{ log_prefix }}: Initialized state {{ state_id }} variable '{{ var.id }}' from expr");
+#endif
 {% elif var.content %}
                 // State {{ state_id }} variable '{{ var.id }}' from content
                 ::SCE::DataModelInitHelper::initializeVariable(
@@ -30,7 +32,9 @@
                     [&engine](const ::std::string& msg) {
                         engine.raise(Engine::EventWithMetadata::platformError(Event::Error_execution, ::SCE::Common::ErrorReason::DataInitFailed, msg));
                     });
-                AOT_DEBUG("{{ log_prefix }}: Initialized state {{ state_id }} variable '{{ var.id }}' from content");
+#if SCE_GENERATED_DEBUG_LOG
+                SCE_LOG_DEBUG("{{ log_prefix }}: Initialized state {{ state_id }} variable '{{ var.id }}' from content");
+#endif
 {% elif var.src %}
                 // State {{ state_id }} variable '{{ var.id }}' from src
                 ::SCE::DataModelInitHelper::initializeVariableFromSrc(
@@ -39,7 +43,9 @@
                     [&engine](const ::std::string& msg) {
                         engine.raise(Engine::EventWithMetadata::platformError(Event::Error_execution, ::SCE::Common::ErrorReason::DataInitFailed, msg));
                     });
-                AOT_DEBUG("{{ log_prefix }}: Initialized state {{ state_id }} variable '{{ var.id }}' from src");
+#if SCE_GENERATED_DEBUG_LOG
+                SCE_LOG_DEBUG("{{ log_prefix }}: Initialized state {{ state_id }} variable '{{ var.id }}' from src");
+#endif
 {% endif %}
 {% endmacro %}
 

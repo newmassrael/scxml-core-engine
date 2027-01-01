@@ -2231,6 +2231,14 @@ fn engine_tables(
     let id = |number: Option<u16>| {
         number.map_or_else(|| "SCE_ENGINE_ABSENT".to_string(), |n| format!("{n}U"))
     };
+    // A row's macro takes the absent id as the number it is, not the narrowed
+    // constant it would widen again (docs/adr/0256).
+    let row_id = |number: Option<u16>| {
+        number.map_or_else(
+            || "SCE_ENGINE_ABSENT_VALUE".to_string(),
+            |n| format!("{n}U"),
+        )
+    };
 
     let states: Vec<serde_json::Value> = tables
         .states
@@ -2246,9 +2254,9 @@ fn engine_tables(
                 "id": row.id,
                 "row": format!(
                     "SCE_STATE_ROW({}, {kind}, {}U, {})",
-                    id(row.parent),
+                    row_id(row.parent),
                     row.last_descendant,
-                    id(row.initial)
+                    row_id(row.initial)
                 ),
             })
         })
@@ -2311,7 +2319,7 @@ fn engine_tables(
             "origin": origin,
             "row": format!(
                 "SCE_TRANSITION_ROW({}, {targets}, {}U, {}U)",
-                id(row.source),
+                row_id(row.source),
                 u8::from(row.internal),
                 u8::from(row.has_content)
             ),
@@ -13146,8 +13154,8 @@ mod tests {
         assert_eq!(
             tables["states"],
             serde_json::json!([
-                {"id": "idle", "row": "SCE_STATE_ROW(SCE_ENGINE_ABSENT, SCE_STATE_KIND_ATOMIC, 0U, SCE_ENGINE_ABSENT)"},
-                {"id": "busy", "row": "SCE_STATE_ROW(SCE_ENGINE_ABSENT, SCE_STATE_KIND_ATOMIC, 1U, SCE_ENGINE_ABSENT)"}
+                {"id": "idle", "row": "SCE_STATE_ROW(SCE_ENGINE_ABSENT_VALUE, SCE_STATE_KIND_ATOMIC, 0U, SCE_ENGINE_ABSENT_VALUE)"},
+                {"id": "busy", "row": "SCE_STATE_ROW(SCE_ENGINE_ABSENT_VALUE, SCE_STATE_KIND_ATOMIC, 1U, SCE_ENGINE_ABSENT_VALUE)"}
             ])
         );
         let rows: Vec<&serde_json::Value> = tables["transitions"]
@@ -13162,7 +13170,7 @@ mod tests {
                 "SCE_TRANSITION_ROW(0U, SCE_TARGET_STATE(1U), 0U, 0U)",
                 "SCE_TRANSITION_ROW(1U, SCE_TARGET_STATE(0U), 0U, 0U)",
                 "SCE_TRANSITION_ROW(1U, SCE_TARGET_NONE, 0U, 0U)",
-                "SCE_TRANSITION_ROW(SCE_ENGINE_ABSENT, SCE_TARGET_STATE(0U), 0U, 0U)"
+                "SCE_TRANSITION_ROW(SCE_ENGINE_ABSENT_VALUE, SCE_TARGET_STATE(0U), 0U, 0U)"
             ]
         );
         assert_eq!(tables["transitions"][2]["origin"], "busy, transition 1");
@@ -13249,7 +13257,7 @@ mod tests {
         assert_eq!(tables["nests"], true, "a and b are the parallel's children");
         assert_eq!(
             tables["states"][0]["row"],
-            "SCE_STATE_ROW(SCE_ENGINE_ABSENT, SCE_STATE_KIND_PARALLEL, 2U, SCE_ENGINE_ABSENT)"
+            "SCE_STATE_ROW(SCE_ENGINE_ABSENT_VALUE, SCE_STATE_KIND_PARALLEL, 2U, SCE_ENGINE_ABSENT_VALUE)"
         );
         assert_eq!(
             tables["histories"],
@@ -13416,8 +13424,8 @@ mod tests {
             "Back = 1,",
             "Go = ",
             "static constexpr std::array<sce_state_row_t, 4> ENGINE_STATES{ {",
-            "SCE_STATE_ROW(SCE_ENGINE_ABSENT, SCE_STATE_KIND_ATOMIC, 0U, SCE_ENGINE_ABSENT), /* zeta */",
-            "SCE_STATE_ROW(1U, SCE_STATE_KIND_ATOMIC, 2U, SCE_ENGINE_ABSENT), /* inner */",
+            "SCE_STATE_ROW(SCE_ENGINE_ABSENT_VALUE, SCE_STATE_KIND_ATOMIC, 0U, SCE_ENGINE_ABSENT_VALUE), /* zeta */",
+            "SCE_STATE_ROW(1U, SCE_STATE_KIND_ATOMIC, 2U, SCE_ENGINE_ABSENT_VALUE), /* inner */",
             "ENGINE_STATES.data(),",
             "static constexpr sce_document_tables_t ENGINE_TABLES = {",
             "static_cast<std::uint16_t>(4U),",
@@ -13648,7 +13656,7 @@ mod tests {
         assert!(zeta < alpha, "the states in document order:\n{header}");
         for written in [
             "#include <sce/engine/engine.h>",
-            "SCE_STATE_ROW(SCE_ENGINE_ABSENT, SCE_STATE_KIND_ATOMIC, 0U, SCE_ENGINE_ABSENT), /* zeta */",
+            "SCE_STATE_ROW(SCE_ENGINE_ABSENT_VALUE, SCE_STATE_KIND_ATOMIC, 0U, SCE_ENGINE_ABSENT_VALUE), /* zeta */",
             "static const sce_document_tables_t k_engine_tables = {",
             "&sce_engine_row_walk,",
             "{BRAKE_EVENT_GO, 0U}",

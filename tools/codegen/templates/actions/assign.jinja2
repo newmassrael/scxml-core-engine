@@ -53,7 +53,9 @@
 {
     // W3C SCXML 5.3, 5.4: the location is one an <assign> may write (decided at build time)
     this->assertScriptSession();
-    AOT_DEBUG("AOT assign: {{ action.location | escape_cpp_format }} in session {}", sessionId_.value_or("NONE"));
+#if SCE_GENERATED_DEBUG_LOG
+    SCE_LOG_DEBUG("AOT assign: {{ action.location | escape_cpp_format }} in session {}", sessionId_.value_or("NONE"));
+#endif
     auto& scriptEngine = getScriptEngine();
 
     // ARCHITECTURE.md: Zero Duplication - Use shared AssignmentExecutionHelper
@@ -87,9 +89,13 @@
         {% endif %}
     } else {
         {% if action.content %}
-        AOT_DEBUG("AOT assign: Successfully assigned {{ action.location | escape_cpp_format }} = content");
+#if SCE_GENERATED_DEBUG_LOG
+        SCE_LOG_DEBUG("AOT assign: Successfully assigned {{ action.location | escape_cpp_format }} = content");
+#endif
         {% else %}
-        AOT_DEBUG("AOT assign: Successfully assigned {{ action.location | escape_cpp_format }} = {{ action.expr.rstrip(';') | escape_cpp_format }}");
+#if SCE_GENERATED_DEBUG_LOG
+        SCE_LOG_DEBUG("AOT assign: Successfully assigned {{ action.location | escape_cpp_format }} = {{ action.expr.rstrip(';') | escape_cpp_format }}");
+#endif
         {% endif %}
     }
 }

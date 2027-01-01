@@ -668,3 +668,365 @@ int main() {
         "the rows did not reach the report as they fail: one differs, one fails, one holds"
     );
 }
+
+/// A machine with a text variable, a compound state, a final one and a
+/// transition, so the generator writes its rows, its debug log and its policy's
+/// run store.
+const QUIET_MACHINE: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext" version="1.0" initial="work" datamodel="sce-static" name="probe_quiet">
+  <datamodel>
+    <data id="label" sce:type="string[8]" expr="''" sce:direction="out"/>
+  </datamodel>
+  <state id="work" initial="idle">
+    <state id="idle">
+      <transition event="go" target="done"/>
+    </state>
+  </state>
+  <final id="done"/>
+</scxml>
+"#;
+
+/// [`QUIET_MACHINE`] generated in C++ into `dir`.
+fn quiet_machine(dir: &Path) -> Vec<(PathBuf, String)> {
+    let document = dir.join("probe_quiet.scxml");
+    std::fs::write(&document, QUIET_MACHINE).expect("write the document");
+    let out = dir.join("out");
+    let output = Command::new(sce_codegen_bin())
+        .env("SCE_WORKSPACE_ROOT", repo_root())
+        .args(["generate", "-l", "cpp", "--with-imports", "-o"])
+        .arg(&out)
+        .arg(&document)
+        .output()
+        .expect("spawn sce-codegen");
+    assert!(
+        output.status.success(),
+        "generate -l cpp probe_quiet failed\nstderr: {}",
+        String::from_utf8_lossy(&output.stderr),
+    );
+    cpp_files(&out)
+        .into_iter()
+        .map(|path| {
+            let text = std::fs::read_to_string(&path)
+                .unwrap_or_else(|e| panic!("read {}: {e}", path.display()));
+            (path, text)
+        })
+        .collect()
+}
+
+/// Whether `line` defines a macro that takes arguments.
+fn defines_a_function_like_macro(line: &str) -> bool {
+    let Some(rest) = line.trim_start().strip_prefix("#define ") else {
+        return false;
+    };
+    let name: String = rest
+        .chars()
+        .take_while(|c| c.is_ascii_alphanumeric() || *c == '_')
+        .collect();
+    !name.is_empty() && rest[name.len()..].starts_with('(')
+}
+
+/// docs/adr/0256, on the machines of the corpus and on [`QUIET_MACHINE`]: no
+/// function-like macro is defined, each debug log stands under the switch, the
+/// run store is handed out by an lvalue-qualified member, and no row widens a
+/// narrowed absent id.
+///
+/// Turns red where `state_machine.jinja2` defines `AOT_DEBUG` again, or where
+/// the generator writes `SCE_ENGINE_ABSENT` into a row.
+#[test]
+fn a_machine_defines_no_function_like_macro_and_widens_no_narrowed_id() {
+    let dir = scratch("quiet");
+    let mut files = corpus(&dir);
+    let quiet = quiet_machine(&dir);
+    let machine = packed(named(&quiet, "probe_quiet_sm.h"));
+    for needle in [
+        "EngineRun&engineRun()&noexcept",
+        "constEngineRun&engineRun()const&noexcept",
+        "static_cast<std::uint32_t>(parent)==SCE_ENGINE_ABSENT_VALUE",
+        "SCE_STATE_ROW(SCE_ENGINE_ABSENT_VALUE,",
+        "#defineSCE_GENERATED_DEBUG_LOG1",
+    ] {
+        assert!(machine.contains(needle), "missing `{needle}`");
+    }
+    files.extend(quiet);
+    assert!(
+        files
+            .iter()
+            .any(|(_, text)| text.contains("#if SCE_GENERATED_DEBUG_LOG")),
+        "no machine of the corpus writes a debug log, so the switch is judged on nothing"
+    );
+    for (path, text) in &files {
+        let mut previous = "";
+        for line in text.lines() {
+            let shown = path.display();
+            assert!(
+                !defines_a_function_like_macro(line),
+                "{shown} defines a function-like macro: {line}"
+            );
+            assert!(
+                !line.contains("AOT_DEBUG"),
+                "{shown} names AOT_DEBUG: {line}"
+            );
+            assert!(
+                !(line.contains("SCE_STATE_ROW(") || line.contains("SCE_TRANSITION_ROW("))
+                    || !line
+                        .replace("SCE_ENGINE_ABSENT_VALUE", "")
+                        .contains("SCE_ENGINE_ABSENT"),
+                "{shown} hands a row a narrowed absent id: {line}"
+            );
+            if line.trim_start().starts_with("SCE_LOG_DEBUG(") {
+                assert_eq!(
+                    previous, "#if SCE_GENERATED_DEBUG_LOG",
+                    "{shown}: a debug log stands under no switch: {line}"
+                );
+            }
+            if !line.trim().is_empty() {
+                previous = line.trim();
+            }
+        }
+    }
+}
+
+/// The machine of [`QUIET_MACHINE`] and one of the corpus that writes debug logs
+/// compile against the headers a source tree holds, with the debug log compiled
+/// and without it (docs/adr/0256).
+///
+/// Turns red where a debug site's `#if` leaves a statement half written.
+#[test]
+fn a_machine_compiles_from_the_source_tree_with_and_without_its_debug_log() {
+    let Some(gpp) = sce_build::toolchain::locate("g++") else {
+        sce_build::toolchain::skipped(
+            "a_machine_compiles_from_the_source_tree_with_and_without_its_debug_log: g++ not on PATH",
+        );
+        return;
+    };
+    let dir = scratch("compiles");
+    quiet_machine(&dir);
+    let corpus_machine = generate(&dir, "static_forge_calls");
+    assert!(
+        named(
+            &generated_files(&dir, "static_forge_calls"),
+            "static_forge_calls_sm.h"
+        )
+        .contains("#if SCE_GENERATED_DEBUG_LOG"),
+        "the corpus machine writes a debug log"
+    );
+    let unit = dir.join("unit.cpp");
+    for (header, generated) in [
+        ("probe_quiet_sm.h", dir.join("out")),
+        ("static_forge_calls_sm.h", corpus_machine),
+    ] {
+        std::fs::write(&unit, format!("#include \"{header}\"\n")).expect("write the unit");
+        for debug in [&[][..], &["-DNDEBUG"][..]] {
+            let mut compile = Command::new(&gpp);
+            compile
+                .args(["-std=c++17", "-fsyntax-only", "-Wall", "-Wextra"])
+                .args(debug);
+            for include in [
+                "sce/include",
+                "backends/cpp/forge-runtime/include",
+                "backends/c/runtime/include",
+                "backends/c/forge-runtime/include",
+            ] {
+                compile.arg("-I").arg(repo_root().join(include));
+            }
+            compile.arg("-I").arg(&generated).arg(&unit);
+            let compiled = compile.output().expect("run g++");
+            assert!(
+                compiled.status.success(),
+                "g++ {debug:?} refused {header}:\n{}",
+                String::from_utf8_lossy(&compiled.stderr)
+            );
+        }
+    }
+}
+
+/// docs/adr/0256: the event a policy holds is default constructed by a
+/// constructor of its own, so no string of it is made from the literal `""`,
+/// which a consumer's analyser reported as an allocation of the generated
+/// policy's constructor.
+///
+/// Turns red where a parameter of `EventMetadata`'s constructors defaults to
+/// `""` again.
+#[test]
+fn the_event_a_policy_holds_is_built_from_no_literal() {
+    let header = std::fs::read_to_string(repo_root().join("sce/include/core/EventMetadata.h"))
+        .expect("read the event metadata header");
+    assert!(header.contains("EventMetadata() = default;"));
+    assert!(
+        !header.contains("= \"\""),
+        "a parameter of the event's constructors defaults to a literal"
+    );
+}
+
+/// A machine whose `<foreach>` and `<if>` end on a `<raise>`, whose code ends in
+/// a debug log, each followed by what the enclosing block writes next.
+const RAISING_BLOCKS: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
+<scxml xmlns="http://www.w3.org/2005/07/scxml" version="1.0" initial="a" datamodel="ecmascript" name="probe_blocks">
+  <datamodel>
+    <data id="list" expr="[1, 2]"/>
+    <data id="item"/>
+    <data id="index"/>
+    <data id="total" expr="0"/>
+  </datamodel>
+  <state id="a">
+    <onentry>
+      <foreach array="list" item="item" index="index">
+        <raise event="each"/>
+        <assign location="total" expr="total + item"/>
+        <raise event="each"/>
+      </foreach>
+      <if cond="total > 0">
+        <raise event="some"/>
+        <elseif cond="total &lt; 0"/>
+        <raise event="negative"/>
+        <else/>
+        <raise event="zero"/>
+      </if>
+      <raise event="last"/>
+    </onentry>
+    <transition event="last" target="b">
+      <raise event="taken"/>
+    </transition>
+  </state>
+  <final id="b"/>
+</scxml>
+"#;
+
+/// The lines of `text` on which a directive shares its line with code: one
+/// behind other text, one with tokens after its `#endif`, and one a backslash
+/// joins to a neighbour.
+fn directives_that_share_a_line(text: &str) -> Vec<String> {
+    let mut found = Vec::new();
+    let mut before = "";
+    for (number, line) in text.lines().enumerate() {
+        let trimmed = line.trim();
+        let mut shared = false;
+        for directive in ["#endif", "#if SCE_GENERATED_DEBUG_LOG"] {
+            if line.contains(directive) && !trimmed.starts_with("//") {
+                shared |= !trimmed.starts_with(directive);
+                let after = trimmed.split_once(directive).map_or("", |(_, rest)| rest);
+                let after = after.trim_start();
+                shared |= !(after.is_empty() || after.starts_with("//") || after.starts_with("/*"));
+            }
+        }
+        if trimmed.starts_with("#if") || trimmed.starts_with("#endif") {
+            // A line a backslash joins to this one holds nothing else.
+            shared |= before
+                .trim_end()
+                .strip_suffix('\\')
+                .is_some_and(|joined| !joined.trim().is_empty());
+            shared |= trimmed.ends_with('\\');
+        }
+        if shared {
+            found.push(format!("{}: {line}", number + 1));
+        }
+        before = line;
+    }
+    found
+}
+
+#[test]
+fn a_directive_that_shares_its_line_is_found() {
+    for broken in [
+        "#endif}",
+        "#endif \\",
+        "x();#if SCE_GENERATED_DEBUG_LOG",
+        "x(); \\\n#endif",
+    ] {
+        assert!(
+            !directives_that_share_a_line(broken).is_empty(),
+            "{broken:?}"
+        );
+    }
+    let held = "  \\\n#if SCE_GENERATED_DEBUG_LOG\nx();\n#endif  // GUARD\n";
+    assert!(directives_that_share_a_line(held).is_empty());
+}
+
+/// Every C++ statechart of the W3C corpus and of the `sce-static` fixtures, and
+/// [`RAISING_BLOCKS`]: each preprocessor directive stands on a line of its own.
+/// A document the generator refuses writes no file and is not judged.
+///
+/// Turns red where `action_code` stops ending an `#endif` line, as a
+/// `<foreach>` or an `<if>` that ends on a `<raise>` then joins the directive to
+/// what follows it.
+#[test]
+fn no_directive_of_a_generated_machine_shares_its_line() {
+    let dir = scratch("directives");
+    let blocks = dir.join("probe_blocks.scxml");
+    std::fs::write(&blocks, RAISING_BLOCKS).expect("write the document");
+    let mut documents = vec![blocks.clone()];
+    let root = repo_root();
+    for entry in std::fs::read_dir(root.join("sce-build/tests/fixtures/static_datamodel"))
+        .expect("read the static fixtures")
+        .chain(
+            std::fs::read_dir(root.join("resources"))
+                .expect("read the W3C corpus")
+                .flatten()
+                .filter(|entry| entry.path().is_dir())
+                .flat_map(|entry| std::fs::read_dir(entry.path()).expect("read a W3C test")),
+        )
+    {
+        let path = entry.expect("a directory entry").path();
+        if path
+            .extension()
+            .is_some_and(|extension| extension == "scxml")
+        {
+            documents.push(path);
+        }
+    }
+    documents.sort();
+    let next = std::sync::atomic::AtomicUsize::new(0);
+    let generated = std::sync::atomic::AtomicUsize::new(0);
+    let shared = std::sync::Mutex::new(Vec::new());
+    let workers = std::thread::available_parallelism().map_or(2, |n| n.get().min(4));
+    std::thread::scope(|scope| {
+        for _ in 0..workers {
+            scope.spawn(|| loop {
+                let number = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                let Some(document) = documents.get(number) else {
+                    break;
+                };
+                let out = dir.join(format!("{number}"));
+                let output = Command::new(sce_codegen_bin())
+                    .env("SCE_WORKSPACE_ROOT", repo_root())
+                    .args(["generate", "-l", "cpp", "--with-imports", "-o"])
+                    .arg(&out)
+                    .arg(document)
+                    .output()
+                    .expect("spawn sce-codegen");
+                if !output.status.success() {
+                    assert!(
+                        document != &blocks,
+                        "generate -l cpp probe_blocks failed\n{}",
+                        String::from_utf8_lossy(&output.stderr)
+                    );
+                    continue;
+                }
+                generated.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                for path in cpp_files(&out) {
+                    let text = std::fs::read_to_string(&path).expect("read a generated file");
+                    let found = directives_that_share_a_line(&text);
+                    if !found.is_empty() {
+                        shared
+                            .lock()
+                            .expect("no worker panicked")
+                            .push(format!("{}: {found:?}", document.display()));
+                    }
+                }
+                let _ = std::fs::remove_dir_all(&out);
+            });
+        }
+    });
+    let shared = shared.into_inner().expect("no worker panicked");
+    assert!(
+        shared.is_empty(),
+        "{} files hold a directive that shares its line:\n{}",
+        shared.len(),
+        shared.join("\n")
+    );
+    let generated = generated.into_inner();
+    assert!(
+        generated > 200,
+        "only {generated} documents generated, so the corpus was not judged"
+    );
+}

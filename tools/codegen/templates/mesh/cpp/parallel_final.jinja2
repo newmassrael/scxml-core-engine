@@ -51,12 +51,16 @@
                 // Asked of the one engine's isInFinalState, as the Interpreter asks it
                 {
                     const auto parallelState = State::{{ model.states[state.parent].parent | capitalize }};
-                    AOT_DEBUG("Checking parallel state {} completion after region {} final",
+#if SCE_GENERATED_DEBUG_LOG
+                    SCE_LOG_DEBUG("Checking parallel state {} completion after region {} final",
                              static_cast<int>(parallelState), "{{ state.parent }}");
+#endif
 
                     if (engineRun_.isInFinalState(ENGINE_TABLES, static_cast<sce_state_id_t>(parallelState))) {
-                        AOT_DEBUG("All regions of parallel state {} are complete, generating done.state event",
+#if SCE_GENERATED_DEBUG_LOG
+                        SCE_LOG_DEBUG("All regions of parallel state {} are complete, generating done.state event",
                                  static_cast<int>(parallelState));
+#endif
                         engine.raise(typename Engine::EventWithMetadata(Event::Done_state_{{ model.states[state.parent].parent }}));
                     }
                 }

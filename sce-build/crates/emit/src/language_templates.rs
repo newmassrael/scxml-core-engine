@@ -494,7 +494,7 @@ pub(crate) enum ExpressionSiteRole {
     /// Handed across the boundary for an engine to evaluate. The migration's
     /// population.
     EngineBound,
-    /// Interpolated into a diagnostic — a `SCE_LOG_*` / `AOT_DEBUG` format
+    /// Interpolated into a diagnostic — a `SCE_LOG_*` format
     /// string, or any C++ string literal carrying other text besides the
     /// expression. The author's own text is exactly what belongs there.
     Message,
@@ -581,7 +581,7 @@ const PAIR_FILTER_PREFIX: &str = "to_script_source";
 /// Macros that render their arguments into a diagnostic rather than evaluating
 /// them. An expression handed to one of these is being *reported*, and the
 /// author's own text is exactly what belongs in a report.
-const DIAGNOSTIC_MACROS: &[&str] = &["SCE_LOG_", "AOT_DEBUG", "AOT_LOG"];
+const DIAGNOSTIC_MACROS: &[&str] = &["SCE_LOG_", "AOT_LOG"];
 
 /// How far back to look for the callee of a multi-line call.
 ///

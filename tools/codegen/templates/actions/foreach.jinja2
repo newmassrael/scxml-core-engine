@@ -105,7 +105,9 @@
 {% set body_reads.success = True %}
             iterationSuccess = iterationSuccess && success;
             if (!iterationSuccess) {
-                AOT_DEBUG("Foreach: Action {{ loop.index }} (assign) failed, stopping loop (W3C SCXML 4.6)");
+#if SCE_GENERATED_DEBUG_LOG
+                SCE_LOG_DEBUG("Foreach: Action {{ loop.index }} (assign) failed, stopping loop (W3C SCXML 4.6)");
+#endif
                 return false;  // Stop foreach on error
             }
 {% endif %}

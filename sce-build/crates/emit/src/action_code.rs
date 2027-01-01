@@ -178,7 +178,7 @@ fn register_as(env: &mut Environment<'_>, printer: Printer, given: Given) {
             "action_code",
             move |state: &State, template: &str| -> Result<String, Error> {
                 let within = handed(state, given, &globals)?;
-                let code = state.env().get_template(template)?.render(within)?;
+                let code = ended(state.env().get_template(template)?.render(within)?);
                 let at = || location_of(&state.lookup("action")?);
                 Ok(marked(at, code))
             },
@@ -192,7 +192,7 @@ fn register_as(env: &mut Environment<'_>, printer: Printer, given: Given) {
                 move |state: &State, within: Value, arguments: Rest<Value>| {
                     let template = state.env().get_template(template)?;
                     let begun = template.render_captured(within)?;
-                    let code = begun.state().call_macro(name, &arguments)?;
+                    let code = ended(begun.state().call_macro(name, &arguments)?);
                     // The action is the first a macro of actions takes.
                     let at = || location_of(arguments.first()?);
                     Ok::<_, Error>(marked(at, code))
@@ -200,6 +200,21 @@ fn register_as(env: &mut Environment<'_>, printer: Printer, given: Given) {
             );
         }
     }
+}
+
+/// An action's code, its last line ended where that line is an `#endif`.
+///
+/// A render ends without the newline its template ends with, and the template
+/// that prints the code may write on after it: the newline after a
+/// `{% endwith %}` is the tag's and is taken off, and a `<foreach>`'s body ends
+/// each line with a backslash. Text that follows a statement on its line is read
+/// as before; text that follows `#endif` is extra tokens of the directive.
+fn ended(mut code: String) -> String {
+    let last = code.rsplit('\n').next().unwrap_or_default();
+    if last.trim_start().starts_with("#endif") {
+        code.push('\n');
+    }
+    code
 }
 
 /// What a mark stands for.

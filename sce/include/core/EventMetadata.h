@@ -49,18 +49,23 @@ struct EventMetadata {
     std::string sender;                    ///< Sending session's id, empty unless a session sent it
     std::optional<ScriptValue> typedData;  ///< Typed event data (engine-agnostic, avoids JSON round-trip)
 
+    /// No event: every text empty. A constructor of its own, not one whose
+    /// parameters default to the literal "", since a policy holds this value and
+    /// an analyser counts a string made from a literal as an allocation of its
+    /// constructor (docs/adr/0256).
+    EventMetadata() = default;
+
     /**
      * @brief Construct minimal event metadata with name and data
      */
-    EventMetadata(const std::string &eventName = "", const std::string &eventData = "")
-        : name(eventName), data(eventData) {}
+    EventMetadata(const std::string &eventName, const std::string &eventData = {}) : name(eventName), data(eventData) {}
 
     /**
      * @brief Construct full event metadata with all fields
      */
     EventMetadata(const std::string &eventName, const std::string &eventData, const std::string &eventType,
-                  const std::string &sendId = "", const std::string &invokeId = "",
-                  std::optional<EventOrigin> eventOrigin = std::nullopt, std::string senderSessionId = "")
+                  const std::string &sendId = {}, const std::string &invokeId = {},
+                  std::optional<EventOrigin> eventOrigin = std::nullopt, std::string senderSessionId = {})
         : name(eventName), data(eventData), type(eventType), sendId(sendId), invokeId(invokeId),
           origin(std::move(eventOrigin)), sender(std::move(senderSessionId)) {}
 };

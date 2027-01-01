@@ -44,11 +44,15 @@
 
                             if (!namelistValid) {
                                 // W3C SCXML 6.4.1: Invoke cancelled due to namelist validation failure
-                                AOT_DEBUG("Skipping invoke {{ invoke_info.invoke_id }} due to namelist validation failure");
+#if SCE_GENERATED_DEBUG_LOG
+                                SCE_LOG_DEBUG("Skipping invoke {{ invoke_info.invoke_id }} due to namelist validation failure");
+#endif
                                 return;  // Skip this invoke - don't create child
                             }
 
-                            AOT_DEBUG("Namelist validation passed for invoke {{ invoke_info.invoke_id }}");
+#if SCE_GENERATED_DEBUG_LOG
+                            SCE_LOG_DEBUG("Namelist validation passed for invoke {{ invoke_info.invoke_id }}");
+#endif
                         }
                         {% endif %}
 {% endmacro %}
@@ -152,14 +156,18 @@
                         {
                             const auto __sce_nl = namelistTypedParams.find("{{ ns_name }}");
                             if (__sce_nl != namelistTypedParams.end() && !__sce_nl->second.empty()) {
-                                AOT_DEBUG("Handing namelist location '{{ ns_name }}' to child {{ invoke_info.invoke_id }}");
+#if SCE_GENERATED_DEBUG_LOG
+                                SCE_LOG_DEBUG("Handing namelist location '{{ ns_name }}' to child {{ invoke_info.invoke_id }}");
+#endif
                                 {{ slot }}->setParamValueInScriptEngine("{{ ns_name }}", __sce_nl->second.front());
                             }
                         }
                         {% endfor %}
                         {% else %}
                         // Child does not use JSEngine - namelist handled via static datamodel
-                        AOT_DEBUG("Namelist variables - child uses static datamodel");
+#if SCE_GENERATED_DEBUG_LOG
+                        SCE_LOG_DEBUG("Namelist variables - child uses static datamodel");
+#endif
                         {% endif %}
                         {% endif %}
 
@@ -234,7 +242,9 @@
                         {% else %}
                         // No script engine in this document: the <param> is a literal the
                         // static datamodel carries.
-                        AOT_DEBUG("Param {{ param.name | escape_cpp }}={{ param.expr | escape_cpp }} - static datamodel");
+#if SCE_GENERATED_DEBUG_LOG
+                        SCE_LOG_DEBUG("Param {{ param.name | escape_cpp }}={{ param.expr | escape_cpp }} - static datamodel");
+#endif
                         {% endif %}
                         {% endfor %}
                         {% endif %}
@@ -339,7 +349,9 @@
                             {{ slot }}->detachMesh();
                         }
 
-                        AOT_DEBUG("Hybrid AOT child {{ invoke_info.invoke_id }} initialized and running");
+#if SCE_GENERATED_DEBUG_LOG
+                        SCE_LOG_DEBUG("Hybrid AOT child {{ invoke_info.invoke_id }} initialized and running");
+#endif
                         return;
 {% endmacro %}
 {#
@@ -385,7 +397,9 @@
         ensureSessionId();
 {% endif %}
 
-        AOT_DEBUG("Executing {} pending invokes at macrostep end", pendingInvokes_.size());
+#if SCE_GENERATED_DEBUG_LOG
+        SCE_LOG_DEBUG("Executing {} pending invokes at macrostep end", pendingInvokes_.size());
+#endif
 
         // W3C SCXML 6.4: Use InvokeHelper as Single Source of Truth
         // `[&]`: the executor runs inside this call, so the compiler captures
@@ -395,7 +409,9 @@
         ::SCE::Core::InvokeHelper::executePendingInvokes(
             pendingInvokes_,
             [&](const PendingInvoke& pending) {
-                AOT_DEBUG("Executing pending invoke: {} in state {}", pending.invokeId, static_cast<int>(pending.state));
+#if SCE_GENERATED_DEBUG_LOG
+                SCE_LOG_DEBUG("Executing pending invoke: {} in state {}", pending.invokeId, static_cast<int>(pending.state));
+#endif
 
                 // Switch on state to find which invoke to execute
                 {% for state_id, state in model.states | dictsort %}
@@ -409,7 +425,9 @@
 {{ invoke_namelist_guard(invoke_info) }}
 
                         // W3C SCXML 6.4: Instantiate and initialize child state machine
-                        AOT_DEBUG("Creating child state machine: {{ invoke_info.child_name }} for invoke {{ invoke_info.invoke_id }}");
+#if SCE_GENERATED_DEBUG_LOG
+                        SCE_LOG_DEBUG("Creating child state machine: {{ invoke_info.child_name }} for invoke {{ invoke_info.invoke_id }}");
+#endif
 
                         // W3C SCXML 6.5: Generate child session ID for finalize origin matching
                         // Format: "parentSessionId.invokeId" (e.g., "session123._invoke_0")
@@ -497,7 +515,9 @@
                         // activeInvokes_ already registered above BEFORE initialize()
                         // This ensures child events during initialize() can use autoforward
 
-                        AOT_DEBUG("Child state machine {{ invoke_info.invoke_id }} initialized and running");
+#if SCE_GENERATED_DEBUG_LOG
+                        SCE_LOG_DEBUG("Child state machine {{ invoke_info.invoke_id }} initialized and running");
+#endif
                         return;  // Found and executed the invoke
                     }
                     {% endfor %}
@@ -555,7 +575,9 @@
                             // even though `ScriptResult` is a non-template type
                             // (`sce/include/scripting/ScriptResult.h:61` `template <typename T>
                             // T getValue() const`). Older gcc accepted the bare form silently.
-                            AOT_DEBUG("Hybrid invoke: srcexpr evaluated to {}", pathResult.template getValue<std::string>());
+#if SCE_GENERATED_DEBUG_LOG
+                            SCE_LOG_DEBUG("Hybrid invoke: srcexpr evaluated to {}", pathResult.template getValue<std::string>());
+#endif
 {% if invoke_info.candidates %}
                             // §scxml-6.4 + SCE_ACCEPTED_SUBSET.md §2.13: the
                             // document this invoke declared as candidates are
@@ -581,7 +603,9 @@
 {% endif %}
                                 return;
                             }
-                            AOT_DEBUG("Hybrid invoke: contentexpr evaluated successfully");
+#if SCE_GENERATED_DEBUG_LOG
+                            SCE_LOG_DEBUG("Hybrid invoke: contentexpr evaluated successfully");
+#endif
                         }
                         {% endif %}
 {% if invoke_info.candidates %}
@@ -984,7 +1008,9 @@
             }
         );
 
-        AOT_DEBUG("All pending invokes executed");
+#if SCE_GENERATED_DEBUG_LOG
+        SCE_LOG_DEBUG("All pending invokes executed");
+#endif
     }
 {% endif %}
 
@@ -1249,8 +1275,10 @@
                 __sce_addressed = (it != activeInvokes_.end() && it->second.sessionId == childSessionId);
             }
             if (__sce_addressed && child_{{ invoke_info.field_suffix }}_) {
-                AOT_DEBUG("AOT C.1 addressed send: delivering '{}' to child session '{}'",
+#if SCE_GENERATED_DEBUG_LOG
+                SCE_LOG_DEBUG("AOT C.1 addressed send: delivering '{}' to child session '{}'",
                           addressed.name, childSessionId);
+#endif
                 child_{{ invoke_info.field_suffix }}_->raiseExternal(addressed);
                 return true;
             }
@@ -1316,13 +1344,17 @@
                 auto it = activeInvokes_.find("{{ invoke_info.invoke_id }}");
                 __sce_autoforward_active =
                     (it != activeInvokes_.end() && it->second.autoforward);
-                AOT_DEBUG("AOT autoforward check: invokeId='{{ invoke_info.invoke_id }}', found={}, autoforward={}, childPtr={}",
+#if SCE_GENERATED_DEBUG_LOG
+                SCE_LOG_DEBUG("AOT autoforward check: invokeId='{{ invoke_info.invoke_id }}', found={}, autoforward={}, childPtr={}",
                           (it != activeInvokes_.end()),
                           __sce_autoforward_active,
                           (child_{{ invoke_info.field_suffix }}_ != nullptr));
+#endif
             }
             if (__sce_autoforward_active && child_{{ invoke_info.field_suffix }}_) {
-                AOT_DEBUG("AOT autoforward: Forwarding event '{}' to child {{ invoke_info.invoke_id }}", forwarded.name);
+#if SCE_GENERATED_DEBUG_LOG
+                SCE_LOG_DEBUG("AOT autoforward: Forwarding event '{}' to child {{ invoke_info.invoke_id }}", forwarded.name);
+#endif
                 // W3C SCXML 6.4.1: Forward the whole event to the child. The
                 // child resolves the name against its own Event enum and
                 // degrades gracefully when it declares no such event.
@@ -1394,7 +1426,9 @@
             }
         }
         if (!__sce_matched_invoke_id.empty()) {
-            AOT_DEBUG("AOT finalize: Executing finalize for invoke '{}' before processing event", __sce_matched_invoke_id);
+#if SCE_GENERATED_DEBUG_LOG
+            SCE_LOG_DEBUG("AOT finalize: Executing finalize for invoke '{}' before processing event", __sce_matched_invoke_id);
+#endif
 
 {% if model.needs_script_engine %}
             // W3C SCXML 6.5: Use FinalizeHelper (ARCHITECTURE.md Zero Duplication)
@@ -1468,13 +1502,17 @@
                          const std::string& childEndpoint) {
         auto it = activeInvokes_.find(invokeId);
         if (it == activeInvokes_.end()) {
-            AOT_DEBUG("AOT onInvokeStarted: no active invoke matching subject='{}' — drop", invokeId);
+#if SCE_GENERATED_DEBUG_LOG
+            SCE_LOG_DEBUG("AOT onInvokeStarted: no active invoke matching subject='{}' — drop", invokeId);
+#endif
             return;
         }
         it->second.sessionId = childSessionId;
         it->second.endpoint = childEndpoint;
-        AOT_DEBUG("AOT onInvokeStarted: bound invoke='{}' to child sessionId='{}' at '{}'", invokeId, childSessionId,
+#if SCE_GENERATED_DEBUG_LOG
+        SCE_LOG_DEBUG("AOT onInvokeStarted: bound invoke='{}' to child sessionId='{}' at '{}'", invokeId, childSessionId,
                   childEndpoint);
+#endif
     }
 
     // SCE_MESH.md §9.6.3 + docs/adr/0090: the Mesh session endpoint a remote
@@ -1536,11 +1574,15 @@
             // invoking state calls `activeInvokes_.erase` exactly once.
             // Erasing here would race the still-pending ChildEvent and skip
             // its `<finalize>`, silently breaking W3C SCXML 6.5 ordering.
-            AOT_DEBUG("AOT onInvokeDone: raised done.invoke for '{}'", subject);
+#if SCE_GENERATED_DEBUG_LOG
+            SCE_LOG_DEBUG("AOT onInvokeDone: raised done.invoke for '{}'", subject);
+#endif
             return;
         }
         {% endfor %}
-        AOT_DEBUG("AOT onInvokeDone: no remote invoke matching subject='{}' — drop", subject);
+#if SCE_GENERATED_DEBUG_LOG
+        SCE_LOG_DEBUG("AOT onInvokeDone: no remote invoke matching subject='{}' — drop", subject);
+#endif
     }
 
     // SCE_MESH.md §16.7 row 5 sub-atomic C — §9.6 scxml-invoke peer-down
@@ -1589,9 +1631,11 @@
         }
         auto event_opt = getEventFromName("error.communication");
         if (!event_opt) {
-            AOT_DEBUG("AOT failScxmlRemoteInvokesForPeer: Policy has no "
+#if SCE_GENERATED_DEBUG_LOG
+            SCE_LOG_DEBUG("AOT failScxmlRemoteInvokesForPeer: Policy has no "
                       "Event::Error_communication mapping — silent drop of "
                       "{} entries (peer='{}')", erased_invoke_ids.size(), peer);
+#endif
             return;
         }
         for (const auto& iid : erased_invoke_ids) {
@@ -1604,9 +1648,11 @@
             meta.event = *event_opt;
             meta.data = std::string(json_bytes.begin(), json_bytes.end());
             engine.raiseExternal(std::move(meta));
-            AOT_DEBUG("AOT failScxmlRemoteInvokesForPeer: raised "
+#if SCE_GENERATED_DEBUG_LOG
+            SCE_LOG_DEBUG("AOT failScxmlRemoteInvokesForPeer: raised "
                       "error.communication invokeChildLost for invoke='{}' target='{}'",
                       iid, peer);
+#endif
         }
     }
 {% endif %}

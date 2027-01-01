@@ -215,7 +215,9 @@
                 SCE_LOG_ERROR("AOT initializeDataModel: {}", errorMsg);
                 engine.raise(Engine::EventWithMetadata::platformError(Event::Error_execution, ::SCE::Common::ErrorReason::ExpressionFailed, errorMsg));
             }
-            AOT_DEBUG("AOT initializeDataModel: Initialized function variable '{{ var.id }}'");
+#if SCE_GENERATED_DEBUG_LOG
+            SCE_LOG_DEBUG("AOT initializeDataModel: Initialized function variable '{{ var.id }}'");
+#endif
 {% else %}
             // W3C SCXML 5.2/5.3: Use initializeVariableFromExpr for expr attribute
             // Test 277: expr evaluation failure must raise error.execution (no fallback)
@@ -291,7 +293,9 @@
             [this](const std::string& stateId) { return this->isStateActive(stateId); },
             sessionId_.value()
         );
-        AOT_DEBUG("AOT initializeDataModel: Registered state query callback for In() predicate");
+#if SCE_GENERATED_DEBUG_LOG
+        SCE_LOG_DEBUG("AOT initializeDataModel: Registered state query callback for In() predicate");
+#endif
 {% endif %}
 
         return std::nullopt;

@@ -31,7 +31,9 @@
     template <typename Engine>
     std::optional<bool> evaluateGuardRaising(::SCE::IScriptEngine& jsEngine, const std::string& sessionId,
                                              const ::SCE::ScriptSource& guardExpr, Engine& engine) const {
-        AOT_DEBUG("AOT safeEvaluateGuard: Evaluating guard: '{}'", guardExpr.source());
+#if SCE_GENERATED_DEBUG_LOG
+        SCE_LOG_DEBUG("AOT safeEvaluateGuard: Evaluating guard: '{}'", guardExpr.source());
+#endif
         auto result = ::SCE::GuardHelper::evaluateGuard(jsEngine, sessionId, guardExpr);
 
         if (!result.has_value()) {
@@ -41,7 +43,9 @@
             return std::nullopt;
         }
 
-        AOT_DEBUG("AOT safeEvaluateGuard: Guard '{}' evaluated to: {}", guardExpr.source(), *result);
+#if SCE_GENERATED_DEBUG_LOG
+        SCE_LOG_DEBUG("AOT safeEvaluateGuard: Guard '{}' evaluated to: {}", guardExpr.source(), *result);
+#endif
         return *result;
     }
 
@@ -247,8 +251,10 @@ public:
         // differently.
         const std::string originAddress = ::SCE::Core::originAddressOf(origin);
         const std::string originProcessor = ::SCE::Core::originProcessorOf(origin);
-        AOT_DEBUG("AOT setCurrentEventInScriptEngine: name='{}', data='{}', type='{}', sendId='{}', origin='{}', originType='{}', invokeId='{}'",
+#if SCE_GENERATED_DEBUG_LOG
+        SCE_LOG_DEBUG("AOT setCurrentEventInScriptEngine: name='{}', data='{}', type='{}', sendId='{}', origin='{}', originType='{}', invokeId='{}'",
                   eventName, eventData, actualType, sendId, originAddress, originProcessor, invokeId);
+#endif
         // W3C SCXML 5.5: Use Event object when typed data available (engine-agnostic ScriptValue pipeline)
         if (typedData.has_value()) {
             auto event = std::make_shared<::SCE::Event>(eventName, actualType);

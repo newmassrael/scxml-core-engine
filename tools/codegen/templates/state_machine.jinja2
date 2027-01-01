@@ -412,12 +412,12 @@
 {% endfor %}
 {% endif %}
 
-// Conditional debug logging for generated code
-#ifndef NDEBUG
-    #define AOT_DEBUG(...)  SCE_LOG_DEBUG(__VA_ARGS__)
+// The generated code's debug log is compiled in a debug build alone, and each
+// site is a statement under this switch (docs/adr/0256).
+#ifdef NDEBUG
+#define SCE_GENERATED_DEBUG_LOG 0
 #else
-    // Debug logging disabled in release builds
-    #define AOT_DEBUG(...)
+#define SCE_GENERATED_DEBUG_LOG 1
 #endif
 
 {# ═══ Named Context: precompute template parameter/argument lists ═══ #}
@@ -1276,11 +1276,11 @@ struct {{ model.name }}Policy {
     {{ model.name }}Policy() = default;
 
     // The run store, as the engine hands it to its procedures.
-    EngineRun& engineRun() noexcept {
+    EngineRun& engineRun() & noexcept {
         return engineRun_;
     }
 
-    const EngineRun& engineRun() const noexcept {
+    const EngineRun& engineRun() const& noexcept {
         return engineRun_;
     }
 
@@ -1465,7 +1465,7 @@ struct {{ model.name }}Policy {
     // for a child of the <scxml> element.
     [[nodiscard]] static std::optional<State> getParent(State state) noexcept {
         const sce_state_id_t parent = sce_tables_parent(&ENGINE_TABLES, static_cast<sce_state_id_t>(state));
-        if (parent == SCE_ENGINE_ABSENT) {
+        if (static_cast<std::uint32_t>(parent) == SCE_ENGINE_ABSENT_VALUE) {
             return std::nullopt;
         }
         return static_cast<State>(parent);
@@ -1808,7 +1808,9 @@ public:
     ::SCE::Mesh::ParallelCompletionTracker tracker_{{ _pid }}_ {
         {{ model.parallel_regions[_pid] | length }},
         [this]() {
-            AOT_DEBUG("§16.5 tracker fired for <parallel id=\"{{ _pid }}\">, raising done.state.{{ _pid }}");
+#if SCE_GENERATED_DEBUG_LOG
+            SCE_LOG_DEBUG("§16.5 tracker fired for <parallel id=\"{{ _pid }}\">, raising done.state.{{ _pid }}");
+#endif
             this->raise(EventWithMetadata(PolicyType::Event::Done_state_{{ _pid }}));
         }
 {% if _pid in model.partition_barrier_timeouts %}

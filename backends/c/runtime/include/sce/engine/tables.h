@@ -77,7 +77,13 @@ typedef uint16_t sce_event_id_t;
 /** The bits of a field that hold an id. */
 #define SCE_ENGINE_ID_BITS SCE_ENGINE_CAST(uint16_t, 0x3FFFu)
 /** The id a field or an answer holds where a state, a history or a transition is absent. */
-#define SCE_ENGINE_ABSENT SCE_ENGINE_CAST(uint16_t, 0x3FFFu)
+#define SCE_ENGINE_ABSENT SCE_ENGINE_CAST(uint16_t, SCE_ENGINE_ABSENT_VALUE)
+/**
+ * The number `SCE_ENGINE_ABSENT` is, not narrowed: what a row macro is handed
+ * and what a wider value is compared with, so an id that is already narrow is
+ * never widened again (docs/adr/0256).
+ */
+#define SCE_ENGINE_ABSENT_VALUE 0x3FFFu
 /** The most ids a table holds: every id is below `SCE_ENGINE_ABSENT`. */
 #define SCE_ENGINE_MAX_IDS 0x3FFFu
 

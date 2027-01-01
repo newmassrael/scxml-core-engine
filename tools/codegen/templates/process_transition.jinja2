@@ -62,7 +62,9 @@ public:
             pendingEventType_ =
                 ::SCE::EventTypeHelper::classifyEventType(pendingEventName_, engine.isCurrentEventExternal());
 {% endif %}
-            AOT_DEBUG("AOT bindCurrentEvent: pendingEventName='{}', pendingEventType='{}'", pendingEventName_, pendingEventType_);
+#if SCE_GENERATED_DEBUG_LOG
+            SCE_LOG_DEBUG("AOT bindCurrentEvent: pendingEventName='{}', pendingEventType='{}'", pendingEventName_, pendingEventType_);
+#endif
         }
 {%- endif %}
 {%- if model.needs_script_engine and (model.needs_event_name or model.needs_event_data or model.needs_event_origin) %}
@@ -180,7 +182,9 @@ public:
                 {{ sce_map.source_marker(trans.source_location, "cpp", stmt_level=true, symbol_state=trans.symbol_state_path, symbol_artifact=trans.symbol_artifact) | trim }}
 {% endif %}
                 {
-                    AOT_DEBUG("AOT executeTransitionActions: {{ state_id }} transition {{ trans.transition_index }}");
+#if SCE_GENERATED_DEBUG_LOG
+                    SCE_LOG_DEBUG("AOT executeTransitionActions: {{ state_id }} transition {{ trans.transition_index }}");
+#endif
 {% if model.needs_script_engine %}
                     this->assertScriptSession();
                     [[maybe_unused]] auto& scriptEngine = getScriptEngine();

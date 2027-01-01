@@ -59,7 +59,9 @@
 {{ indent }}            PendingInvoke{generatedInvokeId, State::{{ state_id | capitalize }}, "{{ inv.invoke_id }}"});
 {{ indent }}    }
 {% endif %}
-{{ indent }}    AOT_DEBUG("Deferred {{ kind }} invoke: {} in state {{ state_id }}", generatedInvokeId);
+#if SCE_GENERATED_DEBUG_LOG
+{{ indent }}    SCE_LOG_DEBUG("Deferred {{ kind }} invoke: {} in state {{ state_id }}", generatedInvokeId);
+#endif
 {{ indent }}}
 {% endmacro %}
 
@@ -91,7 +93,9 @@
 {% macro child_completion_callback(inv, slot, model, indent) %}
 {% if inv.use_specific_event or 'done.invoke' in model.events %}
 {{ indent }}{{ slot }}->setCompletionCallback([this]() {
-{{ indent }}    AOT_DEBUG("Child state machine {{ inv.invoke_id }} completed, sending done.invoke");
+#if SCE_GENERATED_DEBUG_LOG
+{{ indent }}    SCE_LOG_DEBUG("Child state machine {{ inv.invoke_id }} completed, sending done.invoke");
+#endif
 {{ indent }}    // Mark as completed (test 236).
 {{ indent }}    pendingDoneInvoke_{{ inv.invoke_id }}_ = true;
 {{ indent }}    // typedData is forwarded in-process to skip the JSON round-trip; the mesh
