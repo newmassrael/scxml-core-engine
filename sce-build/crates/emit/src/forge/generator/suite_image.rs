@@ -11,15 +11,20 @@ use super::test_tables::{
     configuration_rows, declared_type, execute_rows, map_param_rows, refused, suite_features,
     test_case_configuration, trace_records,
 };
-use super::test_template_walk::{hex_octets, log_type_name};
+use super::test_template_walk::{
+    hex_octets, log_type_name, Held, Op, Position, TemplateFunction, TemplateSpelling,
+    TemplateWalk, Use,
+};
 use super::*;
-use crate::forge::value_type::{TypeOf, TypeScope, ValueType};
+use crate::forge::expr::program_tree::{Class, Instr};
+use crate::forge::value_type::{ScopedRecord, ScopedUnion, TypeOf, TypeScope, ValueType};
 use crate::generator::Language;
 use crate::suite_image::tables::{
     ImageComponentType, ImageConfiguration, ImageEndpoint, ImageExecute, ImageFeature, ImageGiven,
     ImageMapParameter, ImageMessage, ImageModuleParameter, ImageSelection, ImageSuiteTable,
     ImageSystemPort, ImageTestCase,
 };
+use crate::suite_image::template::{Comparison, ImageTemplate, Matcher};
 use crate::suite_image::types::{ImageValue, TypeTable};
 use crate::suite_image::ImageError;
 
@@ -68,6 +73,346 @@ fn refused_for<'a>(
     at: Option<&'a crate::forge::error::SourceLocation>,
 ) -> impl Fn(ImageError) -> ForgeError + 'a {
     move |error| refused(kind, name, at, error)
+}
+
+/// A position of a matcher, as the image spells it: the instruction that reads
+/// it, written as the program's instructions are.
+#[derive(Clone)]
+struct ImageAt(Instr);
+
+/// The image's spelling of what the shared walk of a template's matchers
+/// decides ([`TemplateSpelling`]): a position, a literal, a parameter and a
+/// part of a value as the text of an instruction, which [`matcher_of`] reads
+/// back.
+struct ImageSpelling<'a> {
+    /// The name of each referenced template's unit, by the alias it is
+    /// imported as.
+    unit_of: &'a dyn Fn(&str) -> Option<String>,
+}
+
+impl ImageSpelling<'_> {
+    /// The unit of the referenced template `import`; the alias where none is
+    /// known, which the image's own check refuses.
+    fn unit(&self, import: &ImportContext) -> String {
+        (self.unit_of)(&import.alias).unwrap_or_else(|| import.alias.clone())
+    }
+}
+
+/// The instruction an integer of the type of `at` holds.
+fn class_of(ty: &ValueType) -> Option<Class> {
+    match ty {
+        TypeOf::Scalar(scalar) => scalar.int_bit_width().and_then(|bits| {
+            u8::try_from(bits).ok().map(|bits| Class::Int {
+                signed: scalar.is_signed(),
+                bits,
+            })
+        }),
+        _ => None,
+    }
+}
+
+impl TemplateSpelling for ImageSpelling<'_> {
+    type At = ImageAt;
+
+    fn language(&self) -> Language {
+        Language::Cpp
+    }
+
+    fn root(&self) -> ImageAt {
+        ImageAt(Instr::Subject)
+    }
+
+    /// An optional value is the value itself where it is present.
+    fn present(&self, at: &ImageAt) -> ImageAt {
+        at.clone()
+    }
+
+    fn element(&self, at: &ImageAt, index: usize) -> ImageAt {
+        let class = Class::Int {
+            signed: false,
+            bits: 64,
+        };
+        ImageAt(Instr::Index(
+            Box::new(at.0.clone()),
+            Box::new(Instr::Int(class, index as i128)),
+        ))
+    }
+
+    fn field(&self, at: &ImageAt, _record: &ScopedRecord, id: &str, _ty: &ValueType) -> ImageAt {
+        ImageAt(Instr::Member(Box::new(at.0.clone()), id.to_string()))
+    }
+
+    fn case(&self, at: &ImageAt, _union: &ScopedUnion, _variant: &str) -> Result<ImageAt, String> {
+        Ok(ImageAt(Instr::Member(
+            Box::new(at.0.clone()),
+            "value".to_string(),
+        )))
+    }
+
+    fn parameter(
+        &self,
+        name: &str,
+        _ty: &ValueType,
+        _at: &Position<'_, ImageAt>,
+        _purpose: Use,
+    ) -> String {
+        Instr::Parameter(name.to_string()).to_string()
+    }
+
+    fn literal(
+        &self,
+        text: &str,
+        at: &Position<'_, ImageAt>,
+        _purpose: Use,
+    ) -> Result<String, String> {
+        let refused = || format!("'{text}' is no literal of {}", at.ty);
+        let instr = match &at.ty {
+            TypeOf::Scalar(SceType::Bool) => match text.trim() {
+                "true" => Instr::Bool(true),
+                "false" => Instr::Bool(false),
+                _ => return Err(refused()),
+            },
+            // A variant is the number it stands for, at its enum's width.
+            TypeOf::Scalar(SceType::Enum(reference)) => {
+                let declared = at.scope.enums.get(&reference.alias).ok_or_else(refused)?;
+                let value = declared
+                    .variants
+                    .iter()
+                    .find(|variant| variant.name == text.trim())
+                    .ok_or_else(refused)?
+                    .value;
+                let class =
+                    class_of(&TypeOf::Scalar(declared.underlying.clone())).ok_or_else(refused)?;
+                Instr::Int(class, value)
+            }
+            TypeOf::Scalar(_) => {
+                let class = class_of(&at.ty).ok_or_else(refused)?;
+                let value =
+                    crate::forge::test_profile::decimal_integer(text).ok_or_else(refused)?;
+                Instr::Int(class, value)
+            }
+            TypeOf::Text { .. } | TypeOf::Regexp { .. } => Instr::Text(text.to_string()),
+            TypeOf::Bytes { .. } => Instr::Bytes(
+                hex_octets(text)
+                    .ok_or_else(refused)?
+                    .iter()
+                    .map(|pair| u8::from_str_radix(pair, 16).map_err(|_| refused()))
+                    .collect::<Result<Vec<u8>, String>>()?,
+            ),
+            TypeOf::Optional { .. }
+            | TypeOf::Record { .. }
+            | TypeOf::Union { .. }
+            | TypeOf::List { .. }
+            | TypeOf::Map { .. }
+            | TypeOf::Set { .. }
+            | TypeOf::Decimal(_)
+            | TypeOf::Param { .. }
+            | TypeOf::JsonObject(_)
+            | TypeOf::Inductive { .. } => return Err(refused()),
+        };
+        Ok(instr.to_string())
+    }
+
+    fn call(
+        &self,
+        import: &ImportContext,
+        _function: TemplateFunction,
+        first: Option<&ImageAt>,
+        args: &[String],
+    ) -> String {
+        let args = first
+            .map(|at| at.0.clone())
+            .into_iter()
+            .chain(args.iter().map(|arg| Instr::Parameter(arg.clone())))
+            .collect();
+        Instr::Apply(self.unit(import), args).to_string()
+    }
+
+    fn replaced(
+        &self,
+        name: &str,
+        _ty: &ValueType,
+        _at: &Position<'_, ImageAt>,
+        index: u32,
+        octets: &[String],
+        _purpose: Use,
+    ) -> String {
+        let octets = octets
+            .iter()
+            .filter_map(|pair| u8::from_str_radix(pair, 16).ok())
+            .collect();
+        Instr::Replaced {
+            source: Box::new(Instr::Parameter(name.to_string())),
+            index,
+            octets,
+        }
+        .to_string()
+    }
+
+    fn absent(&self, _at: &Position<'_, ImageAt>) -> String {
+        Instr::Null.to_string()
+    }
+
+    fn present_value(&self, _at: &Position<'_, ImageAt>, value: String) -> String {
+        value
+    }
+
+    fn record_value(
+        &self,
+        _at: &Position<'_, ImageAt>,
+        _record: &ScopedRecord,
+        fields: Vec<(String, String)>,
+    ) -> String {
+        let fields: String = fields
+            .into_iter()
+            .map(|(id, value)| {
+                format!(
+                    " ({} {value})",
+                    crate::forge::expr::program_tree::quoted_text(&id)
+                )
+            })
+            .collect();
+        format!("(record{fields})")
+    }
+
+    fn list_value(&self, _at: &Position<'_, ImageAt>, elements: Vec<String>) -> String {
+        let elements: String = elements.iter().map(|e| format!(" {e}")).collect();
+        format!("(list{elements})")
+    }
+
+    fn case_value(
+        &self,
+        _at: &Position<'_, ImageAt>,
+        _union: &ScopedUnion,
+        variant: &str,
+        record: Option<String>,
+    ) -> Result<String, String> {
+        let record = record.map(|r| format!(" {r}")).unwrap_or_default();
+        Ok(format!(
+            "(variant {}{record})",
+            crate::forge::expr::program_tree::quoted_text(variant)
+        ))
+    }
+}
+
+/// The image's matcher of the tests `held`; the `Err` is what it could not
+/// read.
+fn matcher_of(held: &Held<'_, ImageAt>) -> Result<Matcher, String> {
+    let read = |text: &str| {
+        Instr::parse(text).ok_or_else(|| format!("'{text}' is no instruction of a suite image"))
+    };
+    let parts = |parts: &[Held<'_, ImageAt>]| {
+        parts
+            .iter()
+            .map(matcher_of)
+            .collect::<Result<Vec<_>, String>>()
+    };
+    let comparison = |op: Op| match op {
+        Op::Eq => Comparison::Equal,
+        Op::Ge => Comparison::AtLeast,
+        Op::Le => Comparison::AtMost,
+    };
+    Ok(match held {
+        Held::True => Matcher::True,
+        Held::Compare { at, op, rhs } => Matcher::Compare {
+            at: at.at.0.clone(),
+            comparison: comparison(*op),
+            with: read(rhs)?,
+        },
+        Held::Count { at, op, n } => Matcher::Count {
+            at: at.at.0.clone(),
+            comparison: comparison(*op),
+            count: *n,
+            characters: matches!(at.ty, TypeOf::Text { .. } | TypeOf::Regexp { .. }),
+        },
+        Held::Call(call) => match read(call)? {
+            Instr::Apply(unit, mut args) if !args.is_empty() => {
+                let at = args.remove(0);
+                Matcher::Template { unit, at, args }
+            }
+            _ => return Err(format!("'{call}' is no reference to a template")),
+        },
+        Held::Absent(at) => Matcher::Absent(at.at.0.clone()),
+        Held::Present { at, then, .. } => {
+            Matcher::Present(at.at.0.clone(), Box::new(matcher_of(then)?))
+        }
+        Held::AbsentOr { at, then, .. } => {
+            Matcher::AbsentOr(at.at.0.clone(), Box::new(matcher_of(then)?))
+        }
+        Held::Case {
+            at,
+            variant,
+            record,
+            ..
+        } => Matcher::Case {
+            at: at.at.0.clone(),
+            variant: variant.clone(),
+            record: record
+                .as_ref()
+                .map(|(_, then)| matcher_of(then).map(Box::new))
+                .transpose()?,
+        },
+        Held::All(held) => Matcher::All(parts(held)?),
+        Held::Any(held) => Matcher::Any(parts(held)?),
+        Held::Not(part) => Matcher::Not(Box::new(matcher_of(part)?)),
+    })
+}
+
+/// The image's form of the test template `m`, named `name` as its unit is,
+/// whose imports are `imports`; `unit_of` answers the unit of a referenced
+/// template by the alias it is imported as.
+pub(crate) fn image_template(
+    m: &TestTemplateModel,
+    name: &str,
+    imports: &[ImportContext],
+    unit_of: &dyn Fn(&str) -> Option<String>,
+    types: &mut TypeTable,
+) -> Result<ImageTemplate, ForgeError> {
+    let scope = crate::forge::import_context::import_type_scope(imports);
+    let spelling = ImageSpelling { unit_of };
+    let walk = TemplateWalk {
+        template: m,
+        imports,
+        spelling: &spelling,
+    };
+    walk.refuse_codec_messages(Language::Cpp)?;
+    walk.refuse_unlowered_unions(&scope)?;
+    let refused_here = |error: ImageError| {
+        refused_for(ForgeKind::TestTemplate, &m.name, m.source_location.as_ref())(error)
+    };
+    let ty = types
+        .intern(&m.template_type, &scope)
+        .map_err(refused_here)?;
+    let parameters = m
+        .parameters
+        .iter()
+        .map(|p| {
+            Ok((
+                p.id.clone(),
+                types
+                    .intern(&p.parameter_type, &scope)
+                    .map_err(refused_here)?,
+            ))
+        })
+        .collect::<Result<Vec<_>, ForgeError>>()?;
+    let root = walk.root(&scope);
+    let matcher = matcher_of(&walk.matches(&m.matcher, &root)?).map_err(|why| walk.refused(why))?;
+    let value =
+        if walk.specific() {
+            let text = walk.value(&m.matcher, &root)?;
+            Some(Instr::parse(&text).ok_or_else(|| {
+                walk.refused(format!("'{text}' is no instruction of a suite image"))
+            })?)
+        } else {
+            None
+        };
+    Ok(ImageTemplate {
+        name: name.to_string(),
+        ty,
+        parameters,
+        matcher,
+        value,
+    })
 }
 
 /// The tables of the test configuration `m`, whose imports are `imports`.

@@ -19,10 +19,12 @@ use crate::document_tables::{DocumentTables, StateKind, TablesError, TargetRef};
 use crate::microstep_bounds::MicrostepBounds;
 use crate::model::SCXMLModel;
 use program::{ImageProgram, StateProgram, TransitionProgram};
+use template::ImageTemplate;
 
 mod codec;
 pub mod program;
 pub mod tables;
+pub mod template;
 pub mod types;
 
 use tables::{ImageConfiguration, ImageSuiteTable, ImageTestCase};
@@ -164,6 +166,8 @@ pub struct SuiteImage {
     pub test_cases: Vec<ImageTestCase>,
     /// The suite, where the image is of one.
     pub suite: Option<ImageSuiteTable>,
+    /// The templates the components send and receive by, each by its name.
+    pub templates: Vec<ImageTemplate>,
 }
 
 fn narrow(number: usize, what: &'static str) -> Result<u16, ImageError> {

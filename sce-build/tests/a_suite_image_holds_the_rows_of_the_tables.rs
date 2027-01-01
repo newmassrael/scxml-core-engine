@@ -12,6 +12,7 @@ use sce_build::forge::expr::program_tree::{Class, Instr, Stmt, TimerStart};
 use sce_build::generator::Language;
 use sce_build::model::SCXMLModel;
 use sce_build::suite_image::program::Content;
+use sce_build::suite_image::template::Matcher;
 use sce_build::suite_image::{
     ImageComponent, ImageError, Provenance, SuiteImage, ABSENT, SECOND_BIT, SUITE_IMAGE_STATUS,
     TARGET_NONE, TOP_BIT,
@@ -80,6 +81,7 @@ fn image_of(found: &[(String, SCXMLModel)]) -> SuiteImage {
         types: Vec::new(),
         configurations: Vec::new(),
         test_cases: Vec::new(),
+        templates: Vec::new(),
         suite: None,
         components: found
             .iter()
@@ -392,6 +394,123 @@ fn a_component_runs_what_its_document_says() {
         })
         .collect();
     assert_eq!(verdicts, [Verdict::Fail, Verdict::Pass]);
+}
+
+/// The templates job_tester sends and receives by are in the image: a matcher
+/// for each, and a value for the specific ones.
+#[test]
+fn a_template_matches_what_its_document_says() {
+    let image = compiled(&profile_dir().join("job_suite.scxml")).expect("image");
+    let template = |name: &str| {
+        image
+            .templates
+            .iter()
+            .find(|template| template.name == name)
+            .unwrap_or_else(|| panic!("the template {name}"))
+    };
+    let report = template("job_report");
+    assert!(report.value.is_some(), "a specific template");
+
+    let every = template("every_matcher");
+    assert_eq!(every.value, None);
+    assert_eq!(every.parameters.len(), 1);
+    let Matcher::All(fields) = &every.matcher else {
+        panic!("a record is matched field by field: {:?}", every.matcher);
+    };
+    assert_eq!(fields.len(), 6, "a matcher for each field");
+    // `any-value` with `ifpresent` and a length holds where `note` is absent.
+    assert!(
+        matches!(&fields[1], Matcher::Any(parts) if matches!(parts[0], Matcher::Absent(_))),
+        "{:?}",
+        fields[1]
+    );
+    assert!(matches!(&fields[4], Matcher::Absent(_)), "{:?}", fields[4]);
+    assert!(
+        fields
+            .iter()
+            .any(|f| matches!(f, Matcher::Template { unit, .. } if unit == "elapsed_at_most")),
+        "{fields:?}"
+    );
+    assert!(image
+        .templates
+        .iter()
+        .any(|template| template.name == "elapsed_at_most"));
+
+    // The image that holds them reads back.
+    let bytes = image.to_bytes().expect("bytes");
+    assert_eq!(SuiteImage::from_bytes(&bytes).expect("read"), image);
+}
+
+/// The files of the profile's test components C++ lowers.
+fn component_files() -> Vec<PathBuf> {
+    fn walk(dir: &Path, found: &mut Vec<PathBuf>) {
+        let mut entries: Vec<PathBuf> = std::fs::read_dir(dir)
+            .expect("fixtures")
+            .map(|entry| entry.expect("entry").path())
+            .collect();
+        entries.sort();
+        for path in entries {
+            if path.is_dir() {
+                walk(&path, found);
+            } else if path
+                .extension()
+                .is_some_and(|extension| extension == "scxml")
+                && !path
+                    .file_name()
+                    .expect("name")
+                    .to_string_lossy()
+                    .starts_with("refused_")
+                && std::fs::read_to_string(&path)
+                    .expect("fixture")
+                    .contains("sce:kind=\"test-component\"")
+            {
+                found.push(path);
+            }
+        }
+    }
+    let mut found = Vec::new();
+    walk(&profile_dir(), &mut found);
+    found
+}
+
+/// Every test component of the profile's fixtures the C++ lane generates has a
+/// program, or is refused by name: two read parts of a value a program has no
+/// instruction for yet.
+#[test]
+fn every_test_component_has_a_program_or_a_refusal_by_name() {
+    let mut refused = Vec::new();
+    let mut programs = 0;
+    for path in component_files() {
+        let generated = sce_build::statechart_parser(&[], None)
+            .parse_file(path.to_str().expect("path"))
+            .ok()
+            .is_some_and(|model| {
+                sce_build::test_component::snapshot::lower(&model, Language::Cpp).is_ok()
+            });
+        if !generated {
+            continue;
+        }
+        match sce_build::compile_image_component(&path, &sce_build::ForgeCompileOptions::default())
+        {
+            Ok(_) => programs += 1,
+            Err(refusal) => refused.push(format!("{}: {refusal}", path.display())),
+        }
+    }
+    let expected = [
+        (
+            "line_storer.scxml",
+            "the value redirect of a receive branch",
+        ),
+        (
+            "parts_reader.scxml",
+            "an optional value has no suite image lowering",
+        ),
+    ];
+    assert_eq!(refused.len(), expected.len(), "{refused:#?}");
+    for ((file, why), refusal) in expected.into_iter().zip(&refused) {
+        assert!(refusal.contains(file) && refusal.contains(why), "{refusal}");
+    }
+    assert!(programs >= 10, "only {programs} programs");
 }
 
 /// Two emissions of the same components are the same bytes, and reading an

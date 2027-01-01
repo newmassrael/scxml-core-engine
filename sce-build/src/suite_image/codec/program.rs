@@ -11,6 +11,7 @@ use crate::forge::expr::program_tree::{
 };
 use crate::forge::ring_ops::VOCABULARY;
 use crate::suite_image::program::{Block, Content, ImageProgram, StateProgram, TransitionProgram};
+use crate::suite_image::template::{Comparison, ImageTemplate, Matcher};
 use crate::suite_image::{malformed, ImageError};
 use crate::test_component::snapshot::{SnapshotBranch, TemplateRef};
 use crate::test_component::Verdict;
@@ -188,6 +189,36 @@ impl Writer {
                 self.instr(value)?;
                 self.statements(failed)?;
             }
+            Instr::Subject => self.u8(27),
+            Instr::Parameter(name) => {
+                self.u8(28);
+                self.string(name)?;
+            }
+            Instr::List(elements) => {
+                self.u8(29);
+                self.instrs(elements)?;
+            }
+            Instr::Variant(variant, record) => {
+                self.u8(30);
+                self.string(variant)?;
+                self.optional_instr(record.as_deref())?;
+            }
+            Instr::Apply(unit, args) => {
+                self.u8(31);
+                self.string(unit)?;
+                self.instrs(args)?;
+            }
+            Instr::Replaced {
+                source,
+                index,
+                octets,
+            } => {
+                self.u8(32);
+                self.u32(*index);
+                self.count(octets.len())?;
+                self.out.extend_from_slice(octets);
+                self.instr(source)?;
+            }
         }
         Ok(())
     }
@@ -324,6 +355,102 @@ impl Writer {
                 self.string(ptc)
             }
         }
+    }
+
+    fn matchers(&mut self, matchers: &[Matcher]) -> Result<(), ImageError> {
+        self.list(matchers, |w, matcher| w.matcher(matcher))
+    }
+
+    fn comparison(&mut self, comparison: Comparison) {
+        self.u8(match comparison {
+            Comparison::Equal => 0,
+            Comparison::AtLeast => 1,
+            Comparison::AtMost => 2,
+        });
+    }
+
+    fn matcher(&mut self, matcher: &Matcher) -> Result<(), ImageError> {
+        match matcher {
+            Matcher::True => self.u8(0),
+            Matcher::Compare {
+                at,
+                comparison,
+                with,
+            } => {
+                self.u8(1);
+                self.comparison(*comparison);
+                self.instr(at)?;
+                self.instr(with)?;
+            }
+            Matcher::Count {
+                at,
+                comparison,
+                count,
+                characters,
+            } => {
+                self.u8(2);
+                self.comparison(*comparison);
+                self.u32(*count);
+                self.flag(*characters);
+                self.instr(at)?;
+            }
+            Matcher::Template { unit, at, args } => {
+                self.u8(3);
+                self.string(unit)?;
+                self.instr(at)?;
+                self.instrs(args)?;
+            }
+            Matcher::Absent(at) => {
+                self.u8(4);
+                self.instr(at)?;
+            }
+            Matcher::Present(at, then) => {
+                self.u8(5);
+                self.instr(at)?;
+                self.matcher(then)?;
+            }
+            Matcher::AbsentOr(at, then) => {
+                self.u8(6);
+                self.instr(at)?;
+                self.matcher(then)?;
+            }
+            Matcher::Case {
+                at,
+                variant,
+                record,
+            } => {
+                self.u8(7);
+                self.instr(at)?;
+                self.string(variant)?;
+                self.option(record.as_deref(), |w, then| w.matcher(then))?;
+            }
+            Matcher::All(parts) => {
+                self.u8(8);
+                self.matchers(parts)?;
+            }
+            Matcher::Any(parts) => {
+                self.u8(9);
+                self.matchers(parts)?;
+            }
+            Matcher::Not(part) => {
+                self.u8(10);
+                self.matcher(part)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// One template of the suite.
+    pub(super) fn template_table(&mut self, template: &ImageTemplate) -> Result<(), ImageError> {
+        self.string(&template.name)?;
+        self.u32(template.ty);
+        self.list(&template.parameters, |w, (name, ty)| {
+            w.string(name)?;
+            w.u32(*ty);
+            Ok(())
+        })?;
+        self.matcher(&template.matcher)?;
+        self.optional_instr(template.value.as_ref())
     }
 
     /// One component's program, written after its rows.
@@ -467,6 +594,27 @@ impl Reader<'_> {
                 let value = self.boxed(depth)?;
                 Instr::Guarded(value, self.statements(depth)?)
             }
+            27 => Instr::Subject,
+            28 => Instr::Parameter(self.string()?),
+            29 => Instr::List(self.instrs(depth)?),
+            30 => {
+                let variant = self.string()?;
+                Instr::Variant(variant, self.option(|r| r.boxed(depth))?)
+            }
+            31 => {
+                let unit = self.string()?;
+                Instr::Apply(unit, self.instrs(depth)?)
+            }
+            32 => {
+                let index = self.u32()?;
+                let length = self.u32()? as usize;
+                let octets = self.take(length)?.to_vec();
+                Instr::Replaced {
+                    source: self.boxed(depth)?,
+                    index,
+                    octets,
+                }
+            }
             _ => return Err(malformed("an instruction the set does not hold")),
         })
     }
@@ -571,6 +719,73 @@ impl Reader<'_> {
                 ptc: self.string()?,
             },
             _ => return Err(malformed("a branch of no kind")),
+        })
+    }
+
+    fn comparison(&mut self) -> Result<Comparison, ImageError> {
+        match self.u8()? {
+            0 => Ok(Comparison::Equal),
+            1 => Ok(Comparison::AtLeast),
+            2 => Ok(Comparison::AtMost),
+            _ => Err(malformed("a comparison that is none")),
+        }
+    }
+
+    fn matchers(&mut self, depth: usize) -> Result<Vec<Matcher>, ImageError> {
+        self.list(|r| r.matcher(depth))
+    }
+
+    fn matcher(&mut self, depth: usize) -> Result<Matcher, ImageError> {
+        let depth = Self::below(depth)?;
+        Ok(match self.u8()? {
+            0 => Matcher::True,
+            1 => {
+                let comparison = self.comparison()?;
+                Matcher::Compare {
+                    comparison,
+                    at: self.instr(depth)?,
+                    with: self.instr(depth)?,
+                }
+            }
+            2 => {
+                let comparison = self.comparison()?;
+                let count = self.u32()?;
+                let characters = self.flag()?;
+                Matcher::Count {
+                    at: self.instr(depth)?,
+                    comparison,
+                    count,
+                    characters,
+                }
+            }
+            3 => Matcher::Template {
+                unit: self.string()?,
+                at: self.instr(depth)?,
+                args: self.instrs(depth)?,
+            },
+            4 => Matcher::Absent(self.instr(depth)?),
+            5 => Matcher::Present(self.instr(depth)?, Box::new(self.matcher(depth)?)),
+            6 => Matcher::AbsentOr(self.instr(depth)?, Box::new(self.matcher(depth)?)),
+            7 => Matcher::Case {
+                at: self.instr(depth)?,
+                variant: self.string()?,
+                record: self.option(|r| r.matcher(depth).map(Box::new))?,
+            },
+            8 => Matcher::All(self.matchers(depth)?),
+            9 => Matcher::Any(self.matchers(depth)?),
+            10 => Matcher::Not(Box::new(self.matcher(depth)?)),
+            _ => return Err(malformed("a matcher the set does not hold")),
+        })
+    }
+
+    /// One template of the suite, as [`Writer::template_table`] writes it.
+    pub(super) fn template_table(&mut self) -> Result<ImageTemplate, ImageError> {
+        Ok(ImageTemplate {
+            name: self.string()?,
+            ty: self.u32()?,
+            parameters: self.list(|r| Ok((r.string()?, r.u32()?)))?,
+            matcher: self.matcher(0)?,
+            value: self.option(|r| r.instr(0))?,
         })
     }
 

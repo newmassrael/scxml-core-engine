@@ -103,6 +103,25 @@ pub enum Instr {
     /// A condition that can fail: its value, or `false` once the statements
     /// have run.
     Guarded(Box<Instr>, Vec<Stmt>),
+    /// The value a template's matcher is asked about.
+    Subject,
+    /// A formal parameter of a template.
+    Parameter(String),
+    /// A list of the elements, in order.
+    List(Vec<Instr>),
+    /// A union value of the case named, holding its record or nothing.
+    Variant(String, Option<Box<Instr>>),
+    /// The template `unit` applied to the instructions: the value a specific
+    /// template sends, or, where the first is what is matched, whether it
+    /// matches.
+    Apply(String, Vec<Instr>),
+    /// The byte string `source` with the octets from `index` on replaced by
+    /// `octets`.
+    Replaced {
+        source: Box<Instr>,
+        index: u32,
+        octets: Vec<u8>,
+    },
 }
 
 /// One statement of a program, in its place among the statements of its block.
@@ -561,6 +580,46 @@ impl fmt::Display for Instr {
                 f.write_str(")")
             }
             Self::Payload => f.write_str("(payload)"),
+            Self::Subject => f.write_str("(subject)"),
+            Self::Parameter(name) => {
+                f.write_str("(parameter ")?;
+                quoted(f, name)?;
+                f.write_str(")")
+            }
+            Self::List(elements) => {
+                f.write_str("(list")?;
+                for element in elements {
+                    write!(f, " {element}")?;
+                }
+                f.write_str(")")
+            }
+            Self::Variant(variant, record) => {
+                f.write_str("(variant ")?;
+                quoted(f, variant)?;
+                if let Some(record) = record {
+                    write!(f, " {record}")?;
+                }
+                f.write_str(")")
+            }
+            Self::Apply(unit, args) => {
+                f.write_str("(apply ")?;
+                quoted(f, unit)?;
+                for arg in args {
+                    write!(f, " {arg}")?;
+                }
+                f.write_str(")")
+            }
+            Self::Replaced {
+                source,
+                index,
+                octets,
+            } => {
+                write!(f, "(replaced {index} \"")?;
+                for byte in octets {
+                    write!(f, "{byte:02x}")?;
+                }
+                write!(f, "\" {source})")
+            }
             Self::Member(object, property) => {
                 write!(f, "(member {object} ")?;
                 quoted(f, property)?;
@@ -917,6 +976,18 @@ impl<'t> Reader<'t> {
         Some(read)
     }
 
+    /// The octets a quoted string writes in hex.
+    fn octets(&mut self) -> Option<Vec<u8>> {
+        let hex = self.quoted()?;
+        if !hex.is_ascii() || hex.len() % 2 != 0 {
+            return None;
+        }
+        (0..hex.len())
+            .step_by(2)
+            .map(|i| u8::from_str_radix(&hex[i..i + 2], 16).ok())
+            .collect()
+    }
+
     fn instr(&mut self, depth: usize) -> Option<Instr> {
         if depth > MAX_DEPTH {
             return None;
@@ -934,22 +1005,37 @@ impl<'t> Reader<'t> {
                 Instr::Real(class, self.quoted()?)
             }
             "text" => Instr::Text(self.quoted()?),
-            "bytes" => {
-                let hex = self.quoted()?;
-                if !hex.is_ascii() || hex.len() % 2 != 0 {
-                    return None;
-                }
-                Instr::Bytes(
-                    (0..hex.len())
-                        .step_by(2)
-                        .map(|i| u8::from_str_radix(&hex[i..i + 2], 16).ok())
-                        .collect::<Option<Vec<u8>>>()?,
-                )
-            }
+            "bytes" => Instr::Bytes(self.octets()?),
             "null" => Instr::Null,
             "name" => Instr::Name(self.quoted()?),
             "field" => Instr::Field(self.quoted()?),
             "payload" => Instr::Payload,
+            "subject" => Instr::Subject,
+            "parameter" => Instr::Parameter(self.quoted()?),
+            "list" => Instr::List(self.operands(depth)?),
+            "variant" => {
+                let variant = self.quoted()?;
+                self.skip_space();
+                let record = if self.rest.starts_with(')') {
+                    None
+                } else {
+                    Some(self.boxed(depth)?)
+                };
+                Instr::Variant(variant, record)
+            }
+            "apply" => {
+                let unit = self.quoted()?;
+                Instr::Apply(unit, self.operands(depth)?)
+            }
+            "replaced" => {
+                let index = self.word()?.parse().ok()?;
+                let octets = self.octets()?;
+                Instr::Replaced {
+                    source: self.boxed(depth)?,
+                    index,
+                    octets,
+                }
+            }
             "member" => {
                 let object = self.boxed(depth)?;
                 Instr::Member(object, self.quoted()?)
@@ -1244,6 +1330,21 @@ mod tests {
         ] {
             reads_back(text);
         }
+    }
+
+    /// The instructions only a template writes are read back as written.
+    #[test]
+    fn a_templates_instructions_are_read_back() {
+        let text = concat!(
+            r#"(apply "t" (subject) (parameter "p")) (list) (list (subject) (null))"#,
+            r#" (variant "v") (variant "v" (record ("a" (subject))))"#,
+            r#" (replaced 2 "0aff" (parameter "p"))"#,
+        );
+        let list = format!("(list {text})");
+        let read = Instr::parse(&list).expect("instructions");
+        assert_eq!(read.to_string(), list);
+        assert!(matches!(&read, Instr::List(parts) if parts.len() == 6));
+        assert_eq!(Instr::parse("(replaced 2 \"0a0\" (subject))"), None);
     }
 
     /// Every form a target writes a statement, a guard or a message as is read

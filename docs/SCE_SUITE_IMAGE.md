@@ -34,6 +34,7 @@ section or an order it does not know, and a number that names what is not there.
 | 5 | configurations: a list of configurations |
 | 6 | test cases: a list of test cases |
 | 7 | suite: an optional suite |
+| 8 | templates: a list of templates |
 
 ### A type descriptor
 
@@ -190,13 +191,43 @@ event, list of instructions, the template's arguments).
 
 A reader follows instructions, statements and blocks 256 deep at most.
 
+| Tag | Instruction (template only, beside those above) | Operands |
+|---|---|---|
+| 27 | subject | none: the value a matcher is asked about |
+| 28 | parameter | str: a formal parameter of the template |
+| 29 | list | list of instructions: its elements |
+| 30 | union value | str variant, optional instruction: its record |
+| 31 | apply | str template unit, list of instructions: its value, or, where the first is what is matched, whether it matches |
+| 32 | replaced | `u32` index, `u32` length and that many octets, instruction: the byte string replaced |
+
+### A template
+
+The section of the templates (kind 8) is a list of: str name (its unit's), `u32`
+type, list of (str parameter, `u32` type), matcher, optional instruction (the
+value a specific template sends). A matcher reads the matched value through
+`subject`; a field or a union's case record is `member` of it, an element
+`index`, and an optional value is the value itself where present.
+
+| Tag | Matcher | Operands |
+|---|---|---|
+| 0 | always matches | none |
+| 1 | compare | comparison (0 equal, 1 at least, 2 at most), instruction (the position), instruction |
+| 2 | count | comparison, `u32`, bool (characters of a text, else octets or elements), instruction |
+| 3 | another template | str unit, instruction (the position), list of instructions (the parameters) |
+| 4 | absent | instruction |
+| 5 | present | instruction, matcher |
+| 6 | absent or | instruction, matcher |
+| 7 | case of a union | instruction, str variant, optional matcher (of the case's record) |
+| 8 | all | list of matchers |
+| 9 | any | list of matchers |
+| 10 | not | matcher |
+
 ## What it does not hold yet
 
-The matcher trees and the template values, the codec programs and imported
-algorithm bodies are added by later revisions of docs/adr/0242. A component that
-needs an instruction this version has none for is refused by name.
-`sce_build::compile_suite_image` reads a suite's closure; no command writes an
-image and nothing runs one.
+The codec programs and imported algorithm bodies are added by later revisions of
+docs/adr/0242. A component that needs an instruction this version has none for
+is refused by name. `sce_build::compile_suite_image` reads a suite's closure; no
+command writes an image and nothing runs one.
 
 ## Determinism
 

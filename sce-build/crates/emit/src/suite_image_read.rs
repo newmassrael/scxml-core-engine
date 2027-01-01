@@ -10,7 +10,9 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use crate::forge::error::{ForgeError, GenerateError, Located};
-use crate::forge::generator::suite_image::{image_configuration, image_suite, image_test_case};
+use crate::forge::generator::suite_image::{
+    image_configuration, image_suite, image_template, image_test_case,
+};
 use crate::forge::generator::ImportContext;
 use crate::forge::model::{ForgeDocument, ForgeImport, ForgeKind, ParsedForge};
 use crate::forge::static_lowering::program::ProgramTarget;
@@ -18,6 +20,7 @@ use crate::generator::Language;
 use crate::model::SCXMLModel;
 use crate::suite_image::program::ImageProgram;
 use crate::suite_image::tables::{ImageConfiguration, ImageTestCase};
+use crate::suite_image::template::ImageTemplate;
 use crate::suite_image::types::TypeTable;
 use crate::suite_image::{ImageComponent, Provenance, SuiteImage};
 use crate::ForgeCompileOptions;
@@ -37,6 +40,9 @@ struct Closure<'a> {
     configuration_files: BTreeMap<PathBuf, u32>,
     test_cases: Vec<ImageTestCase>,
     test_case_files: BTreeMap<PathBuf, u32>,
+    templates: Vec<ImageTemplate>,
+    /// Each template's file, by the name its unit has.
+    template_files: BTreeMap<String, PathBuf>,
 }
 
 /// A refusal of `path` for `why`.
@@ -58,6 +64,31 @@ fn program(path: &Path, model: &SCXMLModel) -> Result<ImageProgram, Refused> {
     let lowering = crate::forge::static_lowering::lower(&mut written, &machine, &ProgramTarget)
         .map_err(|e| Located::new(ForgeError::from(e), path.display().to_string(), None, None))?;
     ImageProgram::of(&written, &lowering).map_err(|why| refused(path, why))
+}
+
+/// The rows and program of the test component at `path` as a suite image holds
+/// them: what generation for C++ lowers, and no templates (they are the
+/// suite's). A construct the image has no form for is refused by name.
+pub fn compile_image_component(
+    path: &Path,
+    options: &ForgeCompileOptions,
+) -> Result<ImageComponent, Refused> {
+    read_component(path, options).map(|(component, _)| component)
+}
+
+/// The image form of the component at `path` and the model it was read from,
+/// whose imports name the templates it uses.
+fn read_component(
+    path: &Path,
+    options: &ForgeCompileOptions,
+) -> Result<(ImageComponent, SCXMLModel), Refused> {
+    let mut lowered = None;
+    crate::lower_statechart_component(path, options, &mut lowered)?;
+    let model = lowered.ok_or_else(|| refused(path, "a configuration's component"))?;
+    let mut component =
+        ImageComponent::of(&model.name, &model).map_err(|e| refused(path, e.to_string()))?;
+    component.program = program(path, &model)?;
+    Ok((component, model))
 }
 
 /// The document an import of the document at `path` names, as one file.
@@ -98,12 +129,12 @@ impl Closure<'_> {
         if let Some(&number) = self.component_files.get(path) {
             return Ok(number);
         }
-        let mut lowered = None;
-        crate::lower_statechart_component(path, self.options, &mut lowered)?;
-        let model = lowered.ok_or_else(|| refused(path, "a configuration's component"))?;
-        let mut component =
-            ImageComponent::of(&model.name, &model).map_err(|e| refused(path, e.to_string()))?;
-        component.program = program(path, &model)?;
+        let (component, model) = read_component(path, self.options)?;
+        for import in &model.forge_imports {
+            if import.kind == ForgeKind::TestTemplate {
+                self.template(&imported(path, import))?;
+            }
+        }
         let number = Self::number(self.components.len(), path)?;
         if self
             .component_names
@@ -122,6 +153,50 @@ impl Closure<'_> {
         self.components.push(component);
         self.component_files.insert(path.to_path_buf(), number);
         Ok(number)
+    }
+
+    /// The template at `path`, and those it references first, each once.
+    fn template(&mut self, path: &Path) -> Result<String, Refused> {
+        let name = path
+            .file_stem()
+            .and_then(|stem| stem.to_str())
+            .ok_or_else(|| refused(path, "a template document has no name"))?
+            .to_string();
+        if let Some(held) = self.template_files.get(&name) {
+            return if held == path {
+                Ok(name)
+            } else {
+                Err(refused(
+                    path,
+                    format!(
+                        "two templates of the suite are named '{name}', which their generated \
+                         units could not both be"
+                    ),
+                ))
+            };
+        }
+        self.template_files.insert(name.clone(), path.to_path_buf());
+        let (parsed, imports) = self.read(path)?;
+        let ForgeDocument::TestTemplate(document) = &parsed.document else {
+            return Err(refused(path, "an imported test template"));
+        };
+        let mut units = BTreeMap::new();
+        for import in &parsed.imports {
+            if import.kind == ForgeKind::TestTemplate {
+                let unit = self.template(&imported(path, import))?;
+                units.insert(import.alias.clone(), unit);
+            }
+        }
+        let table = image_template(
+            document,
+            &name,
+            &imports,
+            &|alias| units.get(alias).cloned(),
+            &mut self.types,
+        )
+        .map_err(|e| Located::in_file(e, path.display().to_string()))?;
+        self.templates.push(table);
+        Ok(name)
     }
 
     fn configuration(&mut self, path: &Path) -> Result<u32, Refused> {
@@ -174,8 +249,8 @@ impl Closure<'_> {
 /// fragments resolve, and `provenance` says which generator and which documents
 /// the image is of.
 ///
-/// The image holds each component's tables and behaviour program and no matcher
-/// trees yet (docs/SCE_SUITE_IMAGE.md), so nothing runs it yet.
+/// The image holds no codec program yet (docs/SCE_SUITE_IMAGE.md), and nothing
+/// runs it yet.
 pub fn compile_suite_image(
     suite_path: &Path,
     include_dirs: &[PathBuf],
@@ -193,6 +268,8 @@ pub fn compile_suite_image(
         configuration_files: BTreeMap::new(),
         test_cases: Vec::new(),
         test_case_files: BTreeMap::new(),
+        templates: Vec::new(),
+        template_files: BTreeMap::new(),
     };
     let (parsed, imports) = closure.read(suite_path)?;
     let ForgeDocument::TestSuite(document) = &parsed.document else {
@@ -219,5 +296,6 @@ pub fn compile_suite_image(
         configurations: closure.configurations,
         test_cases: closure.test_cases,
         suite: Some(suite),
+        templates: closure.templates,
     })
 }

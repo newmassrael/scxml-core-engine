@@ -21,9 +21,9 @@ use super::{
     ImageTriggers, Provenance, SuiteImage, MAGIC, SUITE_IMAGE_VERSION,
 };
 
-const SECTION_COUNT: usize = 7;
+const SECTION_COUNT: usize = 8;
 /// The kinds of the sections, in the order they stand in.
-const SECTIONS: [u32; SECTION_COUNT] = [1, 2, 3, 4, 5, 6, 7];
+const SECTIONS: [u32; SECTION_COUNT] = [1, 2, 3, 4, 5, 6, 7, 8];
 const HEADER: usize = MAGIC.len() + 2 + 2 + 4 + SECTION_COUNT * 12;
 /// The deepest selection a reader follows.
 const MAX_SELECTION_DEPTH: usize = 64;
@@ -739,6 +739,8 @@ impl SuiteImage {
         let test_cases = writer.section();
         writer.option(self.suite.as_ref(), |w, suite| w.suite(suite))?;
         let suite = writer.section();
+        writer.list(&self.templates, |w, template| w.template_table(template))?;
+        let templates = writer.section();
 
         // The string table is written last, once every section has put its
         // strings in it, and stands first.
@@ -758,6 +760,7 @@ impl SuiteImage {
             configurations,
             test_cases,
             suite,
+            templates,
         ];
         let mut head = Writer::default();
         head.out.extend_from_slice(&MAGIC);
@@ -849,6 +852,9 @@ impl SuiteImage {
         let mut section = Reader::new(bodies[6], &strings);
         let suite = section.option(Reader::suite)?;
         section.end()?;
+        let mut section = Reader::new(bodies[7], &strings);
+        let templates = section.list(Reader::template_table)?;
+        section.end()?;
 
         let image = SuiteImage {
             provenance,
@@ -857,6 +863,7 @@ impl SuiteImage {
             configurations,
             test_cases,
             suite,
+            templates,
         };
         image.check()?;
         Ok(image)
@@ -955,6 +962,23 @@ impl SuiteImage {
                     "an execution that names what is not there",
                 )?;
             }
+        }
+        let mut names = std::collections::BTreeSet::new();
+        for template in &self.templates {
+            check(
+                names.insert(template.name.as_str()),
+                "two templates of one name",
+            )?;
+        }
+        for template in &self.templates {
+            let mut named = Vec::new();
+            template.matcher.templates(&mut named);
+            check(
+                typed(template.ty)
+                    && template.parameters.iter().all(|(_, ty)| typed(*ty))
+                    && named.iter().all(|name| names.contains(name)),
+                "a template that names what is not there",
+            )?;
         }
         Ok(())
     }
