@@ -56,6 +56,7 @@ pub mod rate;
 #[cfg(feature = "https")]
 pub mod server;
 pub mod signature;
+mod transfer;
 
 use alloc::string::String;
 use alloc::vec::Vec;

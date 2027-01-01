@@ -45,6 +45,7 @@ use sce_rust_crypto::cose::TrustedKey;
 use sce_rust_crypto::random::SystemRandom;
 use sce_rust_metrics::{Counter, Metrics};
 
+pub use self::blobs::{BlobClient, BlobRequest, BlobResponse, BlobTransport, Download};
 pub use super::client_core::Received;
 use super::client_core::{
     ClientCore, CoreSettings, Drawn, Effect, Input, Lane, PersonSettings, Task, Transmission, Wait,
@@ -61,6 +62,8 @@ use crate::peers::{
 use crate::reconnect::Backoff;
 use crate::router::ENDED_PERSON;
 use crate::values::holding::Holding;
+
+mod blobs;
 
 /// How a client reaches its server.
 #[derive(Debug, Clone)]

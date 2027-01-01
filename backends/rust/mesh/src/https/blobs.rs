@@ -16,6 +16,8 @@ use sce_forge_runtime::cbor;
 use sce_forge_runtime::codec::{SceCursor, VecSink};
 use sce_rust_crypto::blobs::{Reference, HANDLE_PREFIX};
 
+pub use super::transfer::BlobFailure;
+
 /// The segment after a client's name under which its blobs are.
 pub const BLOBS_SEGMENT: &str = "blobs";
 /// The header of a message's length, which an upload declares (RFC 9110 section 8.6).

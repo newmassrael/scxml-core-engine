@@ -29,9 +29,11 @@ use std::sync::Mutex;
 
 use bytes::Bytes;
 use http_body_util::{BodyExt, Full};
+use hyper::body::Incoming;
 use hyper::client::conn::{http1, http2};
 use hyper::header::HOST;
-use hyper::{Method, Request, Uri};
+use hyper::http::request;
+use hyper::{HeaderMap, Method, Request, Response, Uri};
 use hyper_util::client::proxy::matcher::Matcher;
 use hyper_util::rt::{TokioExecutor, TokioIo};
 use rustls::pki_types::{CertificateDer, PrivateKeyDer, ServerName};
@@ -39,7 +41,10 @@ use rustls::ClientConfig;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
 
+use self::blobs::Carried;
 use super::{HttpsFailure, HttpsRequest, HttpsResponse, HttpsTransport, RequestMethod};
+
+mod blobs;
 
 /// Which proxy the adapter reaches an `https://` server through.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -87,8 +92,8 @@ pub enum AdapterError {
 
 /// A connection kept for the next exchange to its origin.
 enum Sender {
-    One(http1::SendRequest<Full<Bytes>>),
-    Two(http2::SendRequest<Full<Bytes>>),
+    One(http1::SendRequest<Carried>),
+    Two(http2::SendRequest<Carried>),
 }
 
 impl Sender {
@@ -98,6 +103,86 @@ impl Sender {
             Sender::Two(sender) => sender.is_closed(),
         }
     }
+
+    /// Send `outgoing` once the connection takes it. Returns the connection too: an HTTP/2 one ends
+    /// with the last of its senders.
+    async fn send(
+        mut self,
+        outgoing: Request<Carried>,
+    ) -> (hyper::Result<Response<Incoming>>, Sender) {
+        let answered = match &mut self {
+            Sender::One(one) => match one.ready().await {
+                Ok(()) => one.send_request(outgoing).await,
+                Err(closed) => Err(closed),
+            },
+            Sender::Two(two) => match two.ready().await {
+                Ok(()) => two.send_request(outgoing).await,
+                Err(closed) => Err(closed),
+            },
+        };
+        (answered, self)
+    }
+}
+
+/// Where a request goes.
+struct Place {
+    uri: Uri,
+    scheme: String,
+    authority: String,
+}
+
+fn place_of(url: &str) -> Result<Place, HttpsFailure> {
+    let uri: Uri = url
+        .parse()
+        .map_err(|why| HttpsFailure::Other(alloc::format!("not a URL: {why}")))?;
+    let scheme = uri.scheme_str().unwrap_or_default().to_string();
+    let authority = uri
+        .authority()
+        .map(|authority| authority.as_str().to_string())
+        .ok_or_else(|| HttpsFailure::Other("a URL without a host".to_string()))?;
+    Ok(Place {
+        uri,
+        scheme,
+        authority,
+    })
+}
+
+/// The head of a request of `method` to `place` on `sender`, with `headers`.
+fn head_of(
+    sender: &Sender,
+    place: &Place,
+    method: Method,
+    headers: &[(String, String)],
+) -> request::Builder {
+    let builder = Request::builder().method(method);
+    let mut builder = match sender {
+        // HTTP/1.1 sends the origin form with a `Host` header; HTTP/2 the absolute form, from
+        // which `:authority` is taken.
+        Sender::One(_) => {
+            let path = place.uri.path_and_query();
+            builder
+                .uri(path.map_or("/", |path| path.as_str()))
+                .header(HOST, &place.authority)
+        }
+        Sender::Two(_) => builder.uri(&place.uri),
+    };
+    for (name, value) in headers {
+        builder = builder.header(name.as_str(), value.as_str());
+    }
+    builder
+}
+
+/// The headers of a response, as the port's are.
+fn headers_of(headers: &HeaderMap) -> Vec<(String, String)> {
+    headers
+        .iter()
+        .map(|(name, value)| {
+            (
+                name.as_str().to_string(),
+                String::from_utf8_lossy(value.as_bytes()).into_owned(),
+            )
+        })
+        .collect()
 }
 
 /// The reference adapter of the HTTPS port for Rust on every operating system (§mesh-22.6).
@@ -166,19 +251,11 @@ impl HyperTransport {
     }
 
     async fn carry(&self, request: HttpsRequest) -> Result<HttpsResponse, HttpsFailure> {
-        let uri: Uri = request
-            .url
-            .parse()
-            .map_err(|why| HttpsFailure::Other(alloc::format!("not a URL: {why}")))?;
-        let scheme = uri.scheme_str().unwrap_or_default().to_string();
-        let authority = uri
-            .authority()
-            .map(|authority| authority.as_str().to_string())
-            .ok_or_else(|| HttpsFailure::Other("a URL without a host".to_string()))?;
-        let origin = alloc::format!("{scheme}://{authority}");
+        let place = place_of(&request.url)?;
+        let origin = alloc::format!("{}://{}", place.scheme, place.authority);
 
         if let Some(sender) = self.kept_for(&origin) {
-            match send(sender, &uri, &authority, &request).await {
+            match send(sender, &place, &request).await {
                 Ok((response, sender)) => {
                     self.keep(origin, sender);
                     return Ok(response);
@@ -189,8 +266,8 @@ impl HyperTransport {
                 Err(Failed::After(failure)) => return Err(failure),
             }
         }
-        let sender = self.connect(&uri, &scheme).await?;
-        match send(sender, &uri, &authority, &request).await {
+        let sender = self.connect(&place.uri, &place.scheme).await?;
+        match send(sender, &place, &request).await {
             Ok((response, sender)) => {
                 self.keep(origin, sender);
                 Ok(response)
@@ -326,65 +403,27 @@ enum Failed {
 /// exchange.
 async fn send(
     sender: Sender,
-    uri: &Uri,
-    authority: &str,
+    place: &Place,
     request: &HttpsRequest,
 ) -> Result<(HttpsResponse, Sender), Failed> {
-    let target = match &sender {
-        // HTTP/1.1 sends the origin form with a `Host` header; HTTP/2 the absolute form, from
-        // which `:authority` is taken.
-        Sender::One(_) => uri
-            .path_and_query()
-            .map(|path| path.as_str().to_string())
-            .unwrap_or_else(|| "/".to_string()),
-        Sender::Two(_) => uri.to_string(),
-    };
     let method = match request.method {
         RequestMethod::Post => Method::POST,
         RequestMethod::Delete => Method::DELETE,
     };
-    let mut builder = Request::builder().method(method).uri(target);
-    if matches!(sender, Sender::One(_)) {
-        builder = builder.header(HOST, authority);
-    }
-    for (name, value) in &request.headers {
-        builder = builder.header(name.as_str(), value.as_str());
-    }
-    let outgoing = builder
-        .body(Full::new(Bytes::from(request.body.clone())))
+    let outgoing = head_of(&sender, place, method, &request.headers)
+        .body(Carried::Whole(Full::new(Bytes::from(request.body.clone()))))
         .map_err(|why| Failed::After(HttpsFailure::Other(why.to_string())))?;
-    let (answered, sender) = match sender {
-        Sender::One(mut one) => {
-            if one.ready().await.is_err() {
-                return Err(Failed::NotWritten);
-            }
-            (one.send_request(outgoing).await, Sender::One(one))
-        }
-        Sender::Two(mut two) => {
-            if two.ready().await.is_err() {
-                return Err(Failed::NotWritten);
-            }
-            (two.send_request(outgoing).await, Sender::Two(two))
-        }
-    };
+    let (answered, sender) = sender.send(outgoing).await;
     let response = answered.map_err(|why| {
-        if why.is_canceled() {
+        // Closed while the request waited for the connection, or canceled with it unwritten.
+        if why.is_canceled() || why.is_closed() {
             Failed::NotWritten
         } else {
             Failed::After(HttpsFailure::Other(why.to_string()))
         }
     })?;
     let status = response.status().as_u16();
-    let headers = response
-        .headers()
-        .iter()
-        .map(|(name, value)| {
-            (
-                name.as_str().to_string(),
-                String::from_utf8_lossy(value.as_bytes()).into_owned(),
-            )
-        })
-        .collect();
+    let headers = headers_of(response.headers());
     let body = response
         .into_body()
         .collect()

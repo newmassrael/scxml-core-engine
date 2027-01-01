@@ -81,3 +81,13 @@ fn an_altered_body_is_refused() {
 fn a_replayed_response_is_refused() {
     conformance::a_replayed_response_is_refused(&Hyper);
 }
+
+#[test]
+fn an_upload_is_whole_or_absent() {
+    conformance::an_upload_is_whole_or_absent(&Hyper);
+}
+
+#[test]
+fn a_download_streams_and_ends_short_on_a_changed_chunk() {
+    conformance::a_download_streams_and_ends_short_on_a_changed_chunk(&Hyper);
+}

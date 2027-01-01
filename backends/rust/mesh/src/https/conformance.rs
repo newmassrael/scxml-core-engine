@@ -55,6 +55,15 @@
 //!   `Sce-Mesh-First`, alters its body, or replays an earlier response; the client takes nothing of
 //!   each, acknowledges nothing, and is told once, and takes the next response that verifies.
 //!
+//! An adapter that carries blobs too ([`BlobTransport`](super::client::BlobTransport)) is held, over
+//! HTTP/2 and HTTP/1.1 each, to:
+//!
+//! * [`an_upload_is_whole_or_absent`]: an upload given up at any point, of other bytes than its head
+//!   named, or longer than the machine takes leaves no blob, and the client is told which it was.
+//! * [`a_download_streams_and_ends_short_on_a_changed_chunk`]: a download is the bytes that were
+//!   uploaded; where a chunk of them has changed it ends short of it, which the client is told, and
+//!   goes on from there once the blob is mended.
+//!
 //! The test authority ([`TestAuthority`]) and the proxies ([`tunnelling_proxy`],
 //! [`inspecting_proxy`], [`tampering_proxy`], with what each saw in a [`ProxyLog`]) are public as
 //! well, so that a suite
@@ -94,6 +103,12 @@ use sce_rust_crypto::cose::TrustedKey;
 use sce_rust_crypto::ed25519::KeyPair;
 use sce_rust_crypto::equal::same_secret;
 use sce_rust_runtime::HostSendRequest;
+
+mod blobs;
+
+pub use blobs::{
+    a_download_streams_and_ends_short_on_a_changed_chunk, an_upload_is_whole_or_absent,
+};
 
 /// What an adapter is run through: how to make one, told which authorities to believe and which
 /// proxy to use, as §mesh-22.7 asks of the kit's `Harness`.

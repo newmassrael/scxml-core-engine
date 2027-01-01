@@ -86,6 +86,7 @@ use super::signature::{
     content_digest, field_value, verify_refusal, verify_response, Answered, Refusal,
     CONTENT_DIGEST_HEADER, NONCE_HEADER,
 };
+use super::transfer::{Standing, Way};
 use super::{
     entity_tag, incarnation_of, is_epoch, join_sequence, read_retry_after, split_sequence,
     HttpsFailure, HttpsRequest, HttpsResponse, LinkEvent, RequestMethod, RetryAfter, ACK_HEADER,
@@ -801,6 +802,25 @@ impl ClientCore {
             epoch: self.mailbox.epoch.map(epoch_text),
             number: self.mailbox.ack,
         }
+    }
+
+    /// What a transfer of a blob begun now takes of the client (docs/adr/0153, D6): how it reaches
+    /// its server, and where the client stands. It moves nothing of the core.
+    pub(super) fn blobs_by(&self) -> (Way, Standing) {
+        let way = Way {
+            url: self.settings.url.clone(),
+            target_uri: self.settings.target_uri.clone(),
+            authorization: self.settings.authorization.clone(),
+            signs: self.settings.signs,
+            verify: self.settings.verify.clone(),
+            instance: self.settings.instance,
+        };
+        let membership = self.membership.as_ref();
+        let standing = Standing {
+            incarnation: membership.and_then(|membership| membership.incarnation),
+            fresh: self.fresh_value.clone(),
+        };
+        (way, standing)
     }
 
     /// Take `input`, and answer what the shell does now.
