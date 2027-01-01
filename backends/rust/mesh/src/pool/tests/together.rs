@@ -9,6 +9,8 @@ use super::failing::HalfDown;
 use super::queuing::{over_store_to, queue};
 use super::*;
 use crate::queues::Queues;
+use sce_rust_runtime::saved_state::BlobPlace;
+use sce_rust_session_store::blob::{BlobHandles, Holder};
 use sce_rust_session_store::QueueStore;
 
 /// The lobby, bound over the store to the rooms, at most two envelopes in its queue to them, and
@@ -159,9 +161,61 @@ fn a_write_refused_for_an_ended_incarnation_gives_the_queues_row_and_places_back
     assert!(lobby.take_errors().is_empty() && rooms.take_errors().is_empty());
 }
 
+/// A machine whose one variable is a reference to a blob.
+static PICTURES: BlobPlaces = BlobPlaces {
+    variables: &[BlobPlace {
+        of: "picture",
+        path: &[],
+    }],
+    events: &[],
+    children: &[],
+};
+
+/// The rooms, whose states hold references to blobs at `places`.
+struct Pictured {
+    rooms: Rooms,
+    places: &'static BlobPlaces,
+}
+
+impl SessionFactory<Wire, Clock> for Pictured {
+    type Machine = <Rooms as SessionFactory<Wire, Clock>>::Machine;
+
+    fn blobs(&self) -> &'static BlobPlaces {
+        self.places
+    }
+
+    fn start(
+        &self,
+        tenure: &Arc<Tenure>,
+        endpoint: &SessionEndpoint<Wire, Clock>,
+        wall_now_ms: u64,
+    ) -> Result<Self::Machine, String> {
+        self.rooms.start(tenure, endpoint, wall_now_ms)
+    }
+
+    fn restore(
+        &self,
+        tenure: &Arc<Tenure>,
+        state: &SavedState,
+        endpoint: &SessionEndpoint<Wire, Clock>,
+        wall_now_ms: u64,
+    ) -> Result<Self::Machine, String> {
+        self.rooms.restore(tenure, state, endpoint, wall_now_ms)
+    }
+}
+
+/// Handles that spell out their holder and their blob, in place of a key's.
+struct Spelled;
+
+impl BlobHandles for Spelled {
+    fn handle(&self, holder: Holder<'_>, address: &Address) -> String {
+        alloc::format!("{holder:?} {address:?}")
+    }
+}
+
 /// docs/adr/0107, D3: a machine is pooled exactly when its store was given with every part it
-/// needs, and the refusal names all that is missing, for each of the sixteen needs a machine may
-/// have and each of the sixteen ways a store may be given. Red if a part is forgotten, so that
+/// needs, and the refusal names all that is missing, for each of the needs a machine may have and
+/// each of the ways a store may be given. Red if a part is forgotten, so that
 /// what the machine makes of it is lost, or if only the first missing one is named.
 #[test]
 fn a_pool_is_refused_by_every_part_of_its_store_that_is_missing() {
@@ -173,49 +227,65 @@ fn a_pool_is_refused_by_every_part_of_its_store_that_is_missing() {
             parts & (1 << at.expect("a part of every")) != 0
         }
     };
-    let made = |machine: Machine, given: &dyn Fn(StorePart) -> bool| {
-        let store = Arc::new(MemoryStore::new().of_machine(machine.name));
-        let mut stores = PoolStores::of(store);
-        if given(StorePart::Members) {
-            stores = stores.members();
-        }
-        if given(StorePart::Values) {
-            stores = stores.values();
-        }
-        if given(StorePart::Queues) {
-            stores = stores.queues(Queues::new());
-        }
-        if given(StorePart::Journal) {
-            stores = stores.journal();
-        }
-        Pool::new(
-            machine,
-            PoolConfig {
-                owner: "p1".to_string(),
-                lease_ttl_ms: LEASE_TTL_MS,
-                renew_every_ms: 3_000,
-            },
-            Rooms {
-                probe: Arc::new(Probe::default()),
-            },
-            stores,
-            Wire::default(),
-            Clock::new(),
-            sce_rust_metrics::none(),
-        )
-        .map(|_| ())
-    };
-    let missing = |machine: Machine, given: &dyn Fn(StorePart) -> bool| match made(machine, given) {
-        Ok(()) => Vec::new(),
-        Err(PoolConfigError::Missing { machine, parts }) => {
-            assert_eq!(machine, "rooms");
-            assert!(!parts.is_empty(), "a refusal names what is missing");
-            parts
-        }
-        Err(other) => panic!("another refusal: {other:?}"),
-    };
-    for needs in 0..16 {
+    let made =
+        |machine: Machine, places: &'static BlobPlaces, given: &dyn Fn(StorePart) -> bool| {
+            let store = Arc::new(MemoryStore::new().of_machine(machine.name));
+            let mut stores = PoolStores::of(store);
+            if given(StorePart::Members) {
+                stores = stores.members();
+            }
+            if given(StorePart::Values) {
+                stores = stores.values();
+            }
+            if given(StorePart::Queues) {
+                stores = stores.queues(Queues::new());
+            }
+            if given(StorePart::Journal) {
+                stores = stores.journal();
+            }
+            if given(StorePart::Blobs) {
+                stores = stores.blobs(Arc::new(Spelled));
+            }
+            Pool::new(
+                machine,
+                PoolConfig {
+                    owner: "p1".to_string(),
+                    lease_ttl_ms: LEASE_TTL_MS,
+                    renew_every_ms: 3_000,
+                },
+                Pictured {
+                    rooms: Rooms {
+                        probe: Arc::new(Probe::default()),
+                    },
+                    places,
+                },
+                stores,
+                Wire::default(),
+                Clock::new(),
+                sce_rust_metrics::none(),
+            )
+            .map(|_| ())
+        };
+    let missing =
+        |machine: Machine, places: &'static BlobPlaces, given: &dyn Fn(StorePart) -> bool| {
+            match made(machine, places, given) {
+                Ok(()) => Vec::new(),
+                Err(PoolConfigError::Missing { machine, parts }) => {
+                    assert_eq!(machine, "rooms");
+                    assert!(!parts.is_empty(), "a refusal names what is missing");
+                    parts
+                }
+                Err(other) => panic!("another refusal: {other:?}"),
+            }
+        };
+    let every = 1 << StorePart::EVERY.len();
+    for needs in 0..every {
         let needed = made_of(needs);
+        let places: &BlobPlaces = if needed(StorePart::Blobs) {
+            &PICTURES
+        } else {
+            &BlobPlaces::NONE
+        };
         let machine = Machine {
             peers: if needed(StorePart::Queues) {
                 WITH_STORE
@@ -245,16 +315,16 @@ fn a_pool_is_refused_by_every_part_of_its_store_that_is_missing() {
             }),
             ..ROOMS
         };
-        for gives in 0..16 {
+        for gives in 0..every {
             let given = made_of(gives);
             let expected: Vec<StorePart> = StorePart::EVERY
                 .into_iter()
                 .filter(|part| needed(*part) && !given(*part))
                 .collect();
             assert_eq!(
-                missing(machine, &given),
+                missing(machine, places, &given),
                 expected,
-                "needs {needs:04b}, given {gives:04b}"
+                "needs {needs:05b}, given {gives:05b}"
             );
         }
     }
@@ -266,6 +336,7 @@ fn a_pool_is_refused_by_every_part_of_its_store_that_is_missing() {
         }),
         ..ROOMS
     };
-    assert_eq!(missing(asked, &|_| false), [StorePart::Journal]);
-    assert!(missing(asked, &|part| part == StorePart::Journal).is_empty());
+    let none = &BlobPlaces::NONE;
+    assert_eq!(missing(asked, none, &|_| false), [StorePart::Journal]);
+    assert!(missing(asked, none, &|part| part == StorePart::Journal).is_empty());
 }

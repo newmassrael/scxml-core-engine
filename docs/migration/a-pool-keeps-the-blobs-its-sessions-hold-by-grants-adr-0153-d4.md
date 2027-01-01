@@ -1,0 +1,26 @@
+# A pool keeps the blobs its sessions hold by grants, ADR 0153 D4
+
+A session of `sce_rust_mesh::pool::Pool` may hold references to blobs. The store holds a grant for each one its state
+reaches, given and ended by the write that keeps the state, and a machine whose sessions may hold one is pooled only over
+a store that keeps blobs: `StorePart` gains `Blobs`, and `KeptIn` gains `blobs(handles)`.
+
+## Who it concerns
+
+- A server written by hand whose machine holds a `BlobRef`, or that matches `StorePart` or `PoolError`. A generated server
+  is generated anew; one whose machine holds a `BlobRef` needs a key-encryption key, in whose key ring it keeps the key
+  the handles of its blobs are made under.
+- A program that builds a `JournalEntry` of `sce_rust_runtime` itself, or calls `saved_state::blobs_reached`.
+- A program that asks `sce_rust_crypto::blobs::HandleKey` for a handle.
+
+## What to do
+
+- Name the part where the pool is made: `.blobs(Arc::new(handle_key))` on `PoolStores::of(store)`, the key read by
+  `HandleKey::from_keyring`. A store that keeps no blob implements `BlobStore` or serves no such machine.
+- Call `Pool::sweep_blobs` on the schedule `Pool::let_rows_go` is called on, again while it answers that there is more.
+- `StorePart::needed_by` takes the places the machine holds references at beside its table: `P::BLOBS` of the generated
+  policy, or `&BlobPlaces::NONE`.
+- A `SessionFactory` written by hand for a machine that holds references answers `blobs()` with the same places.
+- Match `PoolError::BlobCollected` as `Fenced` is matched: the session's write was not made and it is restored.
+- Give `blobs: Vec::new()` in a `JournalEntry` written out in full. `blobs_reached` hands each reference as a `BlobName`: by
+  its handle, or in transit.
+- Import `sce_rust_session_store::blob::BlobHandles`, which `HandleKey::handle` is now a method of.

@@ -501,10 +501,12 @@ impl Assembly {
         let (clock, metrics) = (self.clock, Arc::clone(&self.metrics));
         let kept = self.stores.pooled(
             machine.name,
+            P::BLOBS,
             &self.queues,
+            clock.wall_ms(),
             #[cfg(feature = "failpoints")]
             self.watched.as_ref(),
-        );
+        )?;
         let pool = Pool::new(
             machine,
             config,
@@ -553,7 +555,7 @@ impl Assembly {
         for open in machine.open_peers {
             self.settle_capacity(machine.name, open.peer.name, open.members.max_instances);
         }
-        if StorePart::Queues.needed_by(&machine) {
+        if StorePart::Queues.needed_by(&machine, P::BLOBS) {
             let woken = Arc::clone(&pace);
             self.queues
                 .watch(machine.name, Arc::new(move |_: &str| woken.queued()));

@@ -173,7 +173,9 @@
 //! A host whose store keeps the tables of sessions by their rows calls
 //! [`Pool::let_rows_go`] too, which deletes a piece of the rows no session has
 //! any more; a table too large for one write is put in the store by pieces
-//! (module `staging`).
+//! (module `staging`). One whose sessions hold references to blobs calls
+//! [`Pool::sweep_blobs`], which deletes a piece of what no grant names any
+//! more (module `blobs`).
 //!
 //! The pool reports what it does through the metrics port its committer
 //! reports to (docs/adr/0109, D16; [`Pool::new`]): the sessions it holds
@@ -249,12 +251,13 @@ use sce_rust_metrics::{Counter, Eviction, Gauge, Metrics, PoolShed, RestoredFrom
 use sce_rust_runtime::journal::JournalEntry;
 use sce_rust_runtime::json::{self, Value};
 use sce_rust_runtime::saved_state::{
-    MovedRoom, ReadRefused, Reader, SavedInvokes, SavedState, SavedTable, TablePlaces,
+    BlobPlaces, MovedRoom, ReadRefused, Reader, SavedInvokes, SavedState, SavedTable, TablePlaces,
 };
-use sce_rust_runtime::{Follower, ObservedChange, Principal, RevokedPerson};
+use sce_rust_runtime::{BlobInTransit, Follower, ObservedChange, Principal, RevokedPerson};
+use sce_rust_session_store::blob::GrantChange;
 use sce_rust_session_store::{
-    AcquireError, Actor, Append, Appended, Change, Conflict, Due, Ended, Enqueue, Expired, Fact,
-    FactData, Failure, FailureKind, Held, HeldLease, Journal, JournalStore, KeptIdentity,
+    AcquireError, Actor, Address, Append, Appended, Change, Conflict, Due, Ended, Enqueue, Expired,
+    Fact, FactData, Failure, FailureKind, Held, HeldLease, Journal, JournalStore, KeptIdentity,
     LeaseError, MembershipStore, Observed, OperationIdentity, PersonKey, Published, Read,
     SessionStore, TableWrite, Tenure, Under, Write, WriteError, Written, LATEST_MOMENT,
 };
@@ -277,9 +280,11 @@ use crate::outbox::Outboxes;
 use crate::peers::{instance_of, KeyFrom, Machine, PeerLink, Sessions};
 use crate::router::{payload_text, within, RouterError, Standing};
 use crate::values::{self, Planned, PublishedValues, Writing};
+use blobs::{BlobSide, Ledger, Moved};
 use pages::{Asked, Asking, NotAsked, Passing, Unposted};
 use slot::{Door, Full, KeyLease};
 
+mod blobs;
 mod follow;
 mod pages;
 mod queue;
@@ -490,6 +495,14 @@ pub trait SessionFactory<T, E>: Send + Sync {
     /// The machine of one session.
     type Machine: SessionMachine;
 
+    /// Where a saved state of such a machine, and an event it takes or says, holds a reference to
+    /// a blob (docs/adr/0153, D4): the generated policy's `BLOBS`. A pool whose sessions may hold
+    /// one needs a store that keeps blobs ([`StorePart::Blobs`]). None for a machine that holds
+    /// none.
+    fn blobs(&self) -> &'static BlobPlaces {
+        const { &BlobPlaces::NONE }
+    }
+
     /// A machine for `tenure`'s session started from the document's initial datamodel at
     /// `wall_now_ms`, its Mesh sends and requests registered with `endpoint`.
     fn start(
@@ -642,6 +655,11 @@ pub enum PoolError {
         incarnation: u64,
         current: Option<u64>,
     },
+    /// A write of the session `key` was not made: it gives a grant of a blob the store collected
+    /// since the run took its reference in (docs/adr/0153, D4). The session is restored from what
+    /// the store keeps, as one whose write was fenced is, and a reference to that blob names nothing
+    /// in the run that is made again.
+    BlobCollected { key: String },
     /// An envelope for `key` that is not a request, dropped for the position of the journals the
     /// machine follows it carries in the field `sessions.position_from` names (docs/adr/0116,
     /// D5), for `reason`: it is no position, it is above the journal's horizon, which no answer
@@ -1376,6 +1394,9 @@ struct Live<M, T, E> {
     /// process made kept: absent before its first, when only the store knows what the changelog
     /// holds ([`values::writing`]).
     published: BTreeMap<&'static str, Option<Vec<u8>>>,
+    /// What the sessions of its tree hold of blobs (docs/adr/0153); `None` for a machine that holds
+    /// no reference to one.
+    blobs: Option<Arc<Ledger>>,
 }
 
 impl<M: SessionMachine, T, E> Live<M, T, E> {
@@ -1460,7 +1481,8 @@ enum Served {
     /// Its lease is no longer this process's, for this reason.
     Lost(String),
     /// A write of it was refused for an incarnation the store no longer holds (docs/adr/0113,
-    /// D5): it is restored from what the store keeps.
+    /// D5), or for a blob it no longer keeps (docs/adr/0153, D4): it is restored from what the store
+    /// keeps.
     Fenced,
 }
 
@@ -1468,7 +1490,8 @@ enum Served {
 /// `pool/tests/dropping.rs` runs each and holds what is handed again to its order.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum LetGo {
-    /// A write of it was refused for an incarnation that ended (docs/adr/0113, D5).
+    /// A write of it was refused for an incarnation that ended (docs/adr/0113, D5), or for a blob
+    /// that was collected (docs/adr/0153, D4).
     Fenced,
     /// Its machine finished, and its removal was not made: the store failed or refused it, or the
     /// lease it is made under was gone.
@@ -1508,7 +1531,8 @@ enum Checkpointed {
     /// The store refused what this session holds, and no other's. It is unsaved, as one the store
     /// was away for is.
     Refused,
-    /// The store refused it for an incarnation it no longer holds (docs/adr/0113, D5): nothing of
+    /// The store refused it for an incarnation it no longer holds (docs/adr/0113, D5), or for a blob
+    /// it no longer keeps (docs/adr/0153, D4): nothing of
     /// the run since the last durable checkpoint is kept, and the session is to be let go of and
     /// restored from what the store keeps.
     Fenced,
@@ -1539,6 +1563,8 @@ struct SealedCheckpoint {
     left: Vec<u64>,
     /// The operations its write says the session is done with.
     over: Vec<KeptIdentity>,
+    /// What its write makes of the grants the sessions of the tree hold.
+    blobs: Vec<Moved>,
 }
 
 /// A session [`Pool::stop`] saves, taken out of its slot, whose lock it keeps: a run that waits for
@@ -1820,6 +1846,9 @@ where
     /// The queues of the machine's store bindings (docs/adr/0182; [`KeptIn::queues`]); `None`
     /// for a machine bound over no store.
     queue_side: Option<queue::QueueSide>,
+    /// What the blobs of its sessions are kept by (docs/adr/0153; [`KeptIn::blobs`]); `None` for a
+    /// machine that holds no reference to one.
+    blob_side: Option<Arc<BlobSide>>,
 }
 
 impl<F, T, E> Pool<F, T, E>
@@ -1855,7 +1884,8 @@ where
             });
         };
         let stores: PoolStores = stores.into();
-        let parts = stores.missing_for(&machine);
+        let places = factory.blobs();
+        let parts = stores.missing_for(&machine, places);
         if !parts.is_empty() {
             return Err(PoolConfigError::Missing {
                 machine: machine.name.to_string(),
@@ -1868,7 +1898,8 @@ where
             values,
             queues,
             journal,
-        } = stores.for_machine(&machine);
+            blobs,
+        } = stores.for_machine(&machine, places);
         // docs/adr/0114, D2: a store whose handle keeps a named machine's
         // sessions keeps this machine's, or another's would be written.
         if !store.machine().is_empty() && store.machine() != machine.name {
@@ -1930,6 +1961,8 @@ where
                 readers: sync::Mutex::new(BTreeMap::new()),
             }),
             values: values.map(|store| Arc::new(PublishedValues::new(store))),
+            blob_side: blobs
+                .map(|(store, handles)| Arc::new(BlobSide::new(store, handles, places))),
         })
     }
 
@@ -2666,7 +2699,7 @@ where
 
     /// Let go of `slot`'s session with its lease, a write of it having been
     /// refused for an incarnation the store no longer holds (docs/adr/0113,
-    /// D5): nothing of the run since the last durable checkpoint is kept, and
+    /// D5), or for a blob it no longer keeps (docs/adr/0153, D4): nothing of the run since the last durable checkpoint is kept, and
     /// the key's next run goes on from what the store keeps, the rows of the
     /// streams the pool reads handed again. Answers what
     /// [`Self::release`] does.
@@ -3808,7 +3841,7 @@ where
                 Checkpointed::NotMade => Some("its checkpoint could not be made".to_string()),
                 Checkpointed::Refused => Some("the store refused its checkpoint".to_string()),
                 Checkpointed::Fenced => {
-                    Some("an instance it ran for is no longer a member".to_string())
+                    Some("what its run was made under no longer stands".to_string())
                 }
                 Checkpointed::Away(reason) | Checkpointed::Lost(reason) => Some(reason),
             };
@@ -3962,6 +3995,19 @@ where
         if let Some(loaded) = &loaded {
             self.append_held(key, &loaded.checkpoint, now)?;
         }
+        // docs/adr/0153, D3: every reference the machine passes is held to what its sessions have
+        // grants of, from its first run on.
+        let blobs = match &self.blob_side {
+            Some(side) => {
+                let state = loaded.as_ref().map(|loaded| &loaded.checkpoint.state);
+                let ledger = Ledger::load(side, state, now)
+                    .map_err(|failure| self.store_failed(key, failure))?;
+                let ledger = Arc::new(ledger);
+                lock(&endpoint).open_blob_door(ledger.clone());
+                Some(ledger)
+            }
+            None => None,
+        };
         let mut machine = match &loaded {
             Some(loaded) => self.restore(tenure, loaded, &endpoint, now),
             None => self.factory.start(tenure, &endpoint, now),
@@ -4058,6 +4104,7 @@ where
                 .unwrap_or_default(),
             under: BTreeSet::new(),
             published: BTreeMap::new(),
+            blobs,
         })
     }
 
@@ -4636,6 +4683,9 @@ where
                             }
                         } else {
                             event = true;
+                            if let Some(blobs) = &session.blobs {
+                                blobs.cross(&entry.brought);
+                            }
                             followed = Some(entry.call());
                             // docs/adr/0243, D6: the run that takes the entry makes its calls
                             // for it, and has left the one before.
@@ -4671,8 +4721,12 @@ where
                                 envelope,
                                 receipt,
                                 judged,
+                                brought,
                                 ..
                             } = *queued;
+                            if let Some(blobs) = &session.blobs {
+                                blobs.cross(&brought);
+                            }
                             match judged.refused {
                                 Some(refused) => {
                                     if endpoint.refuse_stored(
@@ -4954,6 +5008,12 @@ where
         // appended to the queue of the two by the same write.
         let outgoing = self.outgoing(&mut taken.endpoints);
         self.drop_answers(&mut taken.endpoints);
+        // docs/adr/0153, D4: the grants of what the state reaches, and the end of each of what it
+        // reaches no more.
+        let moved_blobs = session
+            .blobs
+            .as_ref()
+            .map_or_else(Vec::new, |blobs| blobs.plan(&taken));
         let (document, checkpoint) = taken.written();
         let keeping = Kept {
             checkpoint,
@@ -4977,19 +5037,27 @@ where
                     blobs: &[],
                 })
                 .collect();
-            let enqueues = enqueues_of(&outgoing);
+            // docs/adr/0153, D4: each holds the blobs it names from where the write appends it.
+            let named = Named::of(
+                session.blobs.as_deref(),
+                &session.facts,
+                &session.observed,
+                &outgoing,
+            );
+            let enqueues = enqueues_of(&outgoing, &named.queued);
             // docs/adr/0114, D1: the facts the state said are appended by the
             // write that keeps it, so both are durable or neither is.
-            let facts = facts_of(&session.facts);
+            let facts = facts_of(&session.facts, &named.facts);
             // docs/adr/0243, D2 and D3: the changes the state's pulls took in, and those it said
             // (docs/adr/0238, step 8), are appended by the same write, each under its version.
             let versions = versions_of(&session.observed);
-            let observed = observations_of(&session.observed, &versions);
+            let observed = observations_of(&session.observed, &versions, &named.observed);
             let revoked = persons_of(&session.revoked);
             let under = unders(&session.under);
             let rows = values::rows_of(&planned);
             let changelogs = values::writes_of(&planned, &rows);
             let tables: Vec<TableWrite<'_>> = moved.iter().map(HeldTable::table).collect();
+            let blobs: Vec<GrantChange<'_>> = moved_blobs.iter().map(Moved::change).collect();
             let write = Write {
                 change: Change::Keep {
                     state: document.as_bytes(),
@@ -5010,7 +5078,7 @@ where
                 queue: &enqueues,
                 revoked: &revoked,
                 tables: &tables,
-                blobs: &[],
+                blobs: &blobs,
                 bound: &session.bound,
             };
             // docs/adr/0238, step 8, item 18: a write that would make nothing durable that is not
@@ -5044,6 +5112,7 @@ where
             keeping,
             left,
             over,
+            blobs: moved_blobs,
         };
         match write {
             Ok(write) => Ok((sealed, write)),
@@ -5077,6 +5146,9 @@ where
                     .left
                     .retain(|position| !sealed.left.contains(position));
                 session.tenure.deleted(&sealed.over);
+                if let Some(blobs) = &session.blobs {
+                    blobs.settle(&sealed.blobs);
+                }
                 session.under.clear();
                 if let Some(outboxes) = &self.outboxes {
                     let given = sealed.outbound.iter().map(given_of);
@@ -5150,6 +5222,14 @@ where
                     key: key.to_string(),
                     incarnation: presented,
                     current,
+                });
+                Checkpointed::Fenced
+            }
+            // docs/adr/0153, D4: nothing of the run is kept either, and it is made again over what
+            // the store keeps, where no grant names the blob.
+            WriteError::Conflict(Conflict::Collected) => {
+                self.error(PoolError::BlobCollected {
+                    key: key.to_string(),
                 });
                 Checkpointed::Fenced
             }
@@ -5254,9 +5334,15 @@ where
             // sent over a store binding (docs/adr/0182, D2), or its pulls took in a change of
             // another system or it said one (docs/adr/0243, D2; docs/adr/0238, step 8), which the
             // removal appends, or it said that a person stands no more, whom the removal ends.
-            let facts = facts_of(&finished.facts);
+            let named = Named::of(
+                finished.blobs.as_deref(),
+                &finished.facts,
+                &finished.observed,
+                &outgoing,
+            );
+            let facts = facts_of(&finished.facts, &named.facts);
             let versions = versions_of(&finished.observed);
-            let observed = observations_of(&finished.observed, &versions);
+            let observed = observations_of(&finished.observed, &versions, &named.observed);
             let revoked = persons_of(&finished.revoked);
             // docs/adr/0243, D6: the removal leaves the entries it carries out, the last it took of
             // each journal among them.
@@ -5265,13 +5351,21 @@ where
             // docs/adr/0150, the amendment of 2026-12-27: and it is done with every operation, those
             // in hand among them, which keep nothing from here on.
             let over = finished.tenure.end();
+            // docs/adr/0153, D4: no grant of a session outlives it; what it said and sent holds its
+            // own.
+            let ended_blobs = finished
+                .blobs
+                .as_ref()
+                .map_or_else(Vec::new, |blobs| blobs.ended());
+            let blobs: Vec<GrantChange<'_>> = ended_blobs.iter().map(Moved::change).collect();
             let nothing_kept_by_the_removal = host_sessions.is_empty()
                 && facts.is_empty()
                 && outgoing.is_empty()
                 && observed.is_empty()
                 && revoked.is_empty()
                 && left.is_empty()
-                && over.is_empty();
+                && over.is_empty()
+                && blobs.is_empty();
             let removed =
                 if finished.version == 0 && outbound.is_empty() && nothing_kept_by_the_removal {
                     Ok(None)
@@ -5293,7 +5387,7 @@ where
                             blobs: &[],
                         })
                         .collect();
-                    let enqueues = enqueues_of(&outgoing);
+                    let enqueues = enqueues_of(&outgoing, &named.queued);
                     self.committer
                         .write(
                             key,
@@ -5308,6 +5402,7 @@ where
                                 under: &under,
                                 queue: &enqueues,
                                 revoked: &revoked,
+                                blobs: &blobs,
                                 ..Write::delete(finished.version, fence)
                             },
                         )
@@ -5335,6 +5430,11 @@ where
                     ended = true;
                 }
                 Ok(_) => {}
+                Err(WriteError::Conflict(Conflict::Collected)) => {
+                    self.error(PoolError::BlobCollected {
+                        key: key.to_string(),
+                    });
+                }
                 Err(WriteError::Conflict(conflict)) => self.error(PoolError::LeaseLost {
                     key: key.to_string(),
                     reason: alloc::format!("its end was refused: {conflict}"),
@@ -5742,11 +5842,13 @@ fn versions_of(observed: &[ObservedChange]) -> Vec<Vec<u8>> {
 fn observations_of<'a>(
     observed: &'a [ObservedChange],
     versions: &'a [Vec<u8>],
+    blobs: &'a [Vec<Address>],
 ) -> Vec<Observed<'a>> {
     observed
         .iter()
         .zip(versions)
-        .map(|(observed, version)| Observed {
+        .zip(blobs)
+        .map(|((observed, version), blobs)| Observed {
             name: observed.stream,
             origin: &observed.change.origin,
             version,
@@ -5757,16 +5859,54 @@ fn observations_of<'a>(
                 valid_ms: observed.change.entry.valid_ms,
                 actor: None,
                 read: &[],
-                blobs: &[],
+                blobs,
             },
         })
         .collect()
 }
 
-/// The facts `said` holds, in their order, as a write appends them.
-fn facts_of(said: &[Said]) -> Vec<Fact<'_>> {
+/// The blobs what a run said and sent names, which a write gives each entry and each envelope its own
+/// grants of (docs/adr/0153, D4): one list for each, in their order.
+struct Named {
+    facts: Vec<Vec<Address>>,
+    observed: Vec<Vec<Address>>,
+    queued: Vec<Vec<Address>>,
+}
+
+impl Named {
+    /// What `facts`, `observed` and `outgoing` name of the blobs `ledger` holds them to; nothing of a
+    /// machine that holds none.
+    fn of(
+        ledger: Option<&Ledger>,
+        facts: &[Said],
+        observed: &[ObservedChange],
+        outgoing: &[checkpoint::Append],
+    ) -> Self {
+        let held = |blobs: &[BlobInTransit]| {
+            ledger.map_or_else(Vec::new, |ledger| ledger.addresses(blobs))
+        };
+        Self {
+            facts: facts.iter().map(|said| held(&said.entry.blobs)).collect(),
+            observed: observed
+                .iter()
+                .map(|observed| held(&observed.change.entry.blobs))
+                .collect(),
+            queued: outgoing
+                .iter()
+                .map(|sent| {
+                    ledger.map_or_else(Vec::new, |ledger| ledger.addresses_of(&sent.envelope))
+                })
+                .collect(),
+        }
+    }
+}
+
+/// The facts `said` holds, in their order, as a write appends them, each with the blobs of `blobs` it
+/// names.
+fn facts_of<'a>(said: &'a [Said], blobs: &'a [Vec<Address>]) -> Vec<Fact<'a>> {
     said.iter()
-        .map(|Said { entry, read }| Fact {
+        .zip(blobs)
+        .map(|(Said { entry, read }, blobs)| Fact {
             schema: entry.schema,
             revision: entry.revision,
             data: FactData::Bytes(&entry.data),
@@ -5782,7 +5922,7 @@ fn facts_of(said: &[Said]) -> Vec<Fact<'_>> {
             }),
             // docs/adr/0116, D5: what the decision had read of the journals the session follows.
             read: read.as_slice(),
-            blobs: &[],
+            blobs,
         })
         .collect()
 }
@@ -5945,15 +6085,20 @@ fn position_in(text: &str, field: &str) -> Result<Option<u64>, String> {
     ))
 }
 
-/// The appends to queues `outgoing` makes (docs/adr/0182, D2), in its order.
-fn enqueues_of(outgoing: &[checkpoint::Append]) -> Vec<Enqueue<'_>> {
+/// The appends to queues `outgoing` makes (docs/adr/0182, D2), in its order, each with the blobs of
+/// `blobs` its envelope names.
+fn enqueues_of<'a>(
+    outgoing: &'a [checkpoint::Append],
+    blobs: &'a [Vec<Address>],
+) -> Vec<Enqueue<'a>> {
     outgoing
         .iter()
-        .map(|outgoing| Enqueue {
+        .zip(blobs)
+        .map(|(outgoing, blobs)| Enqueue {
             receiver: &outgoing.receiver,
             key: &outgoing.key,
             envelope: FactData::Bytes(&outgoing.envelope),
-            blobs: &[],
+            blobs,
         })
         .collect()
 }

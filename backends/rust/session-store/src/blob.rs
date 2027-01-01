@@ -172,6 +172,24 @@ pub fn journal_entry(position: u64) -> String {
     position.to_string()
 }
 
+/// The id the envelope at `position` of the queue from the machine `sender` to the machine
+/// `receiver` holds its grants under, as a holder of [`HolderKind::SessionEnvelope`]: in the order
+/// of the positions of one queue, and never between two of another.
+pub fn session_envelope(sender: &str, receiver: &str, position: u64) -> String {
+    format!(
+        "{}:{sender}:{}:{receiver}:{position:020}",
+        sender.len(),
+        receiver.len()
+    )
+}
+
+/// What makes the handle a holder asks for a blob by (ADR 0153, D3): the same each time for one
+/// holder and one address, another for every other, and made by nobody else. The store computes none.
+pub trait BlobHandles: Send + Sync {
+    /// The handle `holder` has, or would have, for the blob of `address`.
+    fn handle(&self, holder: Holder<'_>, address: &Address) -> String;
+}
+
 /// The handle of a grant the store itself gives ([`HolderKind::is_the_stores`]): the address of its
 /// blob in lowercase hexadecimal, which what the holder keeps names it by already.
 pub fn named_by(address: &Address) -> String {
@@ -534,16 +552,6 @@ pub(crate) mod rules {
     /// the length says where the client's name ends.
     pub(crate) fn outbox_envelope(client: &str, number: u64) -> String {
         format!("{}:{client}:{number:020}", client.len())
-    }
-
-    /// What the grants of the row at `position` of the queue from `sender` to `receiver` are held
-    /// under, in the order of the positions of a queue, as [`outbox_envelope`] orders a client's.
-    pub(crate) fn queue_row(sender: &str, receiver: &str, position: u64) -> String {
-        format!(
-            "{}:{sender}:{}:{receiver}:{position:020}",
-            sender.len(),
-            receiver.len()
-        )
     }
 
     /// What the grants of the row `key` of the changelog the store numbers `log` are held under.

@@ -7,6 +7,7 @@
 use std::path::Path;
 use std::sync::Arc;
 
+use sce_rust_crypto::blobs::HandleKey;
 use sce_rust_crypto::keyring::Keyring;
 use sce_rust_crypto::random::SystemRandom;
 use sce_rust_crypto::sealed::{Sealed, SealingKeys};
@@ -15,10 +16,12 @@ use sce_rust_crypto::Zeroizing;
 use sce_rust_mesh::https::principal::AddressKey;
 use sce_rust_mesh::pool::PoolStores;
 use sce_rust_mesh::queues::Queues;
+use sce_rust_runtime::saved_state::BlobPlaces;
+use sce_rust_session_store::blob::BlobHandles;
 use sce_rust_session_store::{
-    AuditStore, CredentialStore, ExchangeStore, Failure, JournalStore, KvStore, MembershipStore,
-    OutboundCredentialStore, PublishingStore, QueueStore, RevokedMember, Settlement, Settling,
-    SqliteStore,
+    AuditStore, BlobStore, CredentialStore, ExchangeStore, Failure, JournalStore, KvStore,
+    MembershipStore, OutboundCredentialStore, PublishingStore, QueueStore, RevokedMember,
+    Settlement, Settling, SqliteStore,
 };
 
 use crate::configuration::KEY_BYTES;
@@ -54,18 +57,22 @@ pub(crate) struct Pooled {
 
 impl Pooled {
     /// What either form of the store keeps, of `handle`.
-    fn over<S>(handle: S, queues: &Arc<Queues>) -> Self
+    fn over<S>(handle: S, queues: &Arc<Queues>, handles: Option<Arc<dyn BlobHandles>>) -> Self
     where
-        S: JournalStore + QueueStore + PublishingStore + 'static,
+        S: JournalStore + QueueStore + PublishingStore + BlobStore + 'static,
     {
         let handle = Arc::new(handle);
+        let kept = PoolStores::of(Arc::clone(&handle))
+            .members()
+            .values()
+            .queues(Arc::clone(queues))
+            .journal();
+        let kept = match handles {
+            Some(handles) => kept.blobs(handles),
+            None => kept,
+        };
         Self {
-            stores: PoolStores::of(Arc::clone(&handle))
-                .members()
-                .values()
-                .queues(Arc::clone(queues))
-                .journal()
-                .into(),
+            stores: kept.into(),
             members: handle,
         }
     }
@@ -163,32 +170,61 @@ impl Stores {
         }
     }
 
-    /// What the pool of `machine` keeps its sessions in, joined to the store bindings of the server
-    /// by `queues`.
+    /// What makes the handles of the blobs the store keeps (docs/adr/0153, D3), the key drawn into
+    /// the key ring at `now_ms` where it holds none. A server given no key-encryption key has no ring
+    /// to keep one in, and serves no machine that holds references to blobs.
+    fn blob_handles(&self, machine: &str, now_ms: u64) -> Result<Arc<dyn BlobHandles>, Refusal> {
+        let ring = self.keyring().ok_or_else(|| {
+            Refusal::new(
+                exit::CONFIG,
+                format!(
+                    "{machine} holds references to blobs, whose handles are made under a key of the \
+                     key ring: the server needs a key-encryption key"
+                ),
+            )
+        })?;
+        HandleKey::from_keyring(&ring, now_ms, &mut SystemRandom)
+            .map(|key| Arc::new(key) as Arc<dyn BlobHandles>)
+            .map_err(|error| {
+                Refusal::new(
+                    exit::CONFIG,
+                    format!("the key of the handles of blobs was not read: {error}"),
+                )
+            })
+    }
+
+    /// What the pool of `machine`, whose sessions hold references to blobs at `places`, keeps its
+    /// sessions in at `now_ms`, joined to the store bindings of the server by `queues`.
     pub(crate) fn pooled(
         &self,
         machine: &str,
+        places: &BlobPlaces,
         queues: &Arc<Queues>,
+        now_ms: u64,
         #[cfg(feature = "failpoints")] watched: Option<&Arc<Failpoints>>,
-    ) -> Pooled {
+    ) -> Result<Pooled, Refusal> {
+        let handles = places
+            .any()
+            .then(|| self.blob_handles(machine, now_ms))
+            .transpose()?;
         let file = self.file.of_machine(machine);
-        match &self.sealing {
+        Ok(match &self.sealing {
             None => {
                 #[cfg(feature = "failpoints")]
                 if let Some(points) = watched {
-                    return Pooled::over(Watched::over(file, points), queues);
+                    return Ok(Pooled::over(Watched::over(file, points), queues, handles));
                 }
-                Pooled::over(file, queues)
+                Pooled::over(file, queues, handles)
             }
             Some(keys) => {
                 let sealed = Sealed::new(file, keys.clone());
                 #[cfg(feature = "failpoints")]
                 if let Some(points) = watched {
-                    return Pooled::over(Watched::over(sealed, points), queues);
+                    return Ok(Pooled::over(Watched::over(sealed, points), queues, handles));
                 }
-                Pooled::over(sealed, queues)
+                Pooled::over(sealed, queues, handles)
             }
-        }
+        })
     }
 
     /// A key ring over the store, the keys of its rows sealed as every value is; `None` for a
@@ -213,6 +249,8 @@ mod tests {
     use crate::testing::Scratch;
     use sce_rust_crypto::keyring::Purpose;
     use sce_rust_mesh::pool::StorePart;
+    use sce_rust_runtime::saved_state::BlobPlace;
+    use sce_rust_session_store::blob::{Holder, HolderKind};
     use sce_rust_session_store::{
         Changes, Fact, FactData, Journal, KeyUse, Person, SessionStore, Terms, Write,
     };
@@ -223,15 +261,32 @@ mod tests {
         Some(Zeroizing::new([byte; KEY_BYTES]))
     }
 
+    /// Where a machine whose one variable is a reference to a blob holds it.
+    const PICTURED: BlobPlaces = BlobPlaces {
+        variables: &[BlobPlace {
+            of: "picture",
+            path: &[],
+        }],
+        events: &[],
+        children: &[],
+    };
+
+    /// What the pool of `machine`, which holds references to blobs at `places`, is given.
+    fn pooled(stores: &Stores, machine: &str, places: &BlobPlaces) -> Result<Pooled, Refusal> {
+        stores.pooled(
+            machine,
+            places,
+            &Queues::new(),
+            NOW,
+            #[cfg(feature = "failpoints")]
+            None,
+        )
+    }
+
     /// What `machine`'s pool keeps its sessions in.
     fn of_pool(stores: &Stores, machine: &str) -> Arc<dyn MembershipStore> {
-        stores
-            .pooled(
-                machine,
-                &Queues::new(),
-                #[cfg(feature = "failpoints")]
-                None,
-            )
+        pooled(stores, machine, &BlobPlaces::NONE)
+            .unwrap_or_else(|refusal| panic!("{machine}: {refusal:?}"))
             .members
     }
 
@@ -301,16 +356,44 @@ mod tests {
         for (file, sealed) in [("clear.db", false), ("sealed.db", true)] {
             let stores = Stores::open(&scratch.path(file), sealed, wrapping(7), NOW)
                 .unwrap_or_else(|refusal| panic!("{file}: {refusal:?}"));
-            let pooled = stores.pooled(
-                "orders",
-                &Queues::new(),
-                #[cfg(feature = "failpoints")]
-                None,
-            );
+            let pooled = pooled(&stores, "orders", &PICTURED)
+                .unwrap_or_else(|refusal| panic!("{file}: {refusal:?}"));
             for part in StorePart::EVERY {
                 assert!(pooled.stores.keeps(part), "{file} is given no {part:?}");
             }
         }
+    }
+
+    /// docs/adr/0153, D3: a machine that holds references to blobs is served by a server whose key
+    /// ring keeps the key their handles are made under, and refused by one that holds no ring; one
+    /// that holds none is served by either, and draws no key. Red if a pool is made whose handles
+    /// another start of the server does not make, or if every server needs a ring.
+    #[test]
+    fn a_machine_that_holds_blobs_needs_a_key_ring() {
+        let scratch = Scratch::new("stores-blobs");
+        let stores = Stores::open(&scratch.path("clear.db"), false, None, NOW)
+            .unwrap_or_else(|refusal| panic!("{refusal:?}"));
+        let refused = pooled(&stores, "albums", &PICTURED).err().expect("no ring");
+        assert_eq!(refused.status(), exit::CONFIG);
+        let served = pooled(&stores, "orders", &BlobPlaces::NONE).expect("needs no ring");
+        assert!(!served.stores.keeps(StorePart::Blobs));
+
+        let holder = Holder {
+            kind: HolderKind::Session,
+            id: "s1",
+        };
+        let handle = |stores: &Stores| {
+            stores
+                .blob_handles("albums", NOW)
+                .unwrap_or_else(|refusal| panic!("{refusal:?}"))
+                .handle(holder, &[7; 32])
+        };
+        let ringed = |file: &str| {
+            Stores::open(&scratch.path(file), false, wrapping(7), NOW)
+                .unwrap_or_else(|refusal| panic!("{refusal:?}"))
+        };
+        assert_eq!(handle(&ringed("ring.db")), handle(&ringed("ring.db")));
+        assert_ne!(handle(&ringed("ring.db")), handle(&ringed("other.db")));
     }
 
     /// docs/adr/0116, the amendment of 2026-12-27: a store of either form is held to a value once a

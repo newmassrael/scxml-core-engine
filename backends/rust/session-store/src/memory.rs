@@ -17,7 +17,9 @@ use crate::audit::{
     NoCheckpointAt,
 };
 use crate::batch::{Batched, Committed, Decided};
-use crate::blob::{journal_entry, rules as blob_rules, CollectedBlob, HolderKind};
+use crate::blob::{
+    journal_entry, rules as blob_rules, session_envelope, CollectedBlob, HolderKind,
+};
 use crate::exchanges::{ExchangeStore, Keeping, KeptIdentity, KeptRequest, OperationIdentity};
 use crate::journal::{
     recorded, Actor, AsOf, AsOfCursor, AsOfError, Fact, Journal, JournalEntry, JournalPage,
@@ -712,7 +714,7 @@ impl Records {
             .map(|((queue, entry), enqueue)| {
                 self.blobs.carry(
                     HolderKind::SessionEnvelope,
-                    &blob_rules::queue_row(&queue.sender, &queue.receiver, entry.position),
+                    &session_envelope(&queue.sender, &queue.receiver, entry.position),
                     enqueue.blobs,
                 );
                 self.keep_queued(queue, entry)
@@ -2745,7 +2747,7 @@ impl QueueStore for MemoryStore {
             records.queue_rows.remove(row);
             records.blobs.put_down(
                 HolderKind::SessionEnvelope,
-                &blob_rules::queue_row(queue.sender, queue.receiver, row.1),
+                &session_envelope(queue.sender, queue.receiver, row.1),
             );
         }
         records.blobs.settle();

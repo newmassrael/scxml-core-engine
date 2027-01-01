@@ -150,6 +150,10 @@ pub(crate) fn described(machine: &str, error: &PoolError) -> (Level, String) {
                  (now {current:?})"
             ),
         ),
+        PoolError::BlobCollected { .. } => (
+            Level::Info,
+            "a run that took in a blob the store collected since was not kept".to_string(),
+        ),
         PoolError::Unpositioned { event, reason, .. } => (
             Level::Warning,
             format!("an envelope {event} carries no position to wait for: {reason}"),

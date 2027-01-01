@@ -8,12 +8,18 @@
 
 use std::sync::Arc;
 
+use sce_rust_crypto::blobs::HandleKey;
 use sce_rust_crypto::sealed::{Sealed, SealingKey, SealingKeys};
 use sce_rust_mesh::pool::{PoolStores, StorePart};
 use sce_rust_mesh::pool_conformance::{self as kit, PooledStore};
 use sce_rust_mesh::queues::Queues;
 use sce_rust_session_store::{MemoryStore, SqliteStore};
 use sce_server_suite::scratch::Scratch;
+
+/// What makes the handles of the blobs a store keeps, as every process over it makes them.
+fn handles() -> Arc<HandleKey> {
+    Arc::new(HandleKey::new([0x07; 32]))
+}
 
 /// The store in memory, which the processes of a run share.
 struct InMemory(MemoryStore);
@@ -39,6 +45,7 @@ impl PooledStore for InMemory {
             .values()
             .queues(queues)
             .journal()
+            .blobs(handles())
             .into()
     }
 }
@@ -69,6 +76,7 @@ impl PooledStore for InFile {
             .values()
             .queues(queues)
             .journal()
+            .blobs(handles())
             .into()
     }
 }
@@ -109,6 +117,7 @@ impl PooledStore for SealedFile {
             .values()
             .queues(queues)
             .journal()
+            .blobs(handles())
             .into()
     }
 }

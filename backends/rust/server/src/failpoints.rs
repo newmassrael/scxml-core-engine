@@ -26,15 +26,18 @@ use std::net::SocketAddr;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 
+use sce_rust_session_store::blob::{
+    Chunk, ChunkDigest, ChunkPlace, Finishing, GrantChange, GrantPlace, GrantRow, Holder,
+};
 use sce_rust_session_store::{
     AcquireError, AddressSecret, Admission, Append, Appended, AsOf, AsOfCursor, AsOfError, Batched,
-    Change, Changelog, Committed, Conflict, Cursor, Decided, Due, Ended, Exchange, Expiry, Fact,
-    Failure, HeldLease, Join, Joined, JournalPage, JournalStore, Judging, Lease, LeaseError,
-    Loaded, Membership, MembershipStore, Named, Note, Observation, Outbox, Owing, PersonKey,
-    Published, Queue, QueueName, QueuePage, QueueStore, Renewal, Revocation, RevokedMember,
-    RowPlace, SealedRow, SessionStore, Settlement, Settling, Stage as StagedPiece, Staged, Stored,
-    Stream, Subscribing, Subscription, SubscriptionStore, TableRow, TableRows, Terms, ValueStore,
-    Write, WriteError, Written,
+    BlobForm, BlobRow, BlobStore, BlobUsage, Change, Changelog, Committed, Conflict, Cursor,
+    Decided, Due, Ended, Exchange, Expiry, Fact, Failure, HeldBlob, HeldLease, Join, Joined,
+    JournalPage, JournalStore, Judging, Lease, LeaseError, Loaded, Membership, MembershipStore,
+    Named, Note, Observation, Outbox, Owing, PersonKey, Published, Queue, QueueName, QueuePage,
+    QueueStore, Renewal, Revocation, RevokedMember, RowPlace, SealedRow, SessionStore, Settlement,
+    Settling, Stage as StagedPiece, Staged, Stored, Stream, Subscribing, Subscription,
+    SubscriptionStore, TableRow, TableRows, Terms, ValueStore, Write, WriteError, Written,
 };
 
 use crate::exit::{self, Refusal};
@@ -1094,6 +1097,109 @@ impl<S: ValueStore> ValueStore for Watched<S> {
         sealed: &SealedRow,
     ) -> Result<bool, Failure> {
         self.reach().reseal_value_row(place, held, sealed)
+    }
+}
+
+impl<S: BlobStore> BlobStore for Watched<S> {
+    fn stage_blob(&self, holder: Holder<'_>, bound: u64, until_ms: u64) -> Result<u64, Failure> {
+        self.reach().stage_blob(holder, bound, until_ms)
+    }
+
+    fn keep_chunk(
+        &self,
+        place: ChunkPlace,
+        chunk: &Chunk,
+        now_ms: u64,
+        until_ms: u64,
+    ) -> Result<bool, Failure> {
+        self.reach().keep_chunk(place, chunk, now_ms, until_ms)
+    }
+
+    fn finish_blob(&self, finishing: &Finishing<'_>) -> Result<bool, Failure> {
+        self.reach().finish_blob(finishing)
+    }
+
+    fn change_grants(&self, changes: &[GrantChange<'_>]) -> Result<bool, Failure> {
+        self.reach().change_grants(changes)
+    }
+
+    fn held_blob(
+        &self,
+        holder: Holder<'_>,
+        handle: &str,
+        now_ms: u64,
+    ) -> Result<Option<HeldBlob>, Failure> {
+        self.reach().held_blob(holder, handle, now_ms)
+    }
+
+    fn blob_usage(&self, holder: Holder<'_>, now_ms: u64) -> Result<BlobUsage, Failure> {
+        self.reach().blob_usage(holder, now_ms)
+    }
+
+    fn chunk_digests(&self, chunks: u64) -> Result<Vec<ChunkDigest>, Failure> {
+        self.reach().chunk_digests(chunks)
+    }
+
+    fn chunk(&self, place: ChunkPlace) -> Result<Option<Chunk>, Failure> {
+        self.reach().chunk(place)
+    }
+
+    fn mark_corrupt(&self, chunks: u64) -> Result<bool, Failure> {
+        self.reach().mark_corrupt(chunks)
+    }
+
+    fn sweep_blobs(&self, now_ms: u64, limit: usize) -> Result<bool, Failure> {
+        self.reach().sweep_blobs(now_ms, limit)
+    }
+
+    fn blobs_after(&self, after: Option<u64>, limit: usize) -> Result<Vec<BlobRow>, Failure> {
+        self.reach().blobs_after(after, limit)
+    }
+
+    fn reseal_blob(&self, blob: u64, held: &BlobForm, sealed: &BlobForm) -> Result<bool, Failure> {
+        self.reach().reseal_blob(blob, held, sealed)
+    }
+
+    fn chunks_after(
+        &self,
+        after: Option<ChunkPlace>,
+        limit: usize,
+    ) -> Result<Vec<ChunkPlace>, Failure> {
+        self.reach().chunks_after(after, limit)
+    }
+
+    fn reseal_chunk(
+        &self,
+        place: ChunkPlace,
+        held: &Chunk,
+        sealed: &Chunk,
+    ) -> Result<bool, Failure> {
+        self.reach().reseal_chunk(place, held, sealed)
+    }
+
+    fn blob_grants_after(
+        &self,
+        after: Option<&GrantPlace>,
+        limit: usize,
+    ) -> Result<Vec<GrantRow>, Failure> {
+        self.reach().blob_grants_after(after, limit)
+    }
+
+    fn blob_grants_of(&self, holder: Holder<'_>) -> Result<Vec<GrantRow>, Failure> {
+        self.reach().blob_grants_of(holder)
+    }
+
+    fn blob_grant(&self, place: &GrantPlace) -> Result<Option<GrantRow>, Failure> {
+        self.reach().blob_grant(place)
+    }
+
+    fn reseal_blob_grant(
+        &self,
+        place: &GrantPlace,
+        held: &[u8],
+        sealed: &[u8],
+    ) -> Result<bool, Failure> {
+        self.reach().reseal_blob_grant(place, held, sealed)
     }
 }
 

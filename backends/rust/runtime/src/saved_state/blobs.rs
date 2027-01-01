@@ -86,6 +86,7 @@ pub enum BlobName<'s> {
     /// By the handle its holder has it by: a reference a variable holds, or one of
     /// an event a host hands its client.
     Handle {
+        /// The handle.
         handle: &'s str,
         /// The blob the fields beside the handle say, where they say one. Whoever
         /// wrote the reference wrote them too.
@@ -184,7 +185,9 @@ impl BlobPaths {
 /// transit, and the blob.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct NamedBlob {
+    /// The handle its holder has it by, or nothing in transit.
     pub handle: String,
+    /// The blob the fields beside the handle say.
     pub blob: BlobInTransit,
 }
 

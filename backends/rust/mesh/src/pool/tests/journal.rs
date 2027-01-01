@@ -359,7 +359,8 @@ fn a_fact_said_for_a_person_is_written_as_said_for_them() {
     let lease = store
         .acquire("r1", "p1", LEASE_TTL_MS, 0)
         .expect("a lease on a key no one holds");
-    let facts = facts_of(&entries);
+    let blobs = [Vec::new(), Vec::new()];
+    let facts = facts_of(&entries, &blobs);
     store
         .write(
             "r1",

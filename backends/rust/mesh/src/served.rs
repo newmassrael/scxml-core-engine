@@ -58,8 +58,8 @@ use core::marker::PhantomData;
 use core::mem::MaybeUninit;
 
 use sce_rust_runtime::saved_state::{
-    MovedRoom, PersistentPolicy, ReadRefused, Reader, SavedState, SavedTable, StateRefusal,
-    TablePlaces,
+    BlobPlaces, MovedRoom, PersistentPolicy, ReadRefused, Reader, SavedState, SavedTable,
+    StateRefusal, TablePlaces,
 };
 use sce_rust_runtime::{Engine, SceClock};
 use sce_rust_session_store::Tenure;
@@ -147,6 +147,10 @@ where
     E: Environment + 'static,
 {
     type Machine = ServedMachine<P>;
+
+    fn blobs(&self) -> &'static BlobPlaces {
+        P::BLOBS
+    }
 
     fn start(
         &self,

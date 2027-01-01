@@ -47,8 +47,10 @@ use alloc::vec::Vec;
 use std::sync::Arc;
 
 use sce_forge_runtime::codec::SceCursor;
+use sce_rust_session_store::blob::{session_envelope, Holder, HolderKind};
 use sce_rust_session_store::{Failure, Queue, QueueEntry, QueueStore};
 
+use super::blobs::{event_of, Blob};
 use super::reader::{Item, Open, Reader, Stream, Unhanded};
 use super::{hold, sync, Input, Pool, Receipt, Refusal, SessionFactory};
 use crate::checkpoint::{Append, Checkpoint, EndpointSection};
@@ -93,6 +95,8 @@ pub(super) struct Queued {
     pub(super) counted: bool,
     /// What its position of the journals made of it.
     pub(super) judged: Judged,
+    /// The blobs its event names that its row holds (docs/adr/0153, D4).
+    pub(super) brought: Vec<Blob>,
 }
 
 /// What the position of the journals an envelope of a queue carries makes of it, as
@@ -172,6 +176,8 @@ impl Item for Entry {
         T: Transport + 'static,
         E: Environment + Clone + 'static,
     {
+        // Read before a place is taken for a notice, which one that is not handed gives back.
+        let brought = pool.brought_by_row(&self.from, position, &self.envelope)?;
         let judged = pool.judge_stored(&self.from, &self.envelope, placeless)?;
         Ok(Input::Queued(Box::new(Queued {
             from: self.from.clone(),
@@ -181,6 +187,7 @@ impl Item for Entry {
             receipt,
             counted: true,
             judged,
+            brought,
         })))
     }
 }
@@ -271,6 +278,28 @@ where
             );
         }
         run.into_iter().collect()
+    }
+
+    /// The blobs the event of `envelope` names that its row at `position` of the queue from `from`
+    /// holds (docs/adr/0153, D4), which whoever takes it in is given a grant of its own of.
+    fn brought_by_row(
+        &self,
+        from: &str,
+        position: u64,
+        envelope: &[u8],
+    ) -> Result<Vec<Blob>, Unhanded> {
+        let Some(side) = &self.blob_side else {
+            return Ok(Vec::new());
+        };
+        let Some((event, data)) = event_of(envelope) else {
+            return Ok(Vec::new());
+        };
+        let row = session_envelope(from, self.machine.name, position);
+        let carrier = Holder {
+            kind: HolderKind::SessionEnvelope,
+            id: &row,
+        };
+        self.brought(side, carrier, &event, &data)
     }
 
     /// Judge `bytes`, an envelope a session of the machine `from` sent, by the position of the

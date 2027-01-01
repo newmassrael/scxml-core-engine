@@ -16,7 +16,9 @@ use crate::audit::{
     NoCheckpointAt, CHAIN_BYTES,
 };
 use crate::batch::{Batched, Committed, Decided};
-use crate::blob::{journal_entry, rules as blob_rules, CollectedBlob, HolderKind};
+use crate::blob::{
+    journal_entry, rules as blob_rules, session_envelope, CollectedBlob, HolderKind,
+};
 use crate::credentials::{
     CredentialStore, Digest, PinRow, PinStore, Revoked, TokenRow, TokenStore, DIGEST_BYTES,
 };
@@ -1710,7 +1712,7 @@ fn queue_in(
         blobs::carry(
             connection,
             HolderKind::SessionEnvelope,
-            &blob_rules::queue_row(machine, enqueue.receiver, position),
+            &session_envelope(machine, enqueue.receiver, position),
             enqueue.blobs,
         )?;
         queued.push(Queued {
@@ -4574,8 +4576,8 @@ impl QueueStore for SqliteStore {
         blobs::put_down(
             &transaction,
             HolderKind::SessionEnvelope,
-            &blob_rules::queue_row(queue.sender, queue.receiver, 0),
-            &blob_rules::queue_row(queue.sender, queue.receiver, kept),
+            &session_envelope(queue.sender, queue.receiver, 0),
+            &session_envelope(queue.sender, queue.receiver, kept),
         )?;
         blobs::settle(&transaction)?;
         transaction.commit()?;

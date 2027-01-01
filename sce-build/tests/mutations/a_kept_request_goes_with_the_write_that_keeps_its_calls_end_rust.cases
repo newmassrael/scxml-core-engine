@@ -50,8 +50,8 @@ PY
 mutation_case "a removal of a session never saved leaves what its children kept" <<'PY'
 edit("backends/rust/mesh/src/pool.rs",
      r'''                && left.is_empty()
-                && over.is_empty();''',
-     r'''                && left.is_empty();''')
+                && over.is_empty()''',
+     r'''                && left.is_empty()''')
 PY
 
 mutation_case "a request is kept whoever holds the session" <<'PY'

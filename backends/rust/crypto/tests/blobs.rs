@@ -18,8 +18,8 @@ use sce_rust_crypto::random::{ScriptedRandom, SystemRandom};
 use sce_rust_crypto::sealed::{Resealed, Sealed, SealingKey, SealingKeys};
 use sce_rust_crypto::wrap::KeyEncryptionKey;
 use sce_rust_session_store::blob::{
-    Chunk, ChunkDigest, ChunkPlace, Finishing, Grant, GrantChange, GrantPlace, GrantRow, Holder,
-    HolderKind, CHUNK_BYTES, MAX_BYTES,
+    BlobHandles, Chunk, ChunkDigest, ChunkPlace, Finishing, Grant, GrantChange, GrantPlace,
+    GrantRow, Holder, HolderKind, CHUNK_BYTES, MAX_BYTES,
 };
 use sce_rust_session_store::{
     Actor, Address, BlobForm, BlobRow, BlobStore, BlobUsage, Failure, HeldBlob, MemoryKeys,

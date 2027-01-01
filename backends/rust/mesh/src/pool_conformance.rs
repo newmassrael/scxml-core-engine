@@ -8,13 +8,14 @@
 //! The machine of the kit is a tally: it keeps the name of everything it is told, in the order it
 //! was told it. It is told by a client, and, as the combination says, by an instance of an open
 //! machine, by a machine bound over the store, which it answers for each name, and by an entry of
-//! a journal; and it publishes how many names it holds.
+//! a journal; it publishes how many names it holds; and it keeps the blob a name comes with, from
+//! the store alone, which its answer for the name carries on.
 //!
 //! * [`every_combination_serves_as_it_is_killed`]: the process that serves the tally is killed
 //!   after each of its steps in turn, and another serves on from what the store keeps: every name
 //!   is taken in once, and at every step of either the parts of the store agree: the names the
-//!   checkpoint holds, the answers in the queue, the number published and how far the journal and
-//!   the queue were read are of one write. [`serves_as_it_is_killed`] does so for one combination.
+//!   checkpoint holds, the answers in the queue, the number published, how far the journal and the
+//!   queue were read, and who holds which blob are of one write. [`serves_as_it_is_killed`] does so for one combination.
 //! * [`a_refused_write_keeps_nothing_of_any_part`]: a write the store refuses, since an incarnation
 //!   it was made under ended, keeps none of that, and what it took in is taken in once by a later one.
 //! * [`a_machine_that_needs_more_than_the_store_keeps_is_refused`]: the pool is not made, and the
@@ -31,12 +32,17 @@ use std::sync::{Arc, PoisonError};
 use sce_forge_runtime::codec::SceCursor;
 use sce_rust_runtime::json::{self, Value};
 use sce_rust_runtime::record_cbor;
-use sce_rust_runtime::saved_state::{SavedInvokes, SavedState};
-use sce_rust_runtime::HostSendRequest;
-use sce_rust_session_store::{
-    Admission, Cursor, Enqueue, Fact, FactData, JournalStore, MembershipStore, Owed, Published,
-    Queue, QueueStore, SessionStore, Tenure, Write,
+use sce_rust_runtime::saved_state::{BlobPlace, BlobPlaces, HeldStep, SavedInvokes, SavedState};
+use sce_rust_runtime::{BlobInTransit, HostSendRequest};
+use sce_rust_session_store::blob::{
+    named_by, session_envelope, BlobStore, GrantChange, Holder, HolderKind,
 };
+use sce_rust_session_store::blob_conformance::keep_one;
+use sce_rust_session_store::{
+    Address, Admission, Cursor, Enqueue, Fact, FactData, JournalStore, MembershipStore, Owed,
+    Published, Queue, QueueStore, SessionStore, Tenure, Write,
+};
+use sha2::{Digest, Sha256};
 
 use crate::checkpoint;
 use crate::endpoint::{EngineCall, MESH_PROCESSOR_TYPE};
@@ -79,8 +85,37 @@ const ROOM: &str = "r1";
 const FEEDING: &str = "f1";
 
 /// The record of an entry of [`STREAM`] (`sce_build::forge::payload_record::describe`).
-const TELL_RECORD: &str =
-    r#"{"record":[["name",false,{"text":32},null],["room",false,{"text":16},null]]}"#;
+const TELL_RECORD: &str = r#"{"record":[["blob",true,{"record":[["handle",false,{"text":64},null],["size",false,{"uint":64},null],["sha256",false,{"text":64},null]]},null],["name",false,{"text":32},null],["room",false,{"text":16},null]]}"#;
+
+/// Where the tally holds the blobs it was told of, and where what it is told and answers names one.
+static BLOBS: BlobPlaces = BlobPlaces {
+    variables: &[BlobPlace {
+        of: "blobs",
+        path: &[HeldStep::Items],
+    }],
+    events: &[
+        BlobPlace {
+            of: TELL,
+            path: &[HeldStep::Field("blob")],
+        },
+        BlobPlace {
+            of: TOLD,
+            path: &[HeldStep::Field("blob")],
+        },
+    ],
+    children: &[],
+};
+
+/// Who uploaded each blob, which lets go of it once what tells the tally of it holds it.
+const UPLOADER: Holder<'static> = Holder {
+    kind: HolderKind::Client,
+    id: "kit-uploader",
+};
+
+/// The blob `name` comes with.
+fn blob_of(name: &str) -> Address {
+    Sha256::digest(name.as_bytes()).into()
+}
 
 /// How long a lease of the kit's pools lasts, and an instance's membership: past every lease a run
 /// waits out.
@@ -221,7 +256,7 @@ fn machine(needs: &[StorePart]) -> Machine {
 /// The store under test, as the processes of one deployment open it.
 pub trait PooledStore {
     /// One machine's handle on it.
-    type Handle: JournalStore + QueueStore + MembershipStore + 'static;
+    type Handle: JournalStore + QueueStore + MembershipStore + BlobStore + 'static;
 
     /// The handle of `machine`, as a process that starts opens it.
     fn open(&self, machine: &str) -> Self::Handle;
@@ -258,19 +293,67 @@ fn text_in(data: &str, name: &str) -> String {
     }
 }
 
-/// The data that tells the session of the kit `name`.
-fn telling(name: &str) -> String {
+/// The data that tells the session of the kit `name`, with `blob`, where it comes with one, in
+/// transit.
+fn telling(name: &str, blob: Option<&BlobInTransit>) -> String {
+    let blob = blob.map_or_else(|| "null".to_string(), |blob| reference("", blob));
     alloc::format!(
-        r#"{{"name":{},"room":{}}}"#,
+        r#"{{"blob":{blob},"name":{},"room":{}}}"#,
         json::quote(name),
         json::quote(ROOM)
     )
 }
 
+/// A reference to `blob`, which its holder has by `handle`.
+fn reference(handle: &str, blob: &BlobInTransit) -> String {
+    alloc::format!(
+        r#"{{"handle":{},"size":"{}","sha256":{}}}"#,
+        json::quote(handle),
+        blob.size,
+        json::quote(&blob.sha256)
+    )
+}
+
+/// The blob `reference`, one [`reference`] wrote, names, and its handle.
+fn referred(reference: &str) -> (String, BlobInTransit) {
+    let size = text_in(reference, "size");
+    let blob = BlobInTransit {
+        size: size.parse().expect("a number of bytes"),
+        sha256: text_in(reference, "sha256"),
+    };
+    (text_in(reference, "handle"), blob)
+}
+
 /// The tally of one session, written by hand in the shape a generated machine has to the pool.
 struct Tally {
     names: Vec<String>,
+    /// The references it holds, as its state is saved with them.
+    blobs: Vec<Value>,
     endpoint: SessionEndpoint<KitWire, KitClock>,
+}
+
+impl Tally {
+    /// Take in the blob `data` names, as a generated machine takes one in (docs/adr/0153, D3), and
+    /// answer it as it leaves again.
+    fn keep_blob(&mut self, data: &str) -> Option<BlobInTransit> {
+        let told = json::parse(data).expect("what it is told is JSON");
+        let blob = told.member("blob").filter(|blob| **blob != Value::Null)?;
+        let (_, blob) = referred(&json::write(blob));
+        let door = self
+            .endpoint
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .blob_door()
+            .expect("a machine that holds blobs is given a door");
+        let handle = door
+            .take(TALLY, &blob)
+            .unwrap_or_else(|| panic!("what told it of {blob:?} holds it"));
+        self.blobs
+            .push(json::parse(&reference(&handle, &blob)).expect("a reference is JSON"));
+        let leaves = door.held(TALLY, &handle);
+        assert_eq!(leaves, Some(blob), "the tally holds what it took");
+        leaves
+    }
 }
 
 impl SessionMachine for Tally {
@@ -297,6 +380,7 @@ impl SessionMachine for Tally {
             }
             assert_eq!(event.name, TELL, "{event:?}");
             let name = text_in(&event.metadata.data, "name");
+            let blob = self.keep_blob(&event.metadata.data);
             if event
                 .metadata
                 .origin_address()
@@ -309,7 +393,7 @@ impl SessionMachine for Tally {
                         processor_type: MESH_PROCESSOR_TYPE.to_string(),
                         event_name: TOLD.to_string(),
                         target: alloc::format!("#{FEEDER}"),
-                        event_data: telling(&name),
+                        event_data: telling(&name, blob.as_ref()),
                         ..HostSendRequest::default()
                     });
             }
@@ -332,6 +416,7 @@ impl SessionMachine for Tally {
                     COUNT.to_string(),
                     Value::Number(self.names.len().to_string()),
                 ),
+                ("blobs".to_string(), Value::Array(self.blobs.clone())),
             ],
             history: Vec::new(),
             pending: Vec::new(),
@@ -356,10 +441,17 @@ impl SessionMachine for Tally {
 }
 
 /// The factory of tallies.
-struct Tallies;
+struct Tallies {
+    /// Where its machine holds references to blobs.
+    places: &'static BlobPlaces,
+}
 
 impl SessionFactory<KitWire, KitClock> for Tallies {
     type Machine = Tally;
+
+    fn blobs(&self) -> &'static BlobPlaces {
+        self.places
+    }
 
     fn start(
         &self,
@@ -369,6 +461,7 @@ impl SessionFactory<KitWire, KitClock> for Tallies {
     ) -> Result<Tally, String> {
         Ok(Tally {
             names: Vec::new(),
+            blobs: Vec::new(),
             endpoint: Arc::clone(endpoint),
         })
     }
@@ -382,6 +475,10 @@ impl SessionFactory<KitWire, KitClock> for Tallies {
     ) -> Result<Tally, String> {
         Ok(Tally {
             names: names_of(state)?,
+            blobs: match state.variable("blobs") {
+                Ok(Value::Array(blobs)) => blobs.clone(),
+                other => return Err(alloc::format!("its blobs are {other:?}")),
+            },
             endpoint: Arc::clone(endpoint),
         })
     }
@@ -453,7 +550,13 @@ impl<O: PooledStore> Run<O> {
                 lease_ttl_ms: LEASE_TTL_MS,
                 renew_every_ms: LEASE_TTL_MS / 3,
             },
-            Tallies,
+            Tallies {
+                places: if self.needs(StorePart::Blobs) {
+                    &BLOBS
+                } else {
+                    &BlobPlaces::NONE
+                },
+            },
             self.store.stores(Arc::clone(handle), Queues::new()),
             KitWire::default(),
             self.clock.clone(),
@@ -478,8 +581,48 @@ impl<O: PooledStore> Run<O> {
         Process { pool, handle }
     }
 
-    /// An envelope of `source`, by its instance if it is one's, that tells `name`.
-    fn envelope(&mut self, source: &str, instance: Option<&str>, name: &str) -> Vec<u8> {
+    /// Upload to `store` the blob `name` comes with, where the combination keeps blobs, and answer how
+    /// what tells the tally of it says it, and what it holds.
+    fn uploaded(&self, store: &O::Handle, name: &str) -> (Option<BlobInTransit>, Vec<Address>) {
+        if !self.needs(StorePart::Blobs) {
+            return (None, Vec::new());
+        }
+        let address = blob_of(name);
+        keep_one(store, &address, UPLOADER, name);
+        let held = store
+            .held_blob(UPLOADER, name, self.clock.at())
+            .unwrap_or_else(|failure| panic!("the store does not answer: {failure}"))
+            .expect("the blob just uploaded");
+        let blob = BlobInTransit {
+            size: held.size,
+            sha256: named_by(&address),
+        };
+        (Some(blob), alloc::vec![address])
+    }
+
+    /// The uploader lets go of the blob `name` comes with, which what tells the tally of it holds by
+    /// then.
+    fn let_go(&self, store: &O::Handle, name: &str) {
+        let end = GrantChange::End {
+            holder: UPLOADER,
+            handle: name,
+        };
+        if self.needs(StorePart::Blobs) {
+            assert!(store
+                .change_grants(&[end])
+                .unwrap_or_else(|failure| panic!("the store does not answer: {failure}")));
+        }
+    }
+
+    /// An envelope of `source`, by its instance if it is one's, that tells `name`, with `blob` where it
+    /// comes with one.
+    fn envelope(
+        &mut self,
+        source: &str,
+        instance: Option<&str>,
+        name: &str,
+        blob: Option<&BlobInTransit>,
+    ) -> Vec<u8> {
         self.made += 1;
         let mut id = [0x11; 16];
         id[12..].copy_from_slice(&self.made.to_be_bytes());
@@ -491,7 +634,7 @@ impl<O: PooledStore> Run<O> {
             event_type: within(TELL).expect("an event's name within its bound"),
             pattern: PatternKind::FireForget,
             datacontenttype: PayloadCodec::Json,
-            data: within(telling(name).as_bytes()).expect("data within its bound"),
+            data: within(telling(name, blob).as_bytes()).expect("data within its bound"),
             sequence_no: instance.map(|_| u64::from(self.made)),
             ..Envelope::new()
         }
@@ -500,7 +643,7 @@ impl<O: PooledStore> Run<O> {
 
     /// The client tells `name`.
     fn client_tells(&mut self, name: &str) {
-        let bytes = self.envelope(CLIENT, None, name);
+        let bytes = self.envelope(CLIENT, None, name, None);
         self.outstanding.push(Outstanding {
             name: name.to_string(),
             under: None,
@@ -510,7 +653,7 @@ impl<O: PooledStore> Run<O> {
 
     /// The instance tells `name` under the incarnation `under`.
     fn instance_tells(&mut self, name: &str, under: u64) {
-        let bytes = self.envelope(PHONE, Some(INSTANCE), name);
+        let bytes = self.envelope(PHONE, Some(INSTANCE), name, None);
         self.outstanding.push(Outstanding {
             name: name.to_string(),
             under: Some(under),
@@ -533,8 +676,9 @@ impl<O: PooledStore> Run<O> {
 
     /// A session of the feeder tells `name` over the store.
     fn feeder_tells(&mut self, name: &str) {
-        let bytes = self.envelope(FEEDER, None, name);
         let (store, now) = (self.store.open(FEEDER), self.clock.at());
+        let (blob, held) = self.uploaded(&store, name);
+        let bytes = self.envelope(FEEDER, None, name, blob.as_ref());
         let lease = store
             .acquire(FEEDING, "kit-feeder", LEASE_TTL_MS, now)
             .unwrap_or_else(|error| panic!("no lease on {FEEDING}: {error:?}"));
@@ -551,12 +695,13 @@ impl<O: PooledStore> Run<O> {
                         receiver: TALLY,
                         key: ROOM,
                         envelope: FactData::Bytes(&bytes),
-                        blobs: &[],
+                        blobs: &held,
                     }],
                     ..Write::put(b"feeding", None, version, lease.fence)
                 },
             )
             .unwrap_or_else(|error| panic!("the queue takes no envelope: {error:?}"));
+        self.let_go(&store, name);
         store
             .release(FEEDING, lease.fence)
             .unwrap_or_else(|error| panic!("the store does not release {FEEDING}: {error:?}"));
@@ -566,11 +711,11 @@ impl<O: PooledStore> Run<O> {
 
     /// The observed stream says `name`.
     fn stream_says(&mut self, name: &str) {
-        let data = record_cbor::encode(&telling(name), TELL_RECORD)
+        let store = self.store.open("");
+        let (blob, held) = self.uploaded(&store, name);
+        let data = record_cbor::encode(&telling(name, blob.as_ref()), TELL_RECORD)
             .unwrap_or_else(|refusal| panic!("an entry of its record: {refusal:?}"));
-        let observation = self
-            .store
-            .open("")
+        let observation = store
             .observe(
                 STREAM,
                 name,
@@ -582,11 +727,12 @@ impl<O: PooledStore> Run<O> {
                     valid_ms: None,
                     actor: None,
                     read: &[],
-                    blobs: &[],
+                    blobs: &held,
                 },
                 self.clock.at(),
             )
             .unwrap_or_else(|failure| panic!("the journal takes no entry: {failure}"));
+        self.let_go(&store, name);
         self.observed
             .push((observation.position(), name.to_string()));
     }
@@ -737,6 +883,20 @@ impl<O: PooledStore> Run<O> {
                 self.needs
             );
         }
+        if self.needs(StorePart::Blobs) {
+            let (queued, observed) = (held(&self.queued), held(&self.observed));
+            let brought = queued.iter().chain(&observed);
+            let tally = Holder {
+                kind: HolderKind::Session,
+                id: TALLY,
+            };
+            assert_eq!(
+                self.held_by(process, tally),
+                brought.map(|name| blob_of(name)).collect(),
+                "{:?}: the tally holds the blob of each name its state holds, and no other",
+                self.needs
+            );
+        }
         if self.needs(StorePart::Values) {
             assert_eq!(
                 self.published(process),
@@ -765,8 +925,33 @@ impl<O: PooledStore> Run<O> {
                 let envelope = Envelope::decode(&mut SceCursor::new(&row.envelope))
                     .unwrap_or_else(|error| panic!("a row that is no envelope: {error:?}"));
                 assert_eq!(envelope.event_type.to_string(), TOLD);
-                text_in(&String::from_utf8_lossy(envelope.data.as_slice()), "name")
+                let name = text_in(&String::from_utf8_lossy(envelope.data.as_slice()), "name");
+                if self.needs(StorePart::Blobs) {
+                    let row = session_envelope(TALLY, FEEDER, row.position);
+                    let answer = Holder {
+                        kind: HolderKind::SessionEnvelope,
+                        id: &row,
+                    };
+                    assert_eq!(
+                        self.held_by(process, answer),
+                        BTreeSet::from([blob_of(&name)]),
+                        "{:?}: an answer holds the blob it carries on",
+                        self.needs
+                    );
+                }
+                name
             })
+            .collect()
+    }
+
+    /// The blobs `holder` has a grant of in the store.
+    fn held_by(&self, process: &Process<O>, holder: Holder<'_>) -> BTreeSet<Address> {
+        process
+            .handle
+            .blob_grants_of(holder)
+            .unwrap_or_else(|failure| panic!("the grants do not read: {failure}"))
+            .into_iter()
+            .map(|grant| grant.address)
             .collect()
     }
 

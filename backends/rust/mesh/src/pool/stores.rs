@@ -7,15 +7,17 @@
 //! A session's checkpoint, what it sent a machine bound over the store, the values it published
 //! and the incarnations it ran under are kept by one write of one store, or none of them is. So
 //! every part of a [`PoolStores`] is one handle: [`PoolStores::of`] takes it, and each part it is
-//! named for is a contract that handle implements. What a machine needs is read from its table,
-//! by [`StorePart::needed_by`] alone; a pool is given what its store keeps, and
+//! named for is a contract that handle implements. What a machine needs is read from its table, and
+//! from where its sessions hold references to blobs, by [`StorePart::needed_by`] alone; a pool is given what its store keeps, and
 //! [`Pool::new`](super::Pool::new) refuses a machine that needs more, naming all of it.
 
 use alloc::vec::Vec;
 use std::sync::Arc;
 
+use sce_rust_runtime::saved_state::BlobPlaces;
+use sce_rust_session_store::blob::BlobHandles;
 use sce_rust_session_store::{
-    JournalStore, MembershipStore, PublishingStore, QueueStore, SessionStore,
+    BlobStore, JournalStore, MembershipStore, PublishingStore, QueueStore, SessionStore,
 };
 
 use crate::peers::{Machine, PeerLink};
@@ -35,19 +37,25 @@ pub enum StorePart {
     /// The journals it follows, which a position it is asked at is one of (docs/adr/0114, D4;
     /// docs/adr/0116, D5): [`KeptIn::journal`].
     Journal,
+    /// The blobs its sessions hold references to, and the grants of them (docs/adr/0153):
+    /// [`KeptIn::blobs`].
+    Blobs,
 }
 
 impl StorePart {
     /// Every part there is.
-    pub const EVERY: [StorePart; 4] = [
+    pub const EVERY: [StorePart; 5] = [
         StorePart::Members,
         StorePart::Values,
         StorePart::Queues,
         StorePart::Journal,
+        StorePart::Blobs,
     ];
 
-    /// Whether `machine` needs its store to keep the part.
-    pub fn needed_by(self, machine: &Machine) -> bool {
+    /// Whether `machine`, whose sessions hold references to blobs at `places`, needs its store to
+    /// keep the part. Its table does not say where they are: what its sessions are built by does
+    /// ([`SessionFactory::blobs`](super::SessionFactory::blobs)).
+    pub fn needed_by(self, machine: &Machine, places: &BlobPlaces) -> bool {
         match self {
             StorePart::Members => !machine.open_peers.is_empty(),
             StorePart::Values => machine
@@ -60,6 +68,7 @@ impl StorePart {
             StorePart::Journal => machine.sessions.is_some_and(|sessions| {
                 !sessions.follows.journals.is_empty() || sessions.position_from.is_some()
             }),
+            StorePart::Blobs => places.any(),
         }
     }
 }
@@ -71,6 +80,7 @@ pub struct PoolStores {
     pub(super) values: Option<Arc<dyn PublishingStore>>,
     pub(super) queues: Option<(Arc<dyn QueueStore>, Arc<Queues>)>,
     pub(super) journal: Option<Arc<dyn JournalStore>>,
+    pub(super) blobs: Option<(Arc<dyn BlobStore>, Arc<dyn BlobHandles>)>,
 }
 
 impl PoolStores {
@@ -84,16 +94,18 @@ impl PoolStores {
                 values: None,
                 queues: None,
                 journal: None,
+                blobs: None,
             },
             store,
         }
     }
 
-    /// The parts `machine` needs and these stores lack, all of them.
-    pub(super) fn missing_for(&self, machine: &Machine) -> Vec<StorePart> {
+    /// The parts `machine`, which holds references to blobs at `places`, needs and these stores
+    /// lack, all of them.
+    pub(super) fn missing_for(&self, machine: &Machine, places: &BlobPlaces) -> Vec<StorePart> {
         StorePart::EVERY
             .into_iter()
-            .filter(|part| part.needed_by(machine) && !self.keeps(*part))
+            .filter(|part| part.needed_by(machine, places) && !self.keeps(*part))
             .collect()
     }
 
@@ -104,19 +116,21 @@ impl PoolStores {
             StorePart::Values => self.values.is_some(),
             StorePart::Queues => self.queues.is_some(),
             StorePart::Journal => self.journal.is_some(),
+            StorePart::Blobs => self.blobs.is_some(),
         }
     }
 
     /// These stores without the parts `machine` does not need: a pool does nothing of a part its
-    /// machine's table does not state.
-    pub(super) fn for_machine(self, machine: &Machine) -> Self {
-        let needed = |part: StorePart| part.needed_by(machine);
+    /// machine does not state.
+    pub(super) fn for_machine(self, machine: &Machine, places: &BlobPlaces) -> Self {
+        let needed = |part: StorePart| part.needed_by(machine, places);
         Self {
             sessions: self.sessions,
             members: self.members.filter(|_| needed(StorePart::Members)),
             values: self.values.filter(|_| needed(StorePart::Values)),
             queues: self.queues.filter(|_| needed(StorePart::Queues)),
             journal: self.journal.filter(|_| needed(StorePart::Journal)),
+            blobs: self.blobs.filter(|_| needed(StorePart::Blobs)),
         }
     }
 }
@@ -175,6 +189,18 @@ impl<S> KeptIn<S> {
         S: JournalStore + 'static,
     {
         self.stores.journal = Some(self.store.clone());
+        self
+    }
+
+    /// The store keeps the blobs the machine's sessions hold references to (docs/adr/0153): each
+    /// session's grants are written by the write that keeps the checkpoint that names them (D4),
+    /// and `handles`, the store's handle key, makes what each holder asks by (D3). Every process
+    /// over the store makes them by one key.
+    pub fn blobs(mut self, handles: Arc<dyn BlobHandles>) -> Self
+    where
+        S: BlobStore + 'static,
+    {
+        self.stores.blobs = Some((self.store.clone(), handles));
         self
     }
 }

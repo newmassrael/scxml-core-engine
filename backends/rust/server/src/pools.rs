@@ -316,6 +316,7 @@ impl<F: SessionFactory<Outgoing, ServerClock>> Serving for Kept<F> {
         self.pool.evict_idle();
         // One piece a call: other machines keep their sessions in the file too, and each deletes.
         self.pool.let_rows_go();
+        self.pool.sweep_blobs();
         self.report();
     }
 

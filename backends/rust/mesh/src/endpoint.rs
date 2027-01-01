@@ -26,8 +26,8 @@ use std::sync::{Arc, Mutex};
 
 use sce_rust_runtime::saved_state::SavedState;
 use sce_rust_runtime::{
-    Engine, EventMetadata, HostInvokeEvent, HostInvokeRequest, HostInvokeResponse, HostSendRequest,
-    MeshCall, Principal, PrincipalSlot, RevokedPerson, StatePolicy,
+    BlobDoor, Engine, EventMetadata, HostInvokeEvent, HostInvokeRequest, HostInvokeResponse,
+    HostSendRequest, MeshCall, Principal, PrincipalSlot, RevokedPerson, StatePolicy,
 };
 
 use crate::addressed::{self, Addressee, Behind};
@@ -406,6 +406,9 @@ pub struct Endpoint<T, E> {
     revokes: bool,
     /// Those the machine said, and nobody took yet ([`Self::take_revoked`]).
     revoked: Vec<RevokedPerson>,
+    /// What every reference to a blob the machine's sessions pass is held to
+    /// ([`Self::open_blob_door`]).
+    blob_door: Option<Arc<dyn BlobDoor>>,
 }
 
 /// The verdict of a causal peer's layer on a change the machine sent to it
@@ -475,7 +478,21 @@ impl<T: Transport, E: Environment> Endpoint<T, E> {
             observes: None,
             revokes: false,
             revoked: Vec::new(),
+            blob_door: None,
         }
+    }
+
+    /// Hold every reference to a blob that leaves a session of the machine's
+    /// tree, and every one it takes in, to `door` (docs/adr/0153, D3): called
+    /// before [`register`], which hands it to the engine, so that the machine's
+    /// initial configuration passes it as every later run does.
+    pub fn open_blob_door(&mut self, door: Arc<dyn BlobDoor>) {
+        self.blob_door = Some(door);
+    }
+
+    /// The door the endpoint was given for the machine's references to blobs.
+    pub(crate) fn blob_door(&self) -> Option<Arc<dyn BlobDoor>> {
+        self.blob_door.clone()
     }
 
     /// Name `stream` the observed stream the observations its machine's
@@ -1720,9 +1737,11 @@ pub type SharedEndpoint<T, E> = Arc<Mutex<Endpoint<T, E>>>;
 /// starts is answered with nothing too: what either produces for the
 /// document is queued on the endpoint, and the host applies it with
 /// [`apply_to`] after the step that sent it. The engine is told the observed
-/// stream the endpoint was named ([`Endpoint::observe_into`]) with them, and
-/// where the endpoint serves it ([`Endpoint::serve_revocations`]), the processor
-/// of a `<send type="sce:revocation">` is registered too.
+/// stream the endpoint was named ([`Endpoint::observe_into`]) with them, its
+/// references to blobs are held to the door the endpoint was given
+/// ([`Endpoint::open_blob_door`]), and where the endpoint serves it
+/// ([`Endpoint::serve_revocations`]), the processor of a
+/// `<send type="sce:revocation">` is registered too.
 pub fn register<P, T, E>(engine: &mut Engine<P>, endpoint: &SharedEndpoint<T, E>)
 where
     P: StatePolicy,
@@ -1731,10 +1750,13 @@ where
 {
     const HELD: &str =
         "a Mesh endpoint is never left mid-update: nothing in it panics while locked";
-    let (observes, revokes) = {
+    let (observes, revokes, blob_door) = {
         let endpoint = endpoint.lock().expect(HELD);
-        (endpoint.observes, endpoint.revokes)
+        (endpoint.observes, endpoint.revokes, endpoint.blob_door())
     };
+    if let Some(door) = blob_door {
+        engine.open_blob_door(door);
+    }
     if let Some(stream) = observes {
         engine.observe_into(stream);
     }

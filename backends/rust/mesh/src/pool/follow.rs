@@ -57,8 +57,10 @@ use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 
 use sce_rust_runtime::{EventMetadata, EventOrigin, EventType};
+use sce_rust_session_store::blob::{journal_entry, Holder, HolderKind};
 use sce_rust_session_store::{Failure, JournalEntry as StoredEntry, JournalStore, StreamName};
 
+use super::blobs::Blob;
 use super::reader::{Item, Open, Stream, Unhanded};
 use super::{hold, Input, Pool, PoolError, Receipt, SessionFactory};
 use crate::checkpoint::Checkpoint;
@@ -92,6 +94,8 @@ pub(super) struct Followed {
     /// Whether the inbox's bound counts it: not when it was handed past the bound to a session
     /// whose envelopes wait for the reader (docs/adr/0116, D5).
     pub(super) counted: bool,
+    /// The blobs its data names that the entry holds (docs/adr/0153, D4).
+    pub(super) brought: Vec<Blob>,
 }
 
 impl Followed {
@@ -128,10 +132,11 @@ impl Item for Entry {
         checkpoint.followed.get(&self.journal).copied().unwrap_or(0)
     }
 
-    /// An entry is handed whenever its session has room for it.
+    /// An entry is handed whenever its session has room for it, and the store answers what it holds of
+    /// the blobs it names.
     fn input<F, T, E>(
         &self,
-        _pool: &Pool<F, T, E>,
+        pool: &Pool<F, T, E>,
         position: u64,
         receipt: Receipt,
         _placeless: &mut bool,
@@ -141,6 +146,17 @@ impl Item for Entry {
         T: Transport + 'static,
         E: Environment + Clone + 'static,
     {
+        let brought = match &pool.blob_side {
+            Some(side) => {
+                let entry = journal_entry(position);
+                let carrier = Holder {
+                    kind: HolderKind::JournalEntry,
+                    id: &entry,
+                };
+                pool.brought(side, carrier, &self.event, &self.data)?
+            }
+            None => Vec::new(),
+        };
         Ok(Input::Followed(Box::new(Followed {
             journal: self.journal.clone(),
             position,
@@ -149,6 +165,7 @@ impl Item for Entry {
             origin: self.origin.clone(),
             receipt,
             counted: true,
+            brought,
         })))
     }
 }

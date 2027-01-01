@@ -24,7 +24,8 @@ use std::fmt;
 use sce_forge_runtime::cbor::{write_array_head, write_bytes, write_text, write_uint};
 use sce_forge_runtime::codec::VecSink;
 use sce_rust_session_store::blob::{
-    Chunk, ChunkPlace, Finishing, Grant, GrantChange, Holder, HolderKind, CHUNK_BYTES, MAX_BYTES,
+    BlobHandles, Chunk, ChunkPlace, Finishing, Grant, GrantChange, Holder, HolderKind, CHUNK_BYTES,
+    MAX_BYTES,
 };
 use sce_rust_session_store::{Actor, Address, BlobForm, BlobStore, BlobUsage, Failure, HeldBlob};
 use sha2::{Digest as _, Sha256};
@@ -71,11 +72,12 @@ impl HandleKey {
         keyring.keep_drawn(&HANDLE_KEY, now_ms, random)?;
         Ok(Self(keyring.key(HANDLE_KEY_ID, Purpose::Verify)?))
     }
+}
 
-    /// The handle `holder` asks by for the blob of `address`: [`HANDLE_PREFIX`] and the first 16
-    /// bytes of the HMAC-SHA-256 of the deterministic CBOR array `[holder kind, holder id,
-    /// address]`.
-    pub fn handle(&self, holder: Holder<'_>, address: &Address) -> String {
+impl BlobHandles for HandleKey {
+    /// [`HANDLE_PREFIX`] and the first 16 bytes of the HMAC-SHA-256 of the deterministic CBOR array
+    /// `[holder kind, holder id, address]`.
+    fn handle(&self, holder: Holder<'_>, address: &Address) -> String {
         let mut named = Vec::new();
         let mut w = VecSink::new(&mut named);
         put(write_array_head(&mut w, 3));
