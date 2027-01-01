@@ -22,6 +22,7 @@ use program::{ImageProgram, StateProgram, TransitionProgram};
 use template::ImageTemplate;
 
 mod codec;
+pub mod codec_program;
 pub mod program;
 pub mod tables;
 pub mod template;

@@ -98,6 +98,20 @@ in the test log, str event name, `u32` record type), optional `u32` bound of the
 type in and out, and list of map parameters (str name, `u32` type, `u8` 0 with a
 str module parameter or 1 with a value).
 
+### Codec programs
+
+A codec message type's program (docs/adr/0242, D3) is bytes of its own, little-endian, its texts and byte strings a
+`u32` length and the bytes. Its first byte is the encoding: 1 is CBOR. The image does not hold programs yet, and no
+content-line or positional program is written.
+
+A CBOR program is a list of entries in the order of the record view's fields (`u8` key, `u8` required, shape) and
+then the list of their places in ascending key order. A shape is a `u8` tag and its body: 0 an integer (`u32` bits,
+`u8` signed); 1 a float (`u32` bits); 2 a decimal (`u8` precision, `u8` scale); 3 a truth value; 4 a text (`u32` most
+bytes); 5 a byte string (`u32` most bytes, `u8` exact); 6 an enum (`u8` closed; the variants are the descriptor's); 7 a
+record (list of fields, each its id, `u8` optional, `u8` with or without the default bytes a map that lacks the key
+reads, and shape; then their places in key order); 8 a union (list of cases, each its variant's name and `u8` with or
+without the record's shape); 9 a list (`u32` most, `u32` fewest, shape); 10 an element that may be absent (shape).
+
 ### A test case
 
 str name, optional str description, `u32` configuration of section 5.
