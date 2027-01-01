@@ -47,6 +47,7 @@ use crate::model::{Action, SCXMLModel};
 use crate::test_component::snapshot::{SnapshotBranch, TemplateRef};
 use crate::test_component::TestStatement;
 
+pub mod blob_places;
 pub mod json_object;
 pub mod page_call;
 pub mod page_read;
@@ -563,6 +564,9 @@ pub struct StaticLowering {
     /// What a saved state of this machine is bound to ([`saved_shape`]), or
     /// `None` for a machine whose state a saved state cannot yet hold.
     pub saved_shape: Option<SavedShape>,
+    /// Where that state holds a reference to a blob (docs/adr/0153, D4), `None`
+    /// for a machine that keeps none and starts no child that does.
+    pub blob_places: Option<blob_places::StaticBlobPlaces>,
     /// Every expression the walk lowered, with the attribute the document
     /// wrote it in. A backend that renders the rewritten model reads the
     /// slots instead; a lowering that rewrites the document itself
@@ -14759,6 +14763,8 @@ pub fn lower(
     // Taken before any expression is rewritten: the shape is the document's,
     // and the same for every backend.
     let mut saved_shape = saved_shape(model, &scope);
+    // docs/adr/0153, D4: where that state holds its references to blobs.
+    let blob_places = saved_shape.as_ref().and_then(|_| blob_places::of(model));
     // docs/adr/0112, D5, and docs/adr/0109, D0: a record that grows by revisions
     // below a variable's value is grown by a restore that walks a holder's path.
     if !target.walks_held_paths() {
@@ -15107,7 +15113,7 @@ pub fn lower(
                         .insert(var.id.clone(), held.ty.clone());
                     // docs/adr/0249, D1 and D2: a table the deployment keeps by
                     // its rows is held in the storage that records what moved.
-                    let table = held.table.filter(|_| var.is_table());
+                    let table = held.table.filter(|_| model.is_row_table(var));
                     let rows = table.is_some();
                     let held = table.unwrap_or(held.ty);
                     let (view, read) = target.map_published(&held, &name);
@@ -16643,6 +16649,7 @@ pub fn lower(
         enums: declarations.enums,
         unions: declarations.unions,
         saved_shape,
+        blob_places,
         sent_data: rewrites.sent_data.get(),
         parent_data: rewrites.parent_data.get(),
         deadline_text: rewrites.deadline_text.get(),

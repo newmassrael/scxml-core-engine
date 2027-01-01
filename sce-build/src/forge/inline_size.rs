@@ -130,7 +130,7 @@ fn machine(model: &SCXMLModel, inline: bool, env: &dyn TypeEnv) -> HeldWhole {
             let ty = var.value_type.clone()?.bounded().ok()?;
             // A table the deployment keeps by its rows is held on the heap
             // wherever the machine keeps its collections (docs/adr/0249, D2).
-            let inline = inline && !(model.tables_by_rows && var.is_table());
+            let inline = inline && !(model.tables_by_rows && model.is_row_table(var));
             Some(Part {
                 name: var.id.clone(),
                 ty: ty.to_string(),

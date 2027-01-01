@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!-- A fact of blob_shelf: an item with its photos, or a note. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0"
+       sce:kind="union"
+       name="blob_shelf_fact">
+  <sce:import kind="enum" src="blob_shelf_kind.scxml" as="Kind"/>
+  <sce:import kind="event-schema" src="blob_shelf_item.scxml" as="Item"/>
+  <sce:import kind="event-schema" src="blob_shelf_note.scxml" as="Note"/>
+  <datamodel>
+    <data id="kind" sce:type="enum:Kind">
+      <sce:case variant="pictured" record="Item"/>
+      <sce:case variant="noted" record="Note"/>
+    </data>
+  </datamodel>
+</scxml>

@@ -55,9 +55,13 @@
 
 #![cfg(feature = "std")]
 
+mod blobs;
 mod json_object;
 mod tables;
 
+pub use blobs::{
+    blobs_of_event, blobs_reached, BlobHolder, BlobPlace, BlobPlaces, ChildBlobPlaces,
+};
 pub use tables::{
     map_rows_read_into, map_rows_to_saved, set_rows_read_into, set_rows_to_saved, settled_places,
     table_of_rows, MovedRoom, SavedRow, SavedRows, SavedTable, TablePlaces,
@@ -148,6 +152,11 @@ pub trait PersistentPolicy: StatePolicy {
     /// What `<Machine>Persist::SHAPE` is: the shape and the revisions every
     /// state of this machine is written and judged against.
     const SHAPE: SavedShape;
+
+    /// Where a state of this machine holds a reference to a blob
+    /// (docs/adr/0153, D4), which [`blobs_reached`] walks: none for a machine
+    /// whose types, and whose children's, reach no such reference.
+    const BLOBS: &'static BlobPlaces = &BlobPlaces::NONE;
 
     /// `<Machine>Persist::save_at`: `engine`'s whole state, each delayed send
     /// written as the moment it comes due on the wall clock whose reading now

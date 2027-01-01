@@ -6001,13 +6001,18 @@ fn keeps_tables_by_rows(
                     model.datamodel.as_str()
                 ));
             }
-            if model.tables().next().is_none() {
-                return Err(
+            if model.row_tables().next().is_none() {
+                let kept = if model.variables.iter().any(crate::model::Variable::is_table) {
+                    " but one that holds a reference to a blob, which stays in the state \
+                     (docs/adr/0153, D4)"
+                } else {
+                    ""
+                };
+                return Err(format!(
                     "`tables: rows` keeps the maps and sets of the machine by their rows, and its \
-                     document declares no `map` and no `set` variable; take `tables:` away, and \
-                     its sessions are kept whole"
-                        .to_string(),
-                );
+                     document declares no `map` and no `set` variable{kept}; take `tables:` away, \
+                     and its sessions are kept whole"
+                ));
             }
             Ok(true)
         }
@@ -10446,6 +10451,35 @@ topology:
         const SEATS: &str = r#"<data id="seats" sce:type="map&lt;uint32, uint32&gt;[4]"/>"#;
         const NAMES: &str = r#"<data id="names" sce:type="set&lt;string[8]&gt;[4]"/>"#;
         const LOG: &str = r#"<data id="log" sce:type="list&lt;uint32&gt;[4]"/>"#;
+        // docs/adr/0153, D4: a table whose rows hold a reference to a blob stays in the
+        // state, which names every blob it reaches.
+        const SHOWN: &str = r#"<data id="shown" sce:type="map&lt;uint32, record:Photo&gt;[4]"
+            sce:max-size="photo_bytes=10"/>"#;
+        let of_photos = |variables: &str| {
+            let dir = tempfile::tempdir().expect("a directory");
+            let path = dir.path().join("rooms.scxml");
+            let text = format!(
+                r#"<?xml version="1.0" encoding="UTF-8"?>
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext" version="1.0"
+       datamodel="sce-static" name="rooms" initial="open">
+  <sce:import kind="event-schema" src="sce:std/host/blob_ref.scxml" as="Photo"/>
+  <datamodel>{COUNT}{variables}</datamodel>
+  <state id="open"/>
+</scxml>"#
+            );
+            std::fs::write(&path, text).expect("the document is written");
+            crate::parser::SCXMLParser::new()
+                .parse_file(path.to_str().expect("a UTF-8 path"))
+                .expect("parse")
+        };
+        let mixed = of_photos(&format!("{SHOWN}{SEATS}"));
+        let rows: Vec<_> = mixed.row_tables().map(|var| var.id.as_str()).collect();
+        assert_eq!(rows, ["seats"]);
+        assert!(
+            resolve_keyed_pool("rooms", &by_rows, &mixed)
+                .expect("a document of a table kept by its rows")
+                .tables_by_rows
+        );
         for table in [SEATS, NAMES] {
             let model = of_static(table);
             let pool =
@@ -10455,7 +10489,14 @@ topology:
             assert!(!pool.tables_by_rows, "{table}");
         }
         for (model, said) in [
-            (of_static(LOG), "declares no `map` and no `set` variable"),
+            (
+                of_static(LOG),
+                "declares no `map` and no `set` variable; take",
+            ),
+            (
+                of_photos(SHOWN),
+                "no `set` variable but one that holds a reference to a blob",
+            ),
             (document("null", ""), "data model is 'null'"),
         ] {
             match resolve_keyed_pool("rooms", &by_rows, &model) {

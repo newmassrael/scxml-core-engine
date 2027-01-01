@@ -1,0 +1,85 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  datamodel="sce-static" (docs/adr/0153, D4): a machine whose state holds a
+  reference to a blob at every depth a state holds one at.
+
+  `shelf.put` gives the shelf a cover, an item, a list of photos and a fact, and
+  the shelf keeps each, the photos a second time by their number. `shelf.show`
+  sends the cover to this machine ten seconds later, so the state keeps the send
+  waiting with the reference it carries; `shelf.hide` cancels it. `shelf.lend`
+  starts a child, `shelf.hand` sends it the cover, and it holds that until
+  `shelf.back` ends it.
+
+  A machine of the Rust lane alone, the lane that serves a reference to a blob:
+  tools/codegen/trees/rust-static-datamodel.toml generates it and
+  backends/rust/scenarios/tests/blob.rs drives it.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" initial="open" datamodel="sce-static" name="blob_shelf">
+  <sce:import kind="event-schema" src="sce:std/host/blob_ref.scxml" as="Photo"/>
+  <sce:import kind="enum" src="blob_shelf_kind.scxml" as="Kind"/>
+  <sce:import kind="event-schema" src="blob_shelf_item.scxml" as="Item"/>
+  <sce:import kind="event-schema" src="blob_shelf_note.scxml" as="Note"/>
+  <sce:import kind="union" src="blob_shelf_fact.scxml" as="Fact"/>
+  <sce:import kind="event-schema" src="blob_shelf_put.scxml" as="Put"/>
+  <sce:import kind="event-schema" src="blob_shelf_shown.scxml" as="Shown"/>
+  <datamodel>
+    <data id="cover" sce:type="optional&lt;record:Photo&gt;" sce:max-size="photo_bytes=1000" expr="null"/>
+    <data id="item" sce:type="optional&lt;record:Item&gt;" expr="null"/>
+    <data id="photos" sce:type="list&lt;record:Photo&gt;[2]" sce:max-size="photo_bytes=1000"/>
+    <data id="numbered" sce:type="map&lt;uint32, record:Photo&gt;[2]" sce:max-size="photo_bytes=1000"/>
+    <data id="fact" sce:type="optional&lt;union:Fact&gt;" expr="null"/>
+    <data id="errors" sce:type="uint32" expr="0"/>
+  </datamodel>
+  <state id="open">
+    <transition event="shelf.put" type="internal">
+      <assign location="cover" expr="_event.data.cover"/>
+      <assign location="item" expr="_event.data.item"/>
+      <assign location="photos" expr="_event.data.photos"/>
+      <assign location="fact" expr="_event.data.fact"/>
+      <sce:clear target="numbered"/>
+      <foreach array="_event.data.photos" item="photo" index="number">
+        <sce:put target="numbered" key="number" expr="photo"/>
+      </foreach>
+    </transition>
+    <transition event="shelf.show" type="internal">
+      <send id="show" event="shelf.shown" delay="10s">
+        <param name="cover" expr="cover"/>
+      </send>
+    </transition>
+    <transition event="shelf.hide" type="internal">
+      <cancel sendid="show"/>
+    </transition>
+    <transition event="shelf.lend" target="lending"/>
+    <transition event="error.execution" type="internal">
+      <assign location="errors" expr="saturatingAdd(errors, 1)"/>
+    </transition>
+  </state>
+  <state id="lending">
+    <invoke type="scxml" id="loan">
+      <content>
+        <scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+               version="1.0" initial="holding" datamodel="sce-static">
+          <sce:import kind="event-schema" src="sce:std/host/blob_ref.scxml" as="Photo"/>
+          <sce:import kind="event-schema" src="blob_shelf_shown.scxml" as="Shown"/>
+          <datamodel>
+            <data id="lent" sce:type="optional&lt;record:Photo&gt;" sce:max-size="photo_bytes=1000" expr="null"/>
+          </datamodel>
+          <state id="holding">
+            <transition event="shelf.shown" type="internal">
+              <assign location="lent" expr="_event.data.cover"/>
+            </transition>
+          </state>
+        </scxml>
+      </content>
+    </invoke>
+    <transition event="shelf.hand" type="internal">
+      <send event="shelf.shown" target="#_loan">
+        <param name="cover" expr="cover"/>
+      </send>
+    </transition>
+    <transition event="shelf.back" target="open"/>
+  </state>
+</scxml>

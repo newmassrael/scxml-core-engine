@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!-- What blob_shelf is given, a reference at every depth a type holds one at. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0"
+       sce:kind="event-schema"
+       name="blob_shelf_put"
+       sce:event-name="shelf.put">
+  <sce:import kind="event-schema" src="sce:std/host/blob_ref.scxml" as="Photo"/>
+  <sce:import kind="event-schema" src="blob_shelf_item.scxml" as="Item"/>
+  <sce:import kind="union" src="blob_shelf_fact.scxml" as="Fact"/>
+  <datamodel>
+    <data id="cover" sce:type="optional&lt;record:Photo>" sce:max-size="photo_bytes=1000" sce:direction="in"/>
+    <data id="item" sce:type="optional&lt;record:Item>" sce:direction="in"/>
+    <data id="photos" sce:type="list&lt;record:Photo>[2]" sce:max-size="photo_bytes=1000" sce:direction="in"/>
+    <data id="fact" sce:type="optional&lt;union:Fact>" sce:direction="in"/>
+  </datamodel>
+</scxml>

@@ -3262,6 +3262,14 @@ pub struct InvokeSessionCommon {
     #[serde(default, skip_serializing_if = "for_templates::skip_flag")]
     #[cfg_attr(test, schemars(skip))]
     pub child_judges_saved_maps: bool,
+    /// Codegen-internal: the state of a machine of the child may hold a reference
+    /// to a blob, its own children's included (docs/adr/0153, D4;
+    /// [`crate::forge::static_lowering::blob_places`]), so the parent's places name
+    /// the child's. Derived beside [`Self::child_saves`], and outside the IR
+    /// contract for the reason [`Param::native_seed`] gives.
+    #[serde(default, skip_serializing_if = "for_templates::skip_flag")]
+    #[cfg_attr(test, schemars(skip))]
+    pub child_keeps_blobs: bool,
     /// Codegen-internal: the call, in the target language, that answers the
     /// host the child is built with — the factory operation the parent's own host
     /// declares for this invoke. Empty for a child that declares no act. Set by
@@ -4158,6 +4166,12 @@ pub struct InvokeCandidate {
     #[serde(default, skip_serializing_if = "for_templates::skip_flag")]
     #[cfg_attr(test, schemars(skip))]
     pub child_judges_saved_maps: bool,
+    /// Codegen-internal: the candidate's state may hold a reference to a blob —
+    /// [`InvokeSessionCommon::child_keeps_blobs`], per candidate. Outside the IR
+    /// contract.
+    #[serde(default, skip_serializing_if = "for_templates::skip_flag")]
+    #[cfg_attr(test, schemars(skip))]
+    pub child_keeps_blobs: bool,
     /// Codegen-internal: the call that answers the host THIS candidate is built
     /// with — [`InvokeSessionCommon::child_host_call`], per candidate. Empty for a
     /// candidate that declares no act. Outside the IR contract.
@@ -7402,9 +7416,21 @@ impl State {
 }
 
 impl SCXMLModel {
-    /// The tables of the document ([`Variable::is_table`]), in declaration order.
-    pub fn tables(&self) -> impl Iterator<Item = &Variable> {
-        self.variables.iter().filter(|var| var.is_table())
+    /// The tables of the document a store may keep by their rows
+    /// ([`Self::is_row_table`]), in declaration order.
+    pub fn row_tables(&self) -> impl Iterator<Item = &Variable> {
+        self.variables.iter().filter(|var| self.is_row_table(var))
+    }
+
+    /// Whether a store may keep `var` by its rows (docs/adr/0249, D1): it is a table
+    /// ([`Variable::is_table`]) none of whose rows holds a reference to a blob. The
+    /// write that keeps a checkpoint names every blob the state reaches
+    /// (docs/adr/0153, D4), and what moved in a table does not say which those are.
+    pub fn is_row_table(&self, var: &Variable) -> bool {
+        var.is_table()
+            && !crate::forge::value_path::variable_place(var).is_some_and(|place| {
+                crate::forge::blob_ref::reaches(&self.imported_type_scope, &place.ty)
+            })
     }
 
     /// The kind of document this model was read from: a `test-component`

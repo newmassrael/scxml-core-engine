@@ -11468,6 +11468,9 @@ fn populate_child_metadata_from_model(
     common.child_takes_map_seed =
         crate::forge::static_lowering::takes_map_seed(child_model, child_dir);
     common.child_judges_saved_maps = crate::forge::static_lowering::judges_saved_maps(child_model);
+    // docs/adr/0153, D4: whether its state may hold a reference to a blob.
+    common.child_keeps_blobs =
+        crate::forge::static_lowering::blob_places::kept_in_tree(child_model);
     // §scxml-6.2 (test187/207): mirror the child's own scheduler
     // requirement. The child's codegen emits `_tick` only when
     // its scheduler queue is non-empty; the parent's invoke driver
@@ -11650,6 +11653,7 @@ impl SCXMLParser {
         candidate.child_declares_host_duties = common.child_declares_host_duties;
         candidate.child_takes_map_seed = common.child_takes_map_seed;
         candidate.child_judges_saved_maps = common.child_judges_saved_maps;
+        candidate.child_keeps_blobs = common.child_keeps_blobs;
         candidate.child_has_send_to_parent = common.child_has_send_to_parent;
         candidate.child_ends_with_done_data = common.child_ends_with_done_data;
         candidate.child_needs_event_scheduler = common.child_needs_event_scheduler;

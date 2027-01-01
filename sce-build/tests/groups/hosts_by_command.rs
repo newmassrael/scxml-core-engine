@@ -75,6 +75,8 @@ mod a_sign_in_is_a_standard_seam;
 mod a_standard_refusal_has_no_variant_for_no_refusal;
 #[path = "../a_standard_statechart_that_saves_keeps_its_shape.rs"]
 mod a_standard_statechart_that_saves_keeps_its_shape;
+#[path = "../a_state_lists_every_blob_it_reaches.rs"]
+mod a_state_lists_every_blob_it_reaches;
 #[path = "../a_state_takes_a_journal_its_machine_follows.rs"]
 mod a_state_takes_a_journal_its_machine_follows;
 #[path = "../a_statechart_calls_a_seam.rs"]
