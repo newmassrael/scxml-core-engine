@@ -1,0 +1,13 @@
+value = "90bd7cb09f413fcae8945d8628f6f5330d119d9b"
+at = 1798836065
+
+[[prefixes]]
+items = [1102]
+verdict = "derive-failed"
+said = "the derive actions regen-trees regen-embed-manifest: regen-embed-manifest failed (exit 1)"
+
+[[prefixes.units]]
+name = "regen-embed-manifest"
+state = "fail"
+exit = 1
+tail = ["2. Vendor the missing dep into embed/third_party/", "(only if it becomes part of the embed package)", "3. Make the header self-contained (forward-decl or", "move the include into the .cpp)", "sce_generated_tree: the run failed (status 123); every generated file set aside was put back", "action `regen-embed-manifest` exited with exit status: 123; nothing was applied"]
