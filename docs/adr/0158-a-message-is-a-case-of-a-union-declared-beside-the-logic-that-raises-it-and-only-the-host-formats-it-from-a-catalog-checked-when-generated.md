@@ -560,8 +560,9 @@ Each amendment comes from the independent review of this record (2026-11-28); th
    `sr-Latn` to the root, so its rules are asked by the language, and by a region where that answers more than the
    root's one category. CLDR gives no script rules that differ from the language's.
 5. **The compiled data leaves languages out.** Of the 227 languages CLDR has cardinal rules for, 73 with more than
-   `other` are not in ICU4X's compiled data (Swiss German, Malagasy and Manx among them), and a test names each. A
-   catalog in one is held to the root's one category, and the root writes its numbers and its dates.
+   `other` are not in ICU4X's compiled data (Swiss German, Malagasy and Manx among them), and a test names each. The
+   root would write their numbers and their dates and count their plurals by its one category, so a catalog in one is
+   refused (step 8).
 6. **A date is written in the calendar of the language's region** (CLDR's calendar preference), of the likely region
    where the tag names none: the Buddhist calendar for `th` and the Persian for `fa`. ICU4X writes a year up to
    999999 on either side.
@@ -611,6 +612,27 @@ Each amendment comes from the independent review of this record (2026-11-28); th
 8. **The texts are one file, read on both targets.** `texts.json` holds each fixture message in each language as it is
    read, and the characters that do not show (the isolates, the marks of a right-to-left sign, the narrow space before
    AM) as escapes. The native test and the `wasm32-scenarios` gate compare the same file by the same function.
+
+## Decided while building step 8
+
+1. **The code was there.** ADR 0149 D6 brought `codegen/text-facility-not-served` for an expression of an algorithm. A
+   catalog is a document, so it raises the code by an error of its own, with the same record (the facility, the lane,
+   the lanes that serve it) and the row of its root element. A catalog's other refusals come first on every lane, and
+   `check` of every lane reports this one beside each lane but Rust's. On Rust a catalog generated alone stays
+   `generate/invalid-config` (step 6, item 2): the facility is served there, and the run is what is wrong.
+2. **A catalog in a language the data does not hold is refused, by the language's name** (`validation/message-catalog`).
+   ICU4X answers for such a language with the root's data and no error, so a date would read `M01` and every count would
+   take `other`, and nobody would be told. A language a deployment supports is refused alike where only a catalog of
+   the root reaches it.
+3. **A language is held where the compiled data names its months.** Plural rules cannot tell: the data leaves out a
+   language's rules where they equal the root's, so Japanese and a language ICU4X has never heard of answer the same.
+   The names of the months are the language's own or are not there. The question is asked along the parent locales, so
+   `de-CH` is held by `de`, and `zh-Hant`, whose parent is the root, by itself.
+4. **The list is written down, and a test derives it.** The generator links none of the data of dates, which is the
+   host's (step 5, item 2), so `sce-rust-text` holds the 158 languages as a list, 170 with their scripts. A test reads
+   the months of every code of two and three letters in every script, and fails where the list and the data differ, as
+   they will when the pin moves. Two entries have months and no plural rules, Baluchi in Latin letters and Fula in
+   Adlam, and are not held.
 
 ## Sources
 
