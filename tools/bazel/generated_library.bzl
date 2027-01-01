@@ -319,6 +319,7 @@ It is the one place a machine and a body meet. What is deployed is an sce_deploy
     attrs = {
         "bodies": attr.label_list(
             doc = "The sce_body_library of each body the program runs.",
+            configurable = False,
         ),
         "crate_root": attr.label(
             doc = "The root of the program, one of `srcs`.",
@@ -329,9 +330,11 @@ It is the one place a machine and a body meet. What is deployed is an sce_deploy
         ),
         "interfaces": attr.label_list(
             doc = "The sce_generated_library of each seam whose caller or world the program gives.",
+            configurable = False,
         ),
         "machines": attr.label_list(
             doc = "The sce_generated_library of each statechart the program runs.",
+            configurable = False,
         ),
         "srcs": attr.label_list(
             doc = "The program's own sources.",
