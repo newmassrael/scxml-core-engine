@@ -15,14 +15,20 @@ use std::path::Path;
 
 use sce_rust_crypto::blobs::{BlobError, Blobs, Declared, HandleKey, Leases};
 use sce_rust_crypto::sealed::Sealed;
+use sce_rust_crypto::secret_file;
 use sce_rust_mesh::checkpoint;
 use sce_rust_runtime::json::{self, Value};
+use sce_rust_runtime::record_cbor;
 use sce_rust_runtime::saved_state::SavedState;
-use sce_rust_session_store::blob::{GrantPlace, Holder, HolderKind};
-use sce_rust_session_store::{Address, BlobStore, SqliteStore};
+use sce_rust_session_store::blob::{journal_entry, GrantPlace, Holder, HolderKind};
+use sce_rust_session_store::{
+    Address, BlobStore, JournalStore, Queue, QueueStore, SessionStore, SqliteStore,
+};
 
+use crate::scratch::Scratch;
 use crate::sealed::SealedFile;
-use crate::wire::{hex, Speaker};
+use crate::servers::album::program::frame_mesh_peers::MACHINE as FRAME_MACHINE;
+use crate::wire::{self, hex, unhex, Speaker};
 
 /// The machines, as the deployment names them.
 pub const ALBUMS: &str = "albums";
@@ -36,6 +42,23 @@ pub const LOOK: &str = "service.request.look";
 pub const LOOKED: &str = "service.response.look";
 /// What the act `remind` sends a second later.
 pub const REMINDED: &str = "reminded.photo";
+/// The value an album publishes, of its photo `show` gives it.
+pub const COVER: &str = "cover";
+
+/// The id of the key the server signs what it tells an instance of `viewer` with, its seed, and the
+/// file beside the configuration that holds it.
+pub const DOOR: &str = "album-door";
+pub const DOOR_SEED: [u8; 32] = [0x51; 32];
+const DOOR_FILE: &str = "door.key";
+
+/// Write that key in `scratch`, and answer the member of the server's configuration that names it
+/// ([`crate::process::ServerOptions::members`]).
+pub fn door_in(scratch: &Scratch) -> (&'static str, String) {
+    secret_file::create(&scratch.path().join(DOOR_FILE), DOOR_FILE, &DOOR_SEED)
+        .unwrap_or_else(|error| panic!("{error}"));
+    let keys = format!(r#"{{"signing": {{"{DOOR}": {{"file": "{DOOR_FILE}"}}}}}}"#);
+    ("keys", keys)
+}
 
 /// The most bytes a photo of the documents holds.
 const PHOTO_BYTES: u64 = 1_000;
@@ -105,7 +128,8 @@ impl Named {
     }
 }
 
-/// Every reference within `value` that names something, whatever holds it.
+/// Every reference within `value` that names something, whatever holds it, a text that is JSON or
+/// the digits of an envelope among it.
 fn named_in(value: &Value, found: &mut BTreeSet<Named>) {
     if let Some(named) = Named::of(value) {
         if !named.sha256.is_empty() {
@@ -116,8 +140,50 @@ fn named_in(value: &Value, found: &mut BTreeSet<Named>) {
     match value {
         Value::Array(items) => items.iter().for_each(|item| named_in(item, found)),
         Value::Object(members) => members.iter().for_each(|(_, value)| named_in(value, found)),
-        _ => {}
+        Value::Text(text) => {
+            let data = match unhex(text).and_then(wire::read) {
+                Some(envelope) => envelope.data,
+                None => text.clone(),
+            };
+            if let (true, Ok(data)) = (data.starts_with('{'), json::parse(&data)) {
+                named_in(&data, found);
+            }
+        }
+        Value::Null | Value::Bool(_) | Value::Number(_) => {}
     }
+}
+
+/// What holds a blob, as a scenario works it out from what the store keeps: the kind of holder, and
+/// which one where the scenario can name it.
+pub type Holding = (HolderKind, String);
+
+/// The blobs a store keeps, by their digests, each with what holds it.
+pub type Held = BTreeMap<String, BTreeSet<Holding>>;
+
+/// The references the answers `checkpoint` keeps for requests that come again name.
+fn replies_in(checkpoint: &Value, found: &mut BTreeSet<Named>) {
+    match checkpoint {
+        Value::Array(items) => items.iter().for_each(|item| replies_in(item, found)),
+        Value::Object(members) => {
+            for (name, value) in members {
+                if name == "reply" {
+                    named_in(value, found);
+                } else {
+                    replies_in(value, found);
+                }
+            }
+        }
+        Value::Null | Value::Bool(_) | Value::Number(_) | Value::Text(_) => {}
+    }
+}
+
+/// The record of a fact of an album's journal, as the frames that follow it read one.
+fn noted_record() -> &'static str {
+    let sessions = FRAME_MACHINE.sessions.as_ref();
+    let [noted] = sessions.expect("the frames are pooled").follows.entries else {
+        panic!("the frames follow one event");
+    };
+    noted.record
 }
 
 /// The references the variables of `state` hold, by the name of each.
@@ -263,6 +329,118 @@ impl Photos {
         }
     }
 
+    /// Whether nothing is on its way in the store: no envelope waits in the queue to the frames, and
+    /// none of `albums` has a send that waits or a child. A store that cannot be read has something
+    /// on its way as far as this says.
+    pub fn at_rest(&self, albums: &[String]) -> bool {
+        let store = self.of(ALBUMS);
+        let queue = Queue {
+            sender: ALBUMS,
+            receiver: FRAMES,
+        };
+        store.queue_depth(queue).is_ok_and(|depth| depth == 0)
+            && albums.iter().all(|key| {
+                checkpoint::load(&store, key).is_ok_and(|album| {
+                    album.map_or(true, |album| {
+                        let state = album.checkpoint.state;
+                        state.pending.is_empty() && state.invokes.ids().is_empty()
+                    })
+                })
+            })
+    }
+
+    /// What holds each blob that something the store keeps names: read from the checkpoints of the
+    /// albums `albums` and the frames `frames`, the outbox of `client` and the journal, and not
+    /// from the store's own account of it ([`Self::held`]). A reference anywhere a store at rest
+    /// keeps none is an error.
+    pub fn named(
+        &self,
+        albums: &[String],
+        frames: &[String],
+        client: &str,
+    ) -> Result<Held, String> {
+        let mut held = Held::new();
+        let mut hold = |named: Named, kind: HolderKind, holder: &str| {
+            let holders = held.entry(named.sha256).or_default();
+            holders.insert((kind, holder.to_string()));
+        };
+        let sessions = albums.iter().map(|key| (ALBUMS, key));
+        for (machine, key) in sessions.chain(frames.iter().map(|key| (FRAMES, key))) {
+            let loaded = checkpoint::load(&self.of(machine), key);
+            let Some(loaded) = loaded.map_err(|error| error.to_string())? else {
+                continue;
+            };
+            let mut checkpoint = loaded.checkpoint;
+            let session = checkpoint.state.session_id.clone();
+            for (variable, photos) in held_by(&checkpoint.state) {
+                for named in photos {
+                    if variable == COVER {
+                        hold(named.clone(), HolderKind::ChangelogRow, "");
+                    }
+                    hold(named, HolderKind::Session, &session);
+                }
+            }
+            checkpoint.state.variables.clear();
+            let rest = json::parse(&checkpoint.to_json()).map_err(|error| error.to_string())?;
+            let mut records = BTreeSet::new();
+            replies_in(&rest, &mut records);
+            let mut elsewhere = BTreeSet::new();
+            named_in(&rest, &mut elsewhere);
+            if records != elsewhere {
+                return Err(format!(
+                    "{machine} {key} names photos where a session at rest names none: {elsewhere:?}"
+                ));
+            }
+            for named in records {
+                hold(named, HolderKind::Completion, &session);
+            }
+        }
+        let store = self.of(ALBUMS);
+        let outbox = store.outbox(client).map_err(|error| error.to_string())?;
+        for entry in outbox.into_iter().flat_map(|outbox| outbox.entries) {
+            let envelope = wire::read(entry.envelope).ok_or("an entry is no envelope")?;
+            if let Some(named) = Named::in_data(&envelope.data) {
+                hold(named, HolderKind::OutboxEnvelope, "");
+            }
+        }
+        let mut after = 0;
+        loop {
+            let page = store.after(after, 512).map_err(|error| error.to_string())?;
+            let Some(last) = page.entries.last() else {
+                return Ok(held);
+            };
+            after = last.position;
+            for entry in page.entries {
+                let fact = record_cbor::decode(&entry.data, noted_record())
+                    .map_err(|refusal| format!("the entry at {}: {refusal:?}", entry.position))?;
+                if let Some(named) = Named::in_data(&fact) {
+                    hold(
+                        named,
+                        HolderKind::JournalEntry,
+                        &journal_entry(entry.position),
+                    );
+                }
+            }
+        }
+    }
+
+    /// What holds each blob, as the store's grants say it: each holder by its name, but one the
+    /// store named for itself and the journal does not number.
+    pub fn held(&self) -> Held {
+        let grants = self.grants().into_iter();
+        grants
+            .map(|(address, places)| {
+                let places = places.into_iter().map(|place| match place.kind {
+                    HolderKind::OutboxEnvelope | HolderKind::ChangelogRow => {
+                        (place.kind, String::new())
+                    }
+                    kind => (kind, place.holder),
+                });
+                (hex(&address), places.collect())
+            })
+            .collect()
+    }
+
     /// What the store keeps of the session `key` of `machine`, or `None` for no such session.
     pub fn state(&self, machine: &str, key: &str) -> Option<SavedState> {
         checkpoint::load(&self.of(machine), key)
@@ -275,24 +453,28 @@ impl Photos {
 mod tests {
     use super::*;
 
-    /// Red if a reference below a list or a record is passed over, or one that names nothing is
-    /// counted.
+    /// Red if a reference below a list, a record or a text of JSON is passed over, or one that
+    /// names nothing is counted.
     #[test]
     fn a_state_names_its_photos_wherever_they_stand() {
         let photo = |handle: &str, sha256: &str| {
             format!(r#"{{"handle":"{handle}","size":"1","sha256":"{sha256}","name":""}}"#)
         };
         let value = json::parse(&format!(
-            r#"[{{"photo":{}}},{},{}]"#,
+            r#"[{{"photo":{}}},{},{},{}]"#,
             photo("h1", "aa"),
             photo("h2", "bb"),
-            photo("", "")
+            photo("", ""),
+            json::quote(&look_data(
+                "a",
+                &json::parse(&photo("h3", "cc")).expect("a photo")
+            ))
         ))
         .expect("a value");
         let mut found = BTreeSet::new();
         named_in(&value, &mut found);
         let handles: Vec<&str> = found.iter().map(|named| named.handle.as_str()).collect();
-        assert_eq!(handles, ["h1", "h2"]);
+        assert_eq!(handles, ["h1", "h2", "h3"]);
         let data = format!(r#"{{"album":"a","photo":{}}}"#, photo("h1", "aa"));
         assert_eq!(Named::in_data(&data).expect("a photo").sha256, "aa");
     }
