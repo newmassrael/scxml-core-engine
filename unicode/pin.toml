@@ -4,8 +4,9 @@
 # The one Unicode every build reads (docs/adr/0158, D6): ICU4X's compiled data at one version,
 # which `[workspace.dependencies]` of the root Cargo.toml requires exactly, and the Unicode and
 # CLDR versions that data was made from. The regular expressions' classes read it
-# (docs/adr/0149), as do the normal forms of a text (docs/adr/0149, D5; docs/adr/0188), and so will
-# plural rules and collation.
+# (docs/adr/0149), as do the normal forms of a text (docs/adr/0149, D5; docs/adr/0188) and, of a
+# message catalog, its language's plural rules, aliases and parent locales (docs/adr/0158, D2 and
+# D3); and so will collation.
 #
 # A change of the pin is one change: the exact requirements, this file and Cargo.lock together,
 # judged by every test that reads the data. `the_unicode_pin_names_the_data_the_lock_holds`

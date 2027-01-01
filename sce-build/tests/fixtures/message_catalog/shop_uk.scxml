@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- A second catalog in British English. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="message-catalog" name="shop_uk" xml:lang="en-GB">
+  <sce:import kind="union" src="shop_messages.scxml" as="Messages"/>
+  <sce:import kind="message-catalog" src="shop_en_001.scxml" as="Inherited"/>
+  <sce:messages of="Messages">
+  </sce:messages>
+</scxml>

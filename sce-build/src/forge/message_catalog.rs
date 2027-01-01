@@ -25,6 +25,9 @@
 
 mod inherited;
 mod plural;
+mod set;
+
+pub use set::{check_set, Member, SetRefusal};
 
 use std::collections::BTreeMap;
 use std::fmt;
@@ -39,7 +42,7 @@ use crate::forge::message_format::{
     NamedOption, Part, Pattern, Select, Value, Variable,
 };
 use crate::forge::model::{
-    CatalogMessage, ForgeDocument, MessageCatalogModel, ParsedForge, SceType,
+    CatalogMessage, ForgeDocument, ForgeImport, MessageCatalogModel, ParsedForge, SceType,
 };
 use crate::forge::value_type::{DecimalType, ScopedRecord, TypeScope, ValueType};
 
@@ -74,6 +77,19 @@ pub fn check(
     let ForgeDocument::MessageCatalog(catalog) = &parsed.document else {
         return Ok(());
     };
+    let languages = [catalog.language.as_str()];
+    judge(catalog, &parsed.imports, base_dir, document, &languages)
+}
+
+/// Holds `catalog` to its message set and to the catalogs it inherits from, and each message a case
+/// reaches through it to each of `languages`.
+fn judge(
+    catalog: &MessageCatalogModel,
+    imports: &[ForgeImport],
+    base_dir: &Path,
+    document: &str,
+    languages: &[&str],
+) -> Result<(), Located<ForgeError>> {
     let root = catalog.source_location.as_ref().and_then(|at| at.line);
     let refused = |subject: &str, detail: String, line: Option<u32>| {
         Located::new(
@@ -89,7 +105,7 @@ pub fn check(
             None,
         )
     };
-    let scope = type_scope(&parsed.imports, base_dir);
+    let scope = type_scope(imports, base_dir);
     let cases =
         message_set(&catalog.of, &scope).map_err(|detail| refused(&catalog.of, detail, root))?;
     let mut paired = Vec::new();
@@ -109,7 +125,7 @@ pub fn check(
         };
         paired.push((message, case));
     }
-    let inherited = inherited::inherited(catalog, &parsed.imports, base_dir)
+    let inherited = inherited::inherited(catalog, imports, base_dir)
         .map_err(|held| refused(&held.subject, held.detail, held.line))?;
     let mut taken = Vec::new();
     for case in &cases {
@@ -137,31 +153,34 @@ pub fn check(
         };
         taken.push((from, message, case));
     }
-    for (message, case) in paired {
-        let told = Told {
-            catalog: &catalog.name,
-            language: &catalog.language,
-            from: None,
-        };
-        check_message(&told, message, case).map_err(|(error, at)| {
-            Located::new(error.into(), document, message.line_at(at), None)
-        })?;
-    }
-    for (from, message, case) in taken {
-        let told = Told {
-            catalog: &catalog.name,
-            language: &catalog.language,
-            from: Some(&from.catalog),
-        };
-        check_message(&told, message, case)
-            .map_err(|(error, _)| Located::new(error.into(), document, from.line, None))?;
+    for language in languages {
+        for (message, case) in &paired {
+            let told = Told {
+                catalog,
+                language,
+                from: None,
+            };
+            check_message(&told, message, case).map_err(|(error, at)| {
+                Located::new(error.into(), document, message.line_at(at), None)
+            })?;
+        }
+        for (from, message, case) in &taken {
+            let told = Told {
+                catalog,
+                language,
+                from: Some(&from.catalog),
+            };
+            check_message(&told, message, case)
+                .map_err(|(error, _)| Located::new(error.into(), document, from.line, None))?;
+        }
     }
     Ok(())
 }
 
-/// The catalog a refusal of a message names, and the one the message is inherited from.
+/// The catalog a refusal of a message names, the language the message is held to, and the catalog it
+/// is inherited from.
 struct Told<'c> {
-    catalog: &'c str,
+    catalog: &'c MessageCatalogModel,
     language: &'c str,
     from: Option<&'c MessageCatalogModel>,
 }
@@ -169,7 +188,12 @@ struct Told<'c> {
 impl Told<'_> {
     fn detail(&self, detail: String) -> String {
         match self.from {
-            None => detail,
+            None if self.language == self.catalog.language => detail,
+            None => format!(
+                "{detail}; the deployment supports the language, and the nearest catalog to it is \
+                 in '{}'",
+                self.catalog.language
+            ),
             Some(from) => format!(
                 "{detail}; the message is inherited from the catalog '{}' in '{}'",
                 from.name, from.language
@@ -682,7 +706,7 @@ fn check_message(
     case: &Case<'_>,
 ) -> Result<(), (ValidationError, usize)> {
     let syntax = |error: &str, detail: String| ValidationError::MessageSyntax {
-        catalog: told.catalog.into(),
+        catalog: told.catalog.name.clone(),
         language: told.language.into(),
         case: message.case.clone(),
         error: error.into(),
@@ -718,7 +742,7 @@ fn check_message(
     .message(&read)
     .map_err(|refusal| {
         let error = ValidationError::MessageArgument {
-            catalog: told.catalog.into(),
+            catalog: told.catalog.name.clone(),
             language: told.language.into(),
             case: message.case.clone(),
             subject: refusal.subject,

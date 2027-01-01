@@ -3478,6 +3478,18 @@ streams:
 # its own document declares (`<sce:budget ticks="N"/>` under `<scxml>`).
 reaction_budget_ticks: <integer>
 
+# The languages the application shows its messages in (docs/adr/0158, D5), each
+# a language identifier in its canonical form and named once, and the one a
+# person is shown whose own languages are none of them. Optional. Every message
+# set the build's catalogs are of has a catalog each supported language reaches,
+# in it or in a language along its CLDR parent locales, and every message it
+# reaches is held to that language (`validation/message-catalog`,
+# `validation/message-argument`). Absent, the catalogs are held to each other
+# alone: one to a language, each inheriting from the nearest.
+languages:
+  supported: [<language>, ...]                # at least one
+  default: <language>                         # one of `supported`
+
 events: <path to events.yaml>          # Event payload type definitions
 ```
 

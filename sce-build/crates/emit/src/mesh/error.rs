@@ -1232,6 +1232,17 @@ pub enum DeployError {
         supported: Vec<&'static str>,
     },
 
+    /// `languages:` (docs/adr/0158, D5) names a language that is none or not in its
+    /// canonical form, one twice, a default it does not support, or a language no
+    /// catalog of a message set of the build is reached from. `key` is the key under
+    /// `languages:` the refusal stands on.
+    #[error("deploy.yaml `languages:`: {detail} (docs/adr/0158, D5)")]
+    InvalidLanguages {
+        key: &'static str,
+        language: Option<String>,
+        detail: String,
+    },
+
     /// A machine name appears under more than one device in the topology.
     /// Since machine names are used globally (receiver lookup, `<send
     /// target="#X"/>` resolution, generated namespace), they must be unique
@@ -3580,6 +3591,13 @@ impl DeployError {
             | Self::SomeipMachineLivenessServiceIdOverflow { .. }
             | Self::LinkNotDeclaredInDeploy { .. } => return None,
             Self::UnsupportedVersion { .. } => P::root("version"),
+            Self::InvalidLanguages { key, language, .. } => {
+                let at = P::root("languages").key(key);
+                match language {
+                    Some(language) if *key == "supported" => at.value(language),
+                    _ => at,
+                }
+            }
             Self::DuplicateMachine { machine, .. }
             | Self::ScxmlInvokeTargetConflict { machine, .. }
             | Self::PartitionSynthInfixCollision { machine } => P::machine(machine),
@@ -5469,6 +5487,20 @@ fn deploy_fields(e: &DeployError) -> DiagnosticPayload {
                 candidates: supported.iter().map(|s| (*s).to_string()).collect(),
             }),
             key_fragments: vec![found.clone()],
+        },
+        // The record a catalog's own refusals have: the deployment adds languages a message set
+        // is held to, not another rule.
+        DeployError::InvalidLanguages {
+            key,
+            language,
+            detail,
+        } => DiagnosticPayload {
+            code: DiagnosticCode::ValidationMessageCatalog,
+            stage: Stage::Validation,
+            expected: None,
+            actual: language.clone(),
+            fix: None,
+            key_fragments: vec![(*key).to_string(), detail.clone()],
         },
         DeployError::DuplicateMachine { machine, devices } => DiagnosticPayload {
             code: DiagnosticCode::MeshDeployDuplicateMachine,

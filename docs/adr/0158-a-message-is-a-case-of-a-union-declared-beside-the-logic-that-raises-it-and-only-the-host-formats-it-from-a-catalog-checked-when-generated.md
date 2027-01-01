@@ -517,6 +517,32 @@ Each amendment comes from the independent review of this record (2026-11-28); th
 13. Open questions 3 and 4 are answered as the review answers them: a CLDR parent-locale chain checked at build (D2),
     and a civil date-time record (D4); questions 1, 2, 5 and 6 keep their answers, extended as above.
 
+## Decided while building step 4
+
+1. **The plural rules are asked of numbers, since the compiled data holds no samples.** ICU4X's data has each rule
+   and not its `@integer` and `@decimal` samples, so a category is reachable when one of a fixed set of numbers of the
+   operand's kind has it: an integer of each class the rules tell apart, and beside some of them a fraction that ends
+   at each place. A test holds the set to a scan of every integer to two million, and to every category the data has a
+   rule for, in 32 languages. CLDR's compact-number samples (`1c6`) are no numbers a message writes and are left out.
+2. **A decimal's numbers are written before they are asked**: each value of the type, its largest among them, through
+   the fraction and significant digits, the rounding and `trailingZeroDisplay` of the selector's options. `one` is
+   then reachable in an English selector over a `decimal(10, 2)` under `trailingZeroDisplay=stripIfInteger` as under
+   `maximumFractionDigits=0`, and `many` in a French one only where the type holds a million.
+3. **The variant a combination chooses is the one that has to hold the category**, not any variant that matches it.
+   Selection is the specification's, the first selector's exact key before its `*`, so a `mail *` beside a `* one`
+   leaves one parcel sent by mail without its form though a variant for `one` matches, and it is refused. A selector of
+   another value takes part by the values its keys name and by the rest together.
+4. **A catalog names the one it inherits from, by an import.** `<sce:import kind="message-catalog">` puts the parent's
+   document into the closure of the inheriting one (ADR 0094), and a catalog is then judged alone, by `check` too. It
+   is of the same message set, in a language the CLDR parent locales of its own reach, and where a build holds
+   several, the nearest of them. A catalog that imports none holds every case itself.
+5. **A language is its canonical form, aliases replaced** (UTS #35 Part 1): `iw` is refused and names `he`. Two tags
+   are one language where the chain of both begins with one name, as those of `zh` and `zh-Hans` do.
+6. **`languages:` is read by the set build** (`orchestrate --deploy`), which is where the catalogs of a message set are
+   seen together. A supported language with no catalog of its own takes the nearest's messages, each held to the
+   language that takes it and refused where it is written. Without `languages:` the catalogs are held to each other
+   alone; the unit of step 6, which needs the languages, is what asks for them.
+
 ## Sources
 
 - The Unicode Consortium, Unicode Technical Standard #35, Unicode Locale Data Markup Language (LDML), version 47,

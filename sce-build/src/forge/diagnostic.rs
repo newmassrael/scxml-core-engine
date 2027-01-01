@@ -2472,9 +2472,11 @@ pub enum DiagnosticCode {
 
     // ── docs/adr/0158, D3: a message catalog, judged when it is read and where
     //    its message set is read, before anything is generated.
-    /// A catalog whose messages and the cases of its message set are not one
-    /// to one, whose message set is an open enum, or whose language is no
-    /// canonical language identifier.
+    /// A catalog whose messages, with the ones it inherits, and the cases of
+    /// its message set are not one to one, whose message set is an open enum,
+    /// or whose language is no canonical language identifier; a second catalog
+    /// of a language, one that inherits from another than the nearest, and a
+    /// language a deployment supports that reaches none.
     #[serde(rename = "validation/message-catalog")]
     ValidationMessageCatalog,
     /// A message that is none of MessageFormat 2, or holds markup.

@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- The messages British English words otherwise, taking the rest from English itself. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="message-catalog" name="shop_en_gb" xml:lang="en-GB">
+  <sce:import kind="union" src="shop_messages.scxml" as="Messages"/>
+  <sce:import kind="message-catalog" src="shop_en.scxml" as="Inherited"/>
+  <sce:messages of="Messages">
+    <sce:message case="sent">Your parcel is in the post.</sce:message>
+  </sce:messages>
+</scxml>

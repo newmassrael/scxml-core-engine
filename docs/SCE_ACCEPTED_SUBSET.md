@@ -657,8 +657,12 @@ variants, as a BCP 47 tag in its canonical form with no extension. One
 `<sce:messages of="Alias">` names the message set, a union or a closed enum the document
 imports, and holds one `<sce:message case="...">` for each case of the union or variant of the
 enum, its character data one message of Unicode MessageFormat 2 (UTS #35 Part 9, at the version
-`unicode/pin.toml` names), nothing trimmed. A case with no message, a message of no case, two
-messages of one case, an open enum (`sce:strict-variants="false"`) as the message set and a
+`unicode/pin.toml` names), nothing trimmed. A catalog may import one other,
+`<sce:import kind="message-catalog">`, of the same message set and in a language further along the
+CLDR parent locales of its own (`en` of `en-GB`, never `en` of `fr`), and then holds only the
+messages its language words otherwise: a case it has no message for is the nearest's that has one,
+which is held to the language that inherits it. A case with no message on that chain, an import of
+any other catalog, a message of no case, two messages of one case, an open enum (`sce:strict-variants="false"`) as the message set and a
 language not in its canonical form are `validation/message-catalog`; a text the grammar or the
 data model of MessageFormat 2 refuses, and markup (`{#b}`), are `validation/message-syntax`. A
 variable `$x` is the field `x` of the case's record or a name the message declares, and a
@@ -676,8 +680,15 @@ time; `pair` (`topic`, `subject`, `object`, `with`, `toward`), always written, o
 `:sce:particle`. A key of a `.match` is one its selector can choose: a variant of an enum; for a
 number a plural category (`zero`, `one`, `two`, `few`, `many`, `other`), except under
 `select=exact`, or a number of the argument's type in its shortest form (`1.5`, never `1.50`).
-Any other variable, function, option or key is `validation/message-argument`. Which of the six
-categories the catalog's language has is not asked. Generating a catalog is refused by name on
+A plural category is one a number the selector reads has in the catalog's language by CLDR's rules,
+the number of a `decimal(P, S)` written with the digits its options say: never `one` in Korean, nor
+in English over a `decimal(10, 2)`, whose one is `1.00`. And each category they have is written for:
+for each combination of what the selectors read, the variant it chooses has that category for its key,
+or `*` for `other`; a number as a key covers none. Any other variable, function, option or key, and a
+category with no variant, is `validation/message-argument`. In one build a message set has one catalog
+to a language, a catalog inherits from the nearest of them, and each language `languages:` of the
+deployment supports reaches one (SCE_MESH.md section 14), or the build is refused with
+`validation/message-catalog`. Generating a catalog is refused by name on
 every backend (`generate/unsupported-feature`), its own refusals first.
 
 `properties` and `exploration` are the documents of a formal judgement of one machine

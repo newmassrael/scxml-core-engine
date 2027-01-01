@@ -180,6 +180,14 @@ pub struct DeployConfig {
     #[serde(default)]
     pub reaction_budget_ticks: Option<std::num::NonZeroU64>,
 
+    /// `languages:` (docs/adr/0158, D5): the languages the application shows its
+    /// messages in. Every message set a catalog of the build is of has a text of
+    /// each case in each of them, inherited along CLDR's parent locales or its
+    /// own. Checked by [`validate_languages`], and against the catalogs where the
+    /// set is compiled. Absent, the catalogs are held to each other alone.
+    #[serde(default)]
+    pub languages: Option<LanguagesConfig>,
+
     /// The path this deployment was read from, as its reader was given it:
     /// the `location.file` of every refusal of a fact this deployment states
     /// (SCE_ERROR_CONTRACT.md §2.2). Not a key of the file; set by
@@ -195,6 +203,17 @@ pub struct DeployConfig {
     /// for a deployment built in code.
     #[serde(skip)]
     pub text: Option<std::sync::Arc<str>>,
+}
+
+/// `languages:` of a deployment (docs/adr/0158, D5).
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct LanguagesConfig {
+    /// The languages a person may be shown, each a language identifier in its
+    /// canonical form.
+    pub supported: Vec<String>,
+    /// The one of them a person is shown whose own languages are none of them.
+    pub default: String,
 }
 
 /// The name a deployment given as text, with no path, is labelled by: the
@@ -4371,6 +4390,7 @@ pub fn parse_deploy_str(content: &str) -> Result<DeployConfig, DeployError> {
         }
     }
 
+    validate_languages(&cfg)?;
     validate_machine_name_uniqueness(&cfg)?;
     validate_child_entries(&cfg)?;
     validate_ordering_timings(&cfg)?;
@@ -4418,6 +4438,68 @@ pub fn parse_deploy_str(content: &str) -> Result<DeployConfig, DeployError> {
     validate_dds_qos(&cfg)?;
 
     Ok(cfg)
+}
+
+/// docs/adr/0158, D5: what the deployment alone says of its languages. Each is a
+/// language identifier in its canonical form and named once, and the default is
+/// one of them.
+fn validate_languages(cfg: &DeployConfig) -> Result<(), DeployError> {
+    use crate::forge::language_tag;
+    let Some(languages) = &cfg.languages else {
+        return Ok(());
+    };
+    let refused = |key, language: Option<&String>, detail: String| {
+        Err(DeployError::InvalidLanguages {
+            key,
+            language: language.cloned(),
+            detail,
+        })
+    };
+    if languages.supported.is_empty() {
+        return refused("supported", None, "`supported` names no language".into());
+    }
+    for (place, language) in languages.supported.iter().enumerate() {
+        match language_tag::canonical(language) {
+            Some(canonical) if canonical == *language => {}
+            Some(canonical) => {
+                return refused(
+                    "supported",
+                    Some(language),
+                    format!("'{language}' is not in its canonical form, which is '{canonical}'"),
+                )
+            }
+            None => {
+                return refused(
+                    "supported",
+                    Some(language),
+                    format!("'{language}' is no language identifier"),
+                )
+            }
+        }
+        let name = language_tag::on_chain(language);
+        let twin = languages.supported[..place]
+            .iter()
+            .find(|other| language_tag::on_chain(other) == name);
+        if let Some(twin) = twin {
+            return refused(
+                "supported",
+                Some(language),
+                format!("'{language}' and '{twin}' are one language, named twice"),
+            );
+        }
+    }
+    if !languages.supported.contains(&languages.default) {
+        return refused(
+            "default",
+            Some(&languages.default),
+            format!(
+                "the default '{}' is none of the supported languages, {}",
+                languages.default,
+                languages.supported.join(", ")
+            ),
+        );
+    }
+    Ok(())
 }
 
 /// docs/adr/0109, D12: what the deployment alone says of a machine's

@@ -7,6 +7,8 @@
 mod a_deployment_binds_each_listener_of_a_link;
 #[path = "../a_deployment_refusal_stands_at_its_key.rs"]
 mod a_deployment_refusal_stands_at_its_key;
+#[path = "../a_language_a_deployment_supports_reaches_a_catalog_of_every_message_set.rs"]
+mod a_language_a_deployment_supports_reaches_a_catalog_of_every_message_set;
 #[path = "../a_link_declares_the_table_a_machine_keeps_of_its_instances.rs"]
 mod a_link_declares_the_table_a_machine_keeps_of_its_instances;
 #[path = "../c10_listener_sibling_pair.rs"]

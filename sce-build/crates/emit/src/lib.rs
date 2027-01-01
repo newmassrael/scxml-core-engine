@@ -6395,6 +6395,10 @@ fn compile_document_set(
         Vec<forge::model::ForgeImport>,
     )> = Vec::new();
     let mut pool_models_for_xref: Vec<(String, forge::model::BufferPoolModel)> = Vec::new();
+    // The message catalogs, each with its imports and the directory they are
+    // written relative to: a language of a deployment reaches one through the
+    // others (docs/adr/0158, D5).
+    let mut catalogs: Vec<CatalogSource> = Vec::new();
     // What only the set holds for its forge members, each fact kept with the
     // members it was read from, so each member's output records what it read
     // of the others (ADR 0094 section 4).
@@ -6470,6 +6474,15 @@ fn compile_document_set(
             }
             forge::model::ForgeDocument::BroadcastLog(log) => {
                 broadcast_logs_for_xref.push((path_str.to_string(), log));
+            }
+            forge::model::ForgeDocument::MessageCatalog(catalog) => {
+                let base_dir = forge_path.parent().unwrap_or_else(|| Path::new("."));
+                catalogs.push(CatalogSource {
+                    document: path_str.to_string(),
+                    base_dir: base_dir.to_path_buf(),
+                    catalog,
+                    imports: parsed.imports,
+                });
             }
             forge::model::ForgeDocument::Link(link) => {
                 // The cross-doc link validators read this
@@ -6752,6 +6765,14 @@ fn compile_document_set(
         &element_type_candidates,
         &element_import_sources,
     )?;
+
+    // ── Message catalogs of one set ──
+    //
+    // Before the deployment's own passes, and before any catalog is generated:
+    // a message set has one catalog to a language, and each language the
+    // deployment supports reaches one of every message set (docs/adr/0158, D2
+    // and D5).
+    validate_message_catalogs(&catalogs, deploy)?;
 
     // ── Deploy-aware cross-doc link validators ──
     //
@@ -9640,6 +9661,52 @@ fn validate_link_pool_refs(
         }
     }
     Ok(())
+}
+
+/// A message catalog of a set, as its document was read.
+struct CatalogSource {
+    /// The path as the caller named it.
+    document: String,
+    /// The directory its imports are written relative to.
+    base_dir: PathBuf,
+    catalog: forge::model::MessageCatalogModel,
+    imports: Vec<forge::model::ForgeImport>,
+}
+
+/// Holds the message catalogs of a set to each other, and to the languages
+/// `deploy` supports (docs/adr/0158, D2 and D5). A catalog's refusal is placed
+/// in the catalog, and a language that reaches none at the language.
+fn validate_message_catalogs(
+    catalogs: &[CatalogSource],
+    deploy: Option<&mesh::deploy::DeployConfig>,
+) -> Result<(), CompileError> {
+    use forge::message_catalog::{check_set, Member, SetRefusal};
+    let members: Vec<Member<'_>> = catalogs
+        .iter()
+        .map(|source| Member {
+            catalog: &source.catalog,
+            imports: &source.imports,
+            base_dir: &source.base_dir,
+            document: &source.document,
+        })
+        .collect();
+    let stated = deploy.and_then(|deploy| Some((deploy, deploy.languages.as_ref()?)));
+    let supported = stated.map_or(&[][..], |(_, languages)| &languages.supported);
+    check_set(&members, supported).map_err(|refusal| match (refusal, stated) {
+        (SetRefusal::Catalog(refusal), _) => *refusal,
+        (SetRefusal::Unwritten { language, detail }, Some((deploy, _))) => deploy_refusal(
+            deploy,
+            mesh::error::DeployError::InvalidLanguages {
+                key: "supported",
+                language: Some(language),
+                detail,
+            }
+            .into(),
+        ),
+        (SetRefusal::Unwritten { .. }, None) => {
+            unreachable!("with no language supported, none is unwritten")
+        }
+    })
 }
 
 /// A refusal of a fact the deployment `deploy` states, placed in it: its

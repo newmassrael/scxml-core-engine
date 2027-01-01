@@ -11,9 +11,7 @@
 //! small ranges: the numbers here hold each class of both, and a test holds them to a scan of every
 //! integer below two million and to every category the data has a rule for.
 
-use fixed_decimal::{
-    Decimal, RoundingIncrement, Sign, SignedRoundingMode, UnsignedDecimal, UnsignedRoundingMode,
-};
+use fixed_decimal::{Decimal, RoundingIncrement, Sign, SignedRoundingMode, UnsignedDecimal};
 use icu_locale_core::LanguageIdentifier;
 use icu_plurals::{PluralCategory, PluralOperands, PluralRuleType, PluralRules};
 
@@ -60,19 +58,6 @@ pub(super) enum Priority {
 const ANY_SIGNIFICANT: (i16, i16) = (1, 99);
 
 impl Digits {
-    /// The digits of a decimal of scale `scale` written with no option.
-    pub fn of_scale(scale: u8) -> Self {
-        Self {
-            least_fraction: scale.into(),
-            most_fraction: scale.into(),
-            significant: None,
-            priority: Priority::Auto,
-            increment: (RoundingIncrement::MultiplesOf1, 0),
-            mode: SignedRoundingMode::Unsigned(UnsignedRoundingMode::HalfExpand),
-            strips_zeros_of_an_integer: false,
-        }
-    }
-
     /// `value` as a message writes it.
     fn written(&self, value: &Decimal) -> Decimal {
         let by_fraction = (-self.most_fraction, -self.least_fraction);
@@ -229,6 +214,8 @@ fn values(ty: DecimalType) -> impl Iterator<Item = Decimal> {
 
 #[cfg(test)]
 mod tests {
+    use fixed_decimal::UnsignedRoundingMode;
+
     use super::*;
 
     /// A language of each set of cardinal and of ordinal rules that reads more than the last digits.
@@ -237,6 +224,21 @@ mod tests {
         "fr", "es", "it", "pt", "pt-PT", "he", "mk", "is", "da", "fil", "az", "ka", "gu", "bn",
         "hu", "sq", "be",
     ];
+
+    impl Digits {
+        /// The digits of a decimal of scale `scale` written with no option.
+        fn of_scale(scale: u8) -> Self {
+            Self {
+                least_fraction: scale.into(),
+                most_fraction: scale.into(),
+                significant: None,
+                priority: Priority::Auto,
+                increment: (RoundingIncrement::MultiplesOf1, 0),
+                mode: SignedRoundingMode::Unsigned(UnsignedRoundingMode::HalfExpand),
+                strips_zeros_of_an_integer: false,
+            }
+        }
+    }
 
     fn decimal_type(precision: u8, scale: u8) -> DecimalType {
         DecimalType::new(precision, scale).expect("a decimal type")

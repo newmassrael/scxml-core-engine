@@ -2088,11 +2088,13 @@ pub enum ValidationError {
         witness: Option<String>,
     },
 
-    /// docs/adr/0158, D2 and D3: a message catalog whose messages and the
-    /// cases of its message set are not one to one, whose message set is an
-    /// open enum, or whose language is no canonical language identifier.
-    /// `subject` is what the refusal is about: a case, the message set or the
-    /// language as written.
+    /// docs/adr/0158, D2 and D3: a message catalog whose messages, with the
+    /// ones it inherits, and the cases of its message set are not one to one,
+    /// whose message set is an open enum, whose language is no canonical
+    /// language identifier, or whose message set has another catalog of its
+    /// language; or one that imports a catalog its language does not inherit
+    /// from. `subject` is what the refusal is about: a case, the message set,
+    /// the language as written, or a catalog.
     ///
     /// Wire code: `validation/message-catalog`.
     #[error("message catalog '{catalog}' in '{language}': {detail} (docs/adr/0158, D1 to D3)")]
