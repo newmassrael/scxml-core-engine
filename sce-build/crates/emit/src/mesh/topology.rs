@@ -2140,6 +2140,63 @@ pub fn refuse_short_origins(
     }
 }
 
+/// Refuse a `<send>` of `model`, the document of the machine `machine_name`, that
+/// carries a reference to a blob to a peer that cannot ask this machine's store for
+/// it (docs/adr/0153, D3). `targets` are the peers the deployment binds the machine
+/// to. Only a written target is judged: a document that holds a reference is a
+/// `sce-static` one, whose computed target names a session of the machine or an
+/// instance of an open machine (`sce:targets`), and an open machine is bound over
+/// `https` alone.
+pub fn refuse_references_out_of_reach(
+    model: &SCXMLModel,
+    targets: &[ResolvedTarget],
+    machine_name: &str,
+) -> Result<(), TopologyError> {
+    let mut refused: Option<TopologyError> = None;
+    crate::host_processor_analyzer::walk_model_actions(model, &mut |state, action| {
+        if refused.is_some() || !(is_static_mesh_send(action) || is_static_instance_send(action)) {
+            return;
+        }
+        let Some(field) = crate::forge::blob_ref::carried_by(model, action) else {
+            return;
+        };
+        let named = addressed_target(&action.target);
+        let out_of_reach = targets
+            .iter()
+            .find(|peer| Some(&peer.target) == named.as_ref())
+            .filter(|peer| !asks_this_store(&peer.state));
+        if let Some(peer) = out_of_reach {
+            refused = Some(TopologyError::ReferenceOutOfReach {
+                machine: machine_name.to_string(),
+                state: state.to_string(),
+                target: action.target.clone(),
+                field: field.to_string(),
+                transport: peer.state.transport_name().to_string(),
+            });
+        }
+    });
+    refused.map_or(Ok(()), Err)
+}
+
+/// Whether a peer bound as `state` can ask the store of the machine it is bound to
+/// for a blob (docs/adr/0153, D3): a client of an `https` binding, by the binding's
+/// own routes, and a machine of the same store.
+fn asks_this_store(state: &TransportState) -> bool {
+    match state {
+        TransportState::Https { .. } | TransportState::Store { .. } => true,
+        TransportState::Local
+        | TransportState::Shm { .. }
+        | TransportState::Someip { .. }
+        | TransportState::ZenohKeyexpr { .. }
+        | TransportState::CustomTcp { .. }
+        | TransportState::Dds { .. }
+        | TransportState::Wss { .. }
+        | TransportState::ZenohInbox
+        | TransportState::HttpApi { .. }
+        | TransportState::Unimplemented { .. } => false,
+    }
+}
+
 /// Collect (target, event) pairs from an SCXML model.
 ///
 /// Used by `validate_event_coverage` (multi-model API). The per-model

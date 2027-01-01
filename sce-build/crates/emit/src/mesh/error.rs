@@ -4448,6 +4448,26 @@ pub enum TopologyError {
         required: bool,
     },
 
+    /// A `<send>` carries a reference to a blob to a peer that cannot ask for it: a
+    /// blob is in one store, and a peer bound over anything but `https` or the store
+    /// itself has no way to that store (docs/adr/0153, D3).
+    #[error(
+        "state '{state}' of machine '{machine}': `<send target=\"{target}\">` carries in `{field}` a reference to a \
+         blob, which stays in the store of this machine, and a peer bound over `{transport}` has \
+         no way to ask that store for it: bind the peer over `https`, whose clients read a blob by \
+         its reference, or send the peer an event without one (docs/adr/0153, D3)",
+    )]
+    ReferenceOutOfReach {
+        machine: String,
+        state: String,
+        /// The peer, as the `target` names it.
+        target: String,
+        /// The field of the event the reference crosses in.
+        field: String,
+        /// The transport the peer is bound over.
+        transport: String,
+    },
+
     /// A statement of a document puts a text made of the address of whoever sent
     /// the event into a place that is too short for one of an instance that acts
     /// for a person (docs/adr/0116, the amendment of 2026-12-28): how long the
@@ -7998,6 +8018,27 @@ fn topology_fields(e: &TopologyError) -> DiagnosticPayload {
                 written.clone(),
             ],
         },
+        TopologyError::ReferenceOutOfReach {
+            machine,
+            state,
+            target,
+            field,
+            transport: _,
+        } => DiagnosticPayload {
+            code: DiagnosticCode::ValidationBlobReference,
+            stage: Stage::MeshTopology,
+            actual: Some(field.clone()),
+            // Which of the two the deployment means, another binding or
+            // another event, its author knows.
+            expected: None,
+            fix: None,
+            key_fragments: vec![
+                machine.clone(),
+                state.clone(),
+                target.clone(),
+                field.clone(),
+            ],
+        },
         TopologyError::OriginPastBound {
             machine,
             open,
@@ -10170,6 +10211,18 @@ mod tests {
                 }
                 .into(),
                 r##"{"v":1,"id":"fnv1a:5e28e76c619e34a3","code":"mesh/topology-open-machine-named-literally","stage":"mesh-topology","spec":"ADR 0113 D2","message":"state 'open' of machine 'rooms': `<send target=\"mesh://phone/a1\">` names an instance of machine 'phone', whose instances act for persons (`members.person`), and the address does not say for whom it was given, so what is sent to it reaches nobody. Address an instance by the origin its event carried: `<send targetexpr=\"_event.origin\">`, or a data item that kept that origin, or whoever stands there for nobody by `mesh://phone/a1;for=nobody` (docs/adr/0116, the amendment of 2026-12-28)","actual":"mesh://phone/a1"}"##,
+            ),
+            (
+                "validation/blob-reference",
+                TopologyError::ReferenceOutOfReach {
+                    machine: "rooms".into(),
+                    state: "lobby".into(),
+                    target: "#board".into(),
+                    field: "cover".into(),
+                    transport: "wss".into(),
+                }
+                .into(),
+                r##"{"v":1,"id":"fnv1a:693a82cca87c5e3b","code":"validation/blob-reference","stage":"mesh-topology","spec":"ADR 0153 D7","message":"state 'lobby' of machine 'rooms': `<send target=\"#board\">` carries in `cover` a reference to a blob, which stays in the store of this machine, and a peer bound over `wss` has no way to ask that store for it: bind the peer over `https`, whose clients read a blob by its reference, or send the peer an event without one (docs/adr/0153, D3)","actual":"cover"}"##,
             ),
             (
                 "mesh/topology-origin-past-bound",

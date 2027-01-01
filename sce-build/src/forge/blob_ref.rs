@@ -31,7 +31,7 @@ use crate::forge::value_type::{
     BlobBound, GroupBody, ScopedCase, ScopedGroup, TypeScope, ValueType,
 };
 use crate::language::Language;
-use crate::model::{Datamodel, SCXMLModel, DEPLOYMENT_SOURCE};
+use crate::model::{Action, Datamodel, SCXMLModel, DEPLOYMENT_SOURCE};
 
 /// The document a reference to a blob is a record of, by the identity every
 /// reader of a document names it with ([`crate::forge::stdlib::identity`]).
@@ -203,6 +203,29 @@ pub fn bounds_reached(scope: &TypeScope) -> Vec<&BlobBound> {
     let mut found = Vec::new();
     of(scope, &mut Vec::new(), &mut found);
     found
+}
+
+/// The field that holds a reference to a blob, at any depth of its type, and that
+/// the `<send>` `action` of `model` carries; `None` for a send that carries
+/// none. A reference crosses only in a field of the schema the document declares
+/// for the event, by its name, so the schema says which of a send's values is
+/// one. A `<content expr>` carries each field of its record.
+pub fn carried_by<'m>(model: &'m SCXMLModel, action: &Action) -> Option<&'m str> {
+    if model.datamodel != Datamodel::SceStatic || action.event.is_empty() {
+        return None;
+    }
+    let (alias, _) = model
+        .imported_records
+        .iter()
+        .find(|(_, schema)| schema.event_name == action.event)?;
+    let data = model.imported_type_scope.records.get(alias)?;
+    let whole = !action.contentexpr.trim().is_empty();
+    let pairs = action.payload_pairs(None);
+    data.fields
+        .iter()
+        .filter(|(field, _)| whole || pairs.iter().any(|pair| pair.name == *field))
+        .find(|(_, ty)| reaches(&data.scope, ty))
+        .map(|(field, _)| field.as_str())
 }
 
 /// A value taken from a place whose blobs may be larger than those of the place

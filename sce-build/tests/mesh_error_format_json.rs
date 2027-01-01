@@ -2206,6 +2206,141 @@ topology:
     );
 }
 
+/// docs/adr/0153, D3: a blob is in the store of the machine that holds it, so a send that carries
+/// a reference to one is refused where the machine is generated with a deployment that binds the
+/// peer over anything that cannot ask that store. A client of an `https` binding can, and a send
+/// of the same event that carries no reference is taken. Red if a transport is taken that cannot ask, if only a `<param>` is read
+/// for what a send carries, or if the event is judged and not the send.
+#[test]
+fn a_reference_is_sent_to_no_peer_that_cannot_ask_for_the_blob() {
+    let deploy = r##"version: "1.0"
+topology:
+  host:
+    machines:
+      rooms:
+        source: rooms.scxml
+        bindings:
+          "#board": { transport: wss, url: "wss://board.example" }
+          "#panel": { transport: zenoh_inbox }
+          "#phone": { transport: https, listen: "127.0.0.1:9443", authenticator: install }
+  lobby:
+    machines:
+      board: { source: board.scxml, bindings: { "#rooms": { transport: wss } } }
+      panel: { source: panel.scxml, bindings: { "#rooms": { transport: zenoh_inbox } } }
+  handset:
+    machines:
+      phone:
+        source: phone.scxml
+        bindings:
+          "#rooms": { transport: https, url: "https://rooms.example", authenticator: install }
+"##;
+    let shown = r##"<?xml version="1.0" encoding="UTF-8"?>
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext" version="1.0"
+       sce:kind="event-schema" name="photo_shown" sce:event-name="photo.shown"
+       sce:revision="2">
+  <sce:import kind="event-schema" src="sce:std/host/blob_ref.scxml" as="Photo"/>
+  <datamodel>
+    <data id="note" sce:type="string[8]" sce:direction="in"/>
+    <data id="cover" sce:type="optional&lt;record:Photo&gt;" sce:max-size="photo_bytes=1000"
+          sce:direction="in" sce:since="2"/>
+  </datamodel>
+</scxml>
+"##;
+    let rooms = |send: &str| {
+        format!(
+            r##"<?xml version="1.0" encoding="UTF-8"?>
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" name="rooms" datamodel="sce-static" initial="lobby">
+  <sce:import kind="event-schema" src="sce:std/host/blob_ref.scxml" as="Photo"/>
+  <sce:import kind="event-schema" src="photo_shown.scxml" as="Shown"/>
+  <datamodel>
+    <data id="cover" sce:type="optional&lt;record:Photo&gt;" sce:max-size="cover_bytes=1000"
+          expr="null"/>
+    <data id="note" sce:type="string[8]" expr="''"/>
+  </datamodel>
+  <state id="lobby">
+    <transition event="photo.shown">{send}</transition>
+  </state>
+</scxml>
+"##
+        )
+    };
+    let peer = |name: &str| {
+        format!(
+            r##"<?xml version="1.0" encoding="UTF-8"?>
+<scxml xmlns="http://www.w3.org/2005/07/scxml" version="1.0" name="{name}" initial="away">
+  <state id="away"><transition event="photo.shown" target="away"/></state>
+</scxml>
+"##
+        )
+    };
+    let generated = |send: &str| {
+        let dir = ScratchDir::new("mesh-blob-reference");
+        let machine = dir.write("rooms.scxml", &rooms(send));
+        dir.write("photo_shown.scxml", shown);
+        for name in ["board", "panel", "phone"] {
+            dir.write(&format!("{name}.scxml"), &peer(name));
+        }
+        let deploy = dir.write("deploy.yaml", deploy);
+        run_with_deploy_for("rust", &machine, &deploy, dir.path())
+    };
+    const COVER: &str = r##"<param name="note" expr="note"/><param name="cover" expr="cover"/>"##;
+
+    for (send, written, transport) in [
+        (
+            format!(r##"<send target="#board" event="photo.shown">{COVER}</send>"##),
+            r##"`<send target="#board">`"##,
+            "bound over `wss` has",
+        ),
+        (
+            r##"<send target="#panel" event="photo.shown" namelist="note cover"/>"##.to_string(),
+            r##"`<send target="#panel">`"##,
+            "bound over `zenoh_inbox` has",
+        ),
+        (
+            r##"<send target="#board" event="photo.shown"><content expr="_event.data"/></send>"##
+                .to_string(),
+            r##"`<send target="#board">`"##,
+            "bound over `wss` has",
+        ),
+    ] {
+        let refused = generated(&send);
+        let stderr = String::from_utf8(refused.stderr).expect("stderr utf8");
+        assert_eq!(
+            refused.status.code(),
+            Some(11),
+            "a TopologyError: {send}\n{stderr}"
+        );
+        let rec = stderr
+            .lines()
+            .rfind(|line| line.starts_with('{'))
+            .map(|line| serde_json::from_str::<serde_json::Value>(line).expect("valid JSON"))
+            .unwrap_or_else(|| panic!("no record on stderr:\n{stderr}"));
+        assert_core_shape(&rec);
+        assert_eq!(rec["code"], "validation/blob-reference", "record: {rec}");
+        assert_eq!(rec["stage"], "mesh-topology", "record: {rec}");
+        assert_eq!(rec["actual"], "cover", "record: {rec}");
+        let message = rec["message"].as_str().expect("message");
+        assert!(
+            message.contains(written) && message.contains(transport),
+            "record: {rec}"
+        );
+    }
+
+    for send in [
+        format!(r##"<send target="#phone" event="photo.shown">{COVER}</send>"##),
+        r##"<send target="#board" event="photo.shown"><param name="note" expr="note"/></send>"##
+            .to_string(),
+    ] {
+        let taken = generated(&send);
+        assert!(
+            taken.status.success(),
+            "{send} is taken; stderr:\n{}",
+            String::from_utf8_lossy(&taken.stderr)
+        );
+    }
+}
+
 #[test]
 fn deploy_parse_error_is_ndjson() {
     // Malformed YAML (control character in `version:` scalar) routes

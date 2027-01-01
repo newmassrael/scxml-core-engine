@@ -13335,6 +13335,9 @@ pub fn compile_mesh_transport(
         &external_resolution,
     )?;
     let resolved = resolution.targets;
+    // docs/adr/0153, D3: a blob is in one store, so a reference goes only to a peer
+    // that can ask it.
+    mesh::topology::refuse_references_out_of_reach(model, &resolved, &effective_machine_name)?;
     let deadline_override_notices = resolution.deadline_overrides;
 
     // A device-level `transports.custom_tcp.listen:` requires this machine
