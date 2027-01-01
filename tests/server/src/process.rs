@@ -269,7 +269,7 @@ impl ServerProcess {
     }
 
     /// Give the server a client that holds nothing of what the one before it was still to carry,
-    /// so that what is sent next is carried at once ([`Client::begin_anew`]).
+    /// so that what is sent next is carried at once.
     pub fn begin_anew(&mut self, options: &ServerOptions) {
         if let Some(running) = self.running.as_mut() {
             running
