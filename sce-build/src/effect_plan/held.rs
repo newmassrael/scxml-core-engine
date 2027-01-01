@@ -187,7 +187,7 @@ pub enum NoHeld {
     #[error("it is too large to stand on a stack for the length of one event")]
     PastTheStack,
     /// A variable is no small value.
-    #[error("its variable `{id}` is a {ty}, and only a bool, a number, an enum or an optional one of these is a small value")]
+    #[error("its variable `{id}` is a `{ty}`, and only a bool, a number, an enum or an optional one of these is a small value")]
     Variable {
         /// The `<data id>`.
         id: String,
@@ -1128,7 +1128,7 @@ mod tests {
         );
         assert_eq!(
             text.to_string(),
-            "its variable `label` is a string[8], and only a bool, a number, an enum or an \
+            "its variable `label` is a `string[8]`, and only a bool, a number, an enum or an \
              optional one of these is a small value"
         );
         assert_eq!(refused("", r#"<final id="end"/>"#), NoHeld::NeverRests);

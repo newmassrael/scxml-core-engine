@@ -199,7 +199,7 @@ fn a_machine_with_no_small_value_says_why_and_prints_no_door() {
     <transition event="press" target="on"><assign location="label" expr="'on'"/></transition>
   </state>
   <state id="on"/>"#,
-            "its variable `label` is a string[8], and only a bool, a number, an enum or an \
+            "its variable `label` is a `string[8]`, and only a bool, a number, an enum or an \
              optional one of these is a small value.",
         ),
     ] {

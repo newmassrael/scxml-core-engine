@@ -4,7 +4,7 @@
 //! How a machine answers a request for a page of a view it holds
 //! (docs/adr/0194, D7): what the deployment lists `readable:`, resolved against
 //! the document ([`crate::forge::view::readable`]), on a target whose host
-//! answers one ([`StaticTarget::page_read`]).
+//! answers one ([`StaticTarget::page_read`](super::StaticTarget::page_read)).
 //!
 //! The request's data is read by the reader every payload is read by and the
 //! page is written by the writer every reply is written by
@@ -73,7 +73,7 @@ pub struct StaticPageViewer {
 }
 
 /// What a request for a page is answered by, as the walks over its types give it
-/// to a target ([`StaticTarget::page_read`]).
+/// to a target ([`StaticTarget::page_read`](super::StaticTarget::page_read)).
 pub struct PageRead<'a> {
     /// The alias of the request's record.
     pub alias: &'a str,
@@ -94,7 +94,7 @@ pub struct PageRead<'a> {
     pub limit: (&'a SceType, &'a str),
 }
 
-/// What [`StaticTarget::page_read`] spells of a [`PageRead`].
+/// What [`StaticTarget::page_read`](super::StaticTarget::page_read) spells of a [`PageRead`].
 pub struct SpelledRead {
     pub request: String,
     pub params: Option<String>,

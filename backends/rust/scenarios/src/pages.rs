@@ -11,18 +11,18 @@
 //!
 //! Four machines, each in the module its deployment is generated into:
 //!
-//! * [`listed`]: `readable_tasks` of `sce-build/tests/fixtures/readable_view/`,
+//! * `listed`: `readable_tasks` of `sce-build/tests/fixtures/readable_view/`,
 //!   whose view everyone reads alike.
-//! * [`mine`]: `seen_tasks` of `readable_by_person/` beside it, whose viewers
+//! * `mine`: `seen_tasks` of `readable_by_person/` beside it, whose viewers
 //!   are persons, of whom its deployment keeps two for a second each. Who asks is
 //!   what its host was told, never what the request says.
-//! * [`of_a_kind`]: `kind_tasks` of the same directory, whose viewers are of two
+//! * `of_a_kind`: `kind_tasks` of the same directory, whose viewers are of two
 //!   kinds (the amendment of 2026-12-27, A2), of whom it keeps two.
-//! * [`by_members`]: `labelled_notes` of `readable_by_members/`, whose view a read
+//! * `by_members`: `labelled_notes` of `readable_by_members/`, whose view a read
 //!   searches by the members of a JSON object (the amendment of 2026-12-31). Its
 //!   transitions read the pages as well (D6).
 //!
-//! Beside them [`by_a_statement`], `paging_tasks` of the first directory: a
+//! Beside them `by_a_statement`, `paging_tasks` of the first directory: a
 //! machine no deployment lists, whose transitions read the pages (D6).
 //!
 //! No other backend prints a view's circuit, so no scenario replays them:

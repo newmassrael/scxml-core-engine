@@ -127,7 +127,7 @@ impl MacrostepCost {
     /// What a macrostep of `model` costs, with what it imports read relative to
     /// `base_dir`. The length is read from the model the static lowering
     /// lowers, where which statement and which guard can fail is known
-    /// ([`lowered_length`]).
+    /// ([`lowered`]).
     pub fn of(model: &SCXMLModel, base_dir: &Path) -> Self {
         let Lowered {
             length,
