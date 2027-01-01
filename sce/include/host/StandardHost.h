@@ -135,7 +135,7 @@ struct Invocation {
     uint64_t start = 0;
     /// The incarnation of the session's root; empty for a session restored from a saved state that held
     /// none, which keeps the identity it was started under, the other three alone.
-    std::optional<Incarnation> incarnation;
+    std::optional<Incarnation> incarnation = std::nullopt;
 
     bool operator<(const Invocation &other) const {
         return std::tie(sessionId, incarnation, id, start) <
