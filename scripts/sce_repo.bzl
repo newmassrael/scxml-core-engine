@@ -496,12 +496,14 @@ def _fetch_third_party(ctx, record, name, output):
             name,
             entry["version"],
         ) + "(sha256 %s), and SCE_THIRD_PARTY_OFFLINE forbids a download" % entry["sha256"])
+    # Positional, as url, output, sha256, type and the prefix to strip: Bazel
+    # has renamed the last one's keyword, and not its place.
     ctx.download_and_extract(
-        url = urls,
-        sha256 = entry["sha256"],
-        type = _archive_type(name, entry),
-        strip_prefix = entry["root"],
-        output = output,
+        urls,
+        output,
+        entry["sha256"],
+        _archive_type(name, entry),
+        entry["root"],
     )
     for boundary in _REPOSITORY_BOUNDARY_FILES:
         ctx.delete(output + "/" + boundary)
