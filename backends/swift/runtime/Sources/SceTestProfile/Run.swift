@@ -522,6 +522,10 @@ final class RunState {
     /// The type of the PTC `ptc` that `creator` creates, or nil, with the dynamic error, when it cannot
     /// be created.
     func ptcToCreate(_ creator: String, _ ptc: String) -> String? {
+        // Nothing a component does after the run ended in error happens.
+        if failed {
+            return nil
+        }
         guard let componentType = configuration.ptcTypes[ptc] else {
             fail(creator, "creates '\(ptc)', which the configuration does not declare")
             return nil

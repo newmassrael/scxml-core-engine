@@ -1037,6 +1037,10 @@ private:
     }
 
     void create(const std::string &creator, const std::string &ptc) {
+        // Nothing a component does after the run ended in error happens.
+        if (result_.error) {
+            return;
+        }
         auto type = configuration_.ptcTypes.find(ptc);
         if (type == configuration_.ptcTypes.end()) {
             fail(creator, "creates '" + ptc + "', which the configuration does not declare");

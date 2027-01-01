@@ -9,6 +9,7 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <memory>
@@ -983,6 +984,162 @@ TEST(TheTestLog, AnErrorTheRuntimeSetsIsLoggedWithoutItsCause) {
               "{\"at\":\"7\",\"kind\":\"test-case-ended\",\"verdict\":\"error\"}"
               "],\"schema\":\"sce-test-log.v1\",\"suite\":\"logged_suite\","
               "\"test_case\":\"waits\",\"verdict\":\"error\"}");
+}
+
+/// An MTC that restarts its timer of no duration `restarts` times, each time in
+/// another round of the same instant, and then passes.
+std::pair<Configuration, Machines> restartsAtOnce(int restarts) {
+    Configuration configuration = lone("Tester");
+    configuration.timersOfType = {{"Tester", {"reply"}}};
+    auto left = std::make_shared<int>(restarts);
+    Machines machines;
+    machines.types["Tester"] = {[](ComponentContext &context, Scripted &) { context.startTimer("reply", 0); },
+                                [left](ComponentContext &context, Scripted &self) {
+                                    if (!context.timedOut("reply")) {
+                                        return;
+                                    }
+                                    context.timeout("reply");
+                                    if (*left == 0) {
+                                        context.setverdict(Verdict::Pass, "");
+                                        self.end();
+                                    } else {
+                                        --*left;
+                                        context.startTimer("reply", 0);
+                                    }
+                                }};
+    return {configuration, machines};
+}
+
+TestCaseResult runWithMaxRounds(const std::pair<Configuration, Machines> &made, std::uint32_t maxRounds) {
+    TraceAdapter adapter;
+    return TestCaseRun(made.first, made.second.factory(), adapter, std::nullopt).withMaxRounds(maxRounds).run();
+}
+
+/// docs/adr/0242, D7: the instant takes the rounds the test case allows, and the
+/// round past them is a dynamic error at that NOW, with nothing of it delivered.
+TEST(TestCaseRunTest, AnInstantTakesAtMostTheRoundsTheTestCaseAllows) {
+    const TestCaseResult within = runWithMaxRounds(restartsAtOnce(2), 3);
+    EXPECT_EQ(within.verdict, Verdict::Pass);
+
+    const TestCaseResult past = runWithMaxRounds(restartsAtOnce(3), 3);
+    EXPECT_EQ(past.verdict, Verdict::Error);
+    EXPECT_EQ(past.endedAt, 0);
+    EXPECT_TRUE(logged(past, "mtc", LogKind::Error));
+}
+
+/// The count is of one instant: a test case that takes a round or two at each of
+/// many instants is not past a bound of two.
+TEST(TestCaseRunTest, TheRoundsOfOneInstantAreNotThoseOfAnother) {
+    Machines machines = ScriptedComponents::asksTheSut();
+    TraceAdapter adapter({{500000, "sut", "pong"}});
+    const TestCaseResult result =
+        TestCaseRun(ScriptedComponents::askingTheSut(), machines.factory(), adapter, std::nullopt)
+            .withMaxRounds(2)
+            .run();
+    EXPECT_EQ(result.verdict, Verdict::Pass);
+}
+
+/// An MTC whose echo's port holds one message and which sends it `sends` at
+/// once, and then sets a verdict, which nothing after a dynamic error may do.
+std::pair<Configuration, Machines> sendsToAFullQueue(int sends) {
+    Configuration configuration = mtcAndEcho();
+    configuration.capacitiesOfType = {{"Echo", {{"q", 1}}}};
+    Machines machines;
+    machines.types["Tester"] = {[sends](ComponentContext &context, Scripted &self) {
+                                    context.create("echo");
+                                    for (int sent = 0; sent < sends; ++sent) {
+                                        context.send("p", message("ping"));
+                                    }
+                                    context.setverdict(Verdict::Pass, "");
+                                    self.end();
+                                },
+                                ScriptedComponents::idle()};
+    machines.types["Echo"] = {ScriptedComponents::idle(), ScriptedComponents::idle()};
+    return {configuration, machines};
+}
+
+/// docs/adr/0242, D8: a message appended to a full queue is a dynamic error of
+/// the sender; the test log holds its `message-sent`, the error verdict and the
+/// end of the test case, and nothing the component did after.
+TEST(TestCaseRunTest, ASendPastTheCapacityOfAQueueEndsTheTestCase) {
+    TraceAdapter adapter;
+    const auto within = sendsToAFullQueue(1);
+    EXPECT_EQ(TestCaseRun(within.first, within.second.factory(), adapter, std::nullopt).run().verdict, Verdict::Pass);
+
+    const auto past = sendsToAFullQueue(3);
+    const TestCaseResult result = TestCaseRun(past.first, past.second.factory(), adapter, std::nullopt).run();
+    EXPECT_EQ(result.verdict, Verdict::Error);
+    const std::vector<std::string> kinds = ScriptedComponents::kinds(result.records);
+    const auto first = std::find(kinds.begin(), kinds.end(), "message-sent");
+    EXPECT_EQ(std::vector<std::string>(first, kinds.end()),
+              (std::vector<std::string>{"message-sent", "message-sent", "verdict-set", "test-case-ended"}));
+}
+
+/// The same of what the system adapter delivers, which the log does not record
+/// as detected: it was never queued.
+TEST(TestCaseRunTest, AnInputPastTheCapacityOfAQueueEndsTheTestCase) {
+    Configuration configuration = mapped("Tester");
+    configuration.capacitiesOfType = {{"Tester", {{"p", 1}}}};
+    Machines machines;
+    machines.types["Tester"] = {ScriptedComponents::idle(), ScriptedComponents::idle()};
+    TraceAdapter adapter({{5, "sut", "first"}, {5, "sut", "second"}, {5, "sut", "third"}});
+    const TestCaseResult result = TestCaseRun(configuration, machines.factory(), adapter, std::nullopt).run();
+    EXPECT_EQ(result.verdict, Verdict::Error);
+    EXPECT_EQ(result.endedAt, 5);
+    const std::vector<std::string> kinds = ScriptedComponents::kinds(result.records);
+    EXPECT_EQ(std::count(kinds.begin(), kinds.end(), "message-detected"), 1);
+}
+
+/// A component whose macrostep was cut.
+class Cut : public ComponentMachine {
+public:
+    void start(ComponentContext &context) override {
+        context.setverdict(Verdict::Pass, "");
+    }
+
+    void deliverSnapshot() override {}
+
+    bool terminated() const override {
+        return false;
+    }
+
+    bool macrostepCut() const override {
+        return true;
+    }
+};
+
+/// docs/adr/0242, D6: a macrostep that was cut is a dynamic error, recorded as
+/// every dynamic error is.
+TEST(TestCaseRunTest, ACutMacrostepEndsTheTestCaseWithError) {
+    TraceAdapter adapter;
+    const SCE::Test::MachineFactory factory = [](const std::string &) -> std::unique_ptr<ComponentMachine> {
+        return std::make_unique<Cut>();
+    };
+    const TestCaseResult result = TestCaseRun(mtcAndEcho(), factory, adapter, std::nullopt).run();
+    EXPECT_EQ(result.verdict, Verdict::Error);
+    const std::vector<std::string> kinds = ScriptedComponents::kinds(result.records);
+    ASSERT_GE(kinds.size(), 2u);
+    EXPECT_EQ(kinds[kinds.size() - 2], "verdict-set");
+    EXPECT_EQ(kinds.back(), "test-case-ended");
+}
+
+/// docs/adr/0242, D9: nothing a component does after the error it raised
+/// happens, the creation of a PTC among it.
+TEST(TestCaseRunTest, AComponentCreatesNoPtcAfterTheErrorItRaised) {
+    auto started = std::make_shared<bool>(false);
+    Machines machines;
+    machines.types["Tester"] = {[](ComponentContext &context, Scripted &self) {
+                                    context.dynamicError("error.execution (test): raised");
+                                    context.create("echo");
+                                    self.end();
+                                },
+                                ScriptedComponents::idle()};
+    machines.types["Echo"] = {[started](ComponentContext &, Scripted &) { *started = true; },
+                              ScriptedComponents::idle()};
+    TraceAdapter adapter;
+    const TestCaseResult result = TestCaseRun(mtcAndEcho(), machines.factory(), adapter, std::nullopt).run();
+    EXPECT_EQ(result.verdict, Verdict::Error);
+    EXPECT_FALSE(*started);
 }
 
 }  // namespace

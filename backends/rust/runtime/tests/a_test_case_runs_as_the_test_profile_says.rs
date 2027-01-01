@@ -24,6 +24,7 @@
 #![cfg(feature = "std")]
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{mpsc, Arc, Mutex};
 
 use sce_rust_runtime::json::Value;
@@ -3094,6 +3095,36 @@ fn a_send_past_the_capacity_of_a_queue_ends_the_test_case() {
         ["sent", "sent", "verdict Error", "ended"],
         "{kinds:?}"
     );
+}
+
+// docs/adr/0242, D9: nothing a component does after the error it raised
+// happens, the creation of a PTC among it.
+#[test]
+fn a_component_creates_no_ptc_after_the_error_it_raised() {
+    let started = Arc::new(AtomicBool::new(false));
+    let started_by_echo = Arc::clone(&started);
+    let machines = Machines::default()
+        .with(
+            "Tester",
+            (
+                step(|context, this| {
+                    context.dynamic_error("error.execution (test): raised");
+                    context.create("echo");
+                    this.end();
+                }),
+                idle(),
+            ),
+        )
+        .with(
+            "Echo",
+            (
+                step(move |_, _| started_by_echo.store(true, Ordering::SeqCst)),
+                idle(),
+            ),
+        );
+    let result = run(mtc_and_echo(), &machines, TraceAdapter::default(), None);
+    assert_eq!(result.verdict, Verdict::Error, "{:?}", result.log);
+    assert!(!started.load(Ordering::SeqCst), "{:?}", result.records);
 }
 
 // The same of what the system adapter delivers, which the log does not record

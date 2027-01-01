@@ -475,6 +475,10 @@ internal class RunState(
      * dynamic error, when it cannot be created.
      */
     fun ptcToCreate(creator: String, ptc: String): String? {
+        // Nothing a component does after the run ended in error happens.
+        if (failed) {
+            return null
+        }
         val componentType = configuration.ptcTypes[ptc]
         if (componentType == null) {
             fail(creator, "creates '$ptc', which the configuration does not declare")

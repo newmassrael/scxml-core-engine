@@ -360,6 +360,11 @@ not be carried out as its documents say, and it is a verdict on the test case. T
   case sends or one an input hands (docs/adr/0102, section 2.3). Octets of the SUT that no codec reads are none: they
   are a message (§2.2);
 - the guard of §4.11;
+- `error.execution` raised in a component (§scxml-5.9.3): an operation past its type's bound, a value that is not of
+  its type, a `cond` that cannot be evaluated. It is a dynamic error at the point it is raised (docs/adr/0242, D9).
+  Nothing after it runs or is recorded, neither the rest of the block nor a transition; a `cond` that raises ends the
+  test case too, and does not count as false so that the next branch is taken. The raising component's verdict is set
+  to `error`, with no reason, and the test case ends;
 - the round past the most rounds the test case allows one instant (§4.11; docs/adr/0242, D7);
 - a macrostep of a component cut at the length its document is proven to take (§12.3; docs/adr/0242, D6), which only a
   defect of SCE does;
@@ -509,7 +514,10 @@ the amendment that adopted this document:
 | an `<sce:action>` (`test-profile/host-operation`) | a component calls a host operation only through a seam its host registered (docs/adr/0242, D5), and no runner registers one |
 | a macrostep the document's structure does not prove to end: an eventless cycle, an eventless transition with no target, a loop of the internal queue (`test-profile/unbounded-macrostep`) | an endless macrostep has no TTCN-3 form that stops, and the limit one lane would enforce would decide a verdict no test states (docs/adr/0242, D6) |
 
-Amended by: ADR 0242 (D5, D6).
+No branch of a component takes `error.execution`: the error ends the test case where it is raised (§5.2;
+docs/adr/0242, D9).
+
+Amended by: ADR 0242 (D5, D6, D9).
 
 ## 9. The export and the equivalence theorem
 

@@ -870,6 +870,10 @@ impl RunState {
     /// The type of the PTC `ptc` that `creator` creates, or none, with the
     /// dynamic error, when it cannot be created.
     fn ptc_to_create(&mut self, creator: &str, ptc: &str) -> Option<String> {
+        // Nothing a component does after the run ended in error happens.
+        if self.result.error.is_some() {
+            return None;
+        }
         let Some(component_type) = self.configuration.ptc_types.get(ptc).cloned() else {
             self.fail(
                 creator,

@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- The main test component whose branch's `cond` adds one to the number it
+     holds, past what it holds: `error.execution` ends the test case, rather
+     than the cond counting as false and the next branch being taken
+     (docs/adr/0242, D9). -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="test-component" name="overflowing_guard"
+       datamodel="sce-static" initial="waiting">
+  <sce:import kind="test-port-type" src="limit_port.scxml" as="LimitPort"/>
+  <sce:import kind="event-schema" src="limit_value.scxml" as="LimitValue"/>
+  <sce:import kind="test-template" src="limit_any.scxml" as="LimitAny"/>
+  <sce:test-port id="sut" type="LimitPort"/>
+  <datamodel>
+    <data id="held" sce:type="uint32" expr="0"/>
+  </datamodel>
+  <state id="waiting">
+    <transition sce:receive="sut" sce:test-template="LimitAny" target="checking">
+      <assign location="held" expr="_event.data.n"/>
+    </transition>
+  </state>
+  <!-- The second message stays at the head of the port, so the branch after the
+       `cond` would take it. -->
+  <state id="checking">
+    <transition sce:receive="sut" sce:test-template="LimitAny" cond="held + 1 &gt; 0" target="done">
+      <sce:setverdict value="pass"/>
+    </transition>
+    <transition sce:receive="sut" sce:test-template="LimitAny" target="done">
+      <sce:setverdict value="inconclusive"/>
+    </transition>
+  </state>
+  <final id="done"/>
+</scxml>

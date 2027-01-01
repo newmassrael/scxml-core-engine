@@ -510,6 +510,10 @@ func (r *runState) enter(name, componentType string) uint64 {
 // ptcToCreate is the type of the PTC ptc that creator creates and true, or
 // false, with the dynamic error, when it cannot be created.
 func (r *runState) ptcToCreate(creator, ptc string) (string, bool) {
+	// Nothing a component does after the run ended in error happens.
+	if r.failed {
+		return "", false
+	}
 	componentType, declared := r.configuration.PTCTypes[ptc]
 	if !declared {
 		r.fail(creator, fmt.Sprintf("creates '%s', which the configuration does not declare", ptc))

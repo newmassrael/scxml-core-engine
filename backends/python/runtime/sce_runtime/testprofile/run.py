@@ -488,6 +488,9 @@ class _RunState:
     def ptc_to_create(self, creator: str, ptc: str) -> Optional[str]:
         """The type of the PTC ``ptc`` that ``creator`` creates, or ``None``,
         with the dynamic error, when it cannot be created."""
+        # Nothing a component does after the run ended in error happens.
+        if self.failed:
+            return None
         component_type = self.configuration.ptc_types.get(ptc)
         if component_type is None:
             self.fail(creator, f"creates '{ptc}', which the configuration does not declare")

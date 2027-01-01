@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- The main test component that adds one to the number it takes, past what
+     its variable holds: `error.execution` ends the test case there, and the
+     verdict the branch would have set is never set (docs/adr/0242, D9). -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="test-component" name="overflowing_adder"
+       datamodel="sce-static" initial="waiting">
+  <sce:import kind="test-port-type" src="limit_port.scxml" as="LimitPort"/>
+  <sce:import kind="event-schema" src="limit_value.scxml" as="LimitValue"/>
+  <sce:import kind="test-template" src="limit_any.scxml" as="LimitAny"/>
+  <sce:test-port id="sut" type="LimitPort"/>
+  <datamodel>
+    <data id="total" sce:type="uint32" expr="0"/>
+  </datamodel>
+  <state id="waiting">
+    <transition sce:receive="sut" sce:test-template="LimitAny" target="done">
+      <assign location="total" expr="_event.data.n + 1"/>
+      <sce:setverdict value="pass"/>
+    </transition>
+  </state>
+  <final id="done"/>
+</scxml>

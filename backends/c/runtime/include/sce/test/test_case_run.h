@@ -642,6 +642,10 @@ static inline void sce_test_run_create_entity_(sce_test_case_run_t *run, const c
 
 /* The start of the invocation that creates the PTC `ptc`, by `creator` (P9). */
 static inline void sce_test_run_create_(sce_test_case_run_t *run, const char *creator, const char *ptc) {
+    /* Nothing a component does after the run ended in error happens. */
+    if (run->error) {
+        return;
+    }
     const sce_test_ptc_t *declared = NULL;
     for (size_t i = 0u; i < run->configuration->ptc_count; ++i) {
         if (strcmp(run->configuration->ptcs[i].name, ptc) == 0) {

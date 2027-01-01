@@ -11962,8 +11962,7 @@ fn append_policy_not_lowered(action: &Action, lang: &str) -> GenerateError {
 /// target that raises it itself; empty where the document names no such event.
 fn append_overflow(rewrites: &Rewrites<'_>, list: &str, capacity: u32) -> String {
     if rewrites.raises_error {
-        rewrites.target().raise_execution_error(
-            rewrites.machine,
+        rewrites.raise_error(
             "assignmentFailed",
             &format!(
                 "<sce:append target='{list}'>: the list already holds its capacity of {capacity}"
@@ -12066,8 +12065,7 @@ fn place_shape(steps: &[crate::forge::type_ctx::PlaceStep]) -> String {
 /// the document names no such event.
 fn absent_key(rewrites: &Rewrites<'_>, element: &str) -> String {
     if rewrites.raises_error {
-        rewrites.target().raise_execution_error(
-            rewrites.machine,
+        rewrites.raise_error(
             "expressionFailed",
             &format!("{element}: a key of its place is not one its map holds"),
         )
@@ -14659,7 +14657,9 @@ pub fn lower(
             machine,
         ),
         machine,
-        raises_error: model.events.contains("error.execution"),
+        // A component names no event, so its failures are said to its runtime
+        // context, which ends the test case (docs/adr/0242, D9).
+        raises_error: model.events.contains("error.execution") || model.test_component.is_some(),
         held_target: target,
         grown_target: target.grown(),
         grown_variables: &model.grown.variables,
@@ -19956,6 +19956,23 @@ impl Drop for Writing<'_> {
 }
 
 impl<'m> Rewrites<'m> {
+    /// What runs where `error.execution` is raised for `reason`, `message`
+    /// saying why: in a component, the call that ends the test case there
+    /// (docs/adr/0242, D9); in any other machine, the raise of the event.
+    fn raise_error(&self, reason: &str, message: &str) -> String {
+        if self.test_component {
+            let why = format!("error.execution ({reason}): {message}");
+            if let Some(ends) = self
+                .target()
+                .test_statement(&TestStatement::DynamicError { why }, None)
+            {
+                return ends;
+            }
+        }
+        self.target()
+            .raise_execution_error(self.machine, reason, message)
+    }
+
     /// Declare what a walk over a composed value named beside the statement that
     /// holds it: `functions` with the machine's statements
     /// ([`Self::composed_defs`]), and `codecs` with its types
@@ -35436,8 +35453,7 @@ fn payload_enum_reads(
 /// a list's bound is.
 fn execution_failure(rewrites: &Rewrites<'_>, construct: &str) -> String {
     if rewrites.raises_error {
-        rewrites.target().raise_execution_error(
-            rewrites.machine,
+        rewrites.raise_error(
             "expressionFailed",
             &format!("{construct}: an integer operation overflowed or failed"),
         )
@@ -37832,8 +37848,7 @@ fn lower_statement(
             // A put that names no outcome into a full map fails as an append to
             // a full list does (docs/adr/0108, D4).
             let full = if rewrites.raises_error && put {
-                target.raise_execution_error(
-                    rewrites.machine,
+                rewrites.raise_error(
                     "assignmentFailed",
                     &format!(
                         "<sce:put target='{map}'>: the map already holds its capacity of \

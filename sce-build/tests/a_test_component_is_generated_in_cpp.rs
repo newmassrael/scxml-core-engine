@@ -591,3 +591,30 @@ fn a_component_is_cut_at_the_length_its_macrosteps_are_proven_to_take() {
         );
     }
 }
+
+/// The whole text the limits fixture `name` is generated as (docs/adr/0242).
+fn limits_text(name: &str) -> String {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join(format!("tests/fixtures/test_profile/limits/{name}.scxml"));
+    generate(&path, Language::Cpp)
+        .unwrap_or_else(|e| panic!("{name} generates: {e:?}"))
+        .into_iter()
+        .map(|(_, code)| code)
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// docs/adr/0242, D9: an operation of a component that raises
+/// `error.execution`, in its content or in a `cond`, is the dynamic error of
+/// its context. Queueing the event in the component's machine instead turns it
+/// red.
+#[test]
+fn a_component_raises_error_execution_as_the_dynamic_error_of_its_test_case() {
+    for name in ["overflowing_adder", "overflowing_guard"] {
+        let code = limits_text(name);
+        assert!(
+            code.contains("->dynamicError(\"error.execution ("),
+            "{name} raises through its context:\n{code}"
+        );
+    }
+}
