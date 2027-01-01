@@ -50,7 +50,10 @@ use sce_rust_text::{
     RoundingIncrement, SignDisplay, SignedRoundingMode, UnsignedRoundingMode, Writes,
 };
 
-use crate::forge::error::{ForgeError, GenerateError, Located, ValidationError};
+use crate::forge::codegen_matrix::MESSAGE_CATALOG_BACKENDS;
+use crate::forge::error::{
+    ForgeError, GenerateError, Located, TextFacilityNotServed, ValidationError,
+};
 use crate::forge::import_source::type_scope;
 use crate::forge::language_tag;
 use crate::forge::message_format::{
@@ -62,21 +65,29 @@ use crate::forge::model::{
 };
 use crate::forge::value_type::{DecimalType, ScopedRecord, TypeScope, ValueType};
 
+use crate::language::Language;
 use plural::Numbers;
 
-/// Why a backend does not generate a message catalog, as every refusal of one says it.
-pub const NOT_GENERATED: &str =
-    "a message catalog is formatted by the host, and this backend reads \
-                             and checks a catalog and does not generate one (docs/adr/0158, D5)";
-
-/// The refusal of a message catalog by a backend that does not generate one: the document is read
-/// and checked, and generating it is refused by name (`generate/unsupported-feature`), as a seam is
-/// (docs/adr/0170, D2).
-pub fn document_ungenerated(m: &MessageCatalogModel) -> GenerateError {
-    GenerateError::unsupported_at(
-        format!("message catalog '{}': {NOT_GENERATED}", m.name),
-        m.source_location.clone(),
-    )
+/// The refusal of a message catalog by the backend of `language`, one that does not generate a
+/// catalog ([`MESSAGE_CATALOG_BACKENDS`]): the document is read and checked, and what is refused is the
+/// lane, by the code every facility of a text a lane does not serve is refused by
+/// (`codegen/text-facility-not-served`, docs/adr/0158, D8).
+pub fn document_ungenerated(m: &MessageCatalogModel, language: Language) -> ForgeError {
+    let refused = TextFacilityNotServed {
+        facility: format!(
+            "the text of a message, which the message catalog '{}' holds and a host writes",
+            m.name
+        ),
+        lane: language.canonical_name(),
+        served: MESSAGE_CATALOG_BACKENDS
+            .iter()
+            .map(|language| language.canonical_name())
+            .collect(),
+        record: "docs/adr/0158, D8",
+        observed: None,
+    };
+    let refused = GenerateError::CodegenTextFacilityNotServed(Box::new(refused));
+    ForgeError::from(refused).at_line(m.source_location.as_ref().and_then(|at| at.line))
 }
 
 /// The refusal of a message catalog generated alone: its message set is written in every language the

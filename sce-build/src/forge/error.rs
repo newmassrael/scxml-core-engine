@@ -8914,8 +8914,8 @@ pub enum ExprError {
     GoTernary,
 }
 
-/// The facility of a text [`ExprError::TextFacilityNotServed`] refuses: what it
-/// is, the lane that does not serve it and those that do.
+/// The facility of a text [`ExprError::TextFacilityNotServed`] and
+/// [`GenerateError::CodegenTextFacilityNotServed`] refuse: what it is, the lane that does not serve it and those that do.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 #[error(
     "{facility}, on the {lane} lane: the lanes that serve it are {} ({record})",
@@ -9911,6 +9911,15 @@ pub enum GenerateError {
         served_by: &'static [crate::forge::standard_host::HostLane],
         at: Option<SourceLocation>,
     },
+
+    /// A document that is a facility of a text, generated for a lane that does
+    /// not serve it (`codegen/text-facility-not-served`, docs/adr/0158, D8): a
+    /// message catalog, whose messages a host writes. Where an expression uses
+    /// such a facility the same refusal is
+    /// [`ExprError::TextFacilityNotServed`], raised where the expression is
+    /// lowered; the wire gives both one record.
+    #[error(transparent)]
+    CodegenTextFacilityNotServed(Box<TextFacilityNotServed>),
 
     /// An algorithm generated for C11 calls the algorithm `callee` for nothing
     /// but its failure (`<sce:call>`), and `callee` builds the record, the

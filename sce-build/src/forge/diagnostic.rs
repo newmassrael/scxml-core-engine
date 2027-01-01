@@ -23,7 +23,7 @@
 
 use crate::forge::error::{
     CarriedError, ExprError, ForgeError, GenerateError, ImportError, Located, ManifestError,
-    TestProfileRule, TraceRule, ValidationError, XmlError,
+    TestProfileRule, TextFacilityNotServed, TraceRule, ValidationError, XmlError,
 };
 use serde::Serialize;
 
@@ -2061,7 +2061,9 @@ pub enum DiagnosticCode {
     /// An expression that uses a facility of a text, a test against a regular
     /// language, a normal form, a byte read at an index, a regular expression
     /// an algorithm makes, on a lane that does not serve it (docs/adr/0149, D6)
-    /// — see [`ExprError::TextFacilityNotServed`].
+    /// — see [`ExprError::TextFacilityNotServed`]; or a message catalog, whose
+    /// messages a host writes (docs/adr/0158, D8) — see
+    /// [`GenerateError::CodegenTextFacilityNotServed`].
     #[serde(rename = "codegen/text-facility-not-served")]
     CodegenTextFacilityNotServed,
     /// A C11 algorithm's call made for nothing but its failure of an algorithm
@@ -16392,14 +16394,7 @@ pub fn expression_fields(e: &ExprError) -> DiagnosticPayload {
         // The generation stage's record though an expression raises it: the
         // document is right, and the lane does not serve what it uses. No fix:
         // the repair is the build's choice of lane.
-        ExprError::TextFacilityNotServed(refused) => DiagnosticPayload {
-            code: DiagnosticCode::CodegenTextFacilityNotServed,
-            stage: Stage::Generate,
-            expected: None,
-            actual: refused.observed.clone(),
-            fix: None,
-            key_fragments: vec![refused.facility.clone(), refused.lane.to_string()],
-        },
+        ExprError::TextFacilityNotServed(refused) => text_facility_fields(refused),
         ExprError::GoTernary => DiagnosticPayload {
             code: DiagnosticCode::ExpressionGoTernaryUnsupported,
             stage: Stage::Expression,
@@ -16408,6 +16403,20 @@ pub fn expression_fields(e: &ExprError) -> DiagnosticPayload {
             fix: None,
             key_fragments: Vec::new(),
         },
+    }
+}
+
+/// The record of a facility of a text a lane does not serve, an expression's or
+/// a document's. The lanes that serve it are no part of its key, so a lane that
+/// joins them leaves the refusal the same.
+fn text_facility_fields(refused: &TextFacilityNotServed) -> DiagnosticPayload {
+    DiagnosticPayload {
+        code: DiagnosticCode::CodegenTextFacilityNotServed,
+        stage: Stage::Generate,
+        expected: None,
+        actual: refused.observed.clone(),
+        fix: None,
+        key_fragments: vec![refused.facility.clone(), refused.lane.to_string()],
     }
 }
 
@@ -16860,6 +16869,7 @@ fn generate_fields(e: &GenerateError) -> DiagnosticPayload {
             fix: None,
             key_fragments: vec![construct.clone(), lane.wire_name().to_string()],
         },
+        GenerateError::CodegenTextFacilityNotServed(refused) => text_facility_fields(refused),
         // docs/adr/0175, D11: where the author holds the value instead, a
         // local, an assignment or a return, is theirs to choose, so no `Fix`
         // spells it; the callee is the key, as the row the record is placed
@@ -27066,7 +27076,9 @@ pub fn anchor_carriage(code: DiagnosticCode, pipeline: Pipeline) -> AnchorCarria
             | CodegenTextCodecNotServed
             // Raised where an expression of an algorithm is lowered, a Forge
             // document, which holds no provenance; a statechart's refusal of
-            // the same is `generate/unsupported-feature` (docs/adr/0149, D6).
+            // the same is `generate/unsupported-feature` (docs/adr/0149, D6). A
+            // message catalog, a Forge document too, raises it as a whole
+            // (docs/adr/0158, D8).
             | CodegenTextFacilityNotServed
             // Raised on an algorithm's statement, a Forge document, which holds
             // no provenance; no scenario generates such an algorithm for C11

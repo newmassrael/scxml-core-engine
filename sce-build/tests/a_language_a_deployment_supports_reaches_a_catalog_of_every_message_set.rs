@@ -188,7 +188,7 @@ fn catalogs_of_no_deployment_and_of_another_backend_are_not_written() {
             &["shop_en"],
             Some(&config),
             Language::Kotlin,
-            DiagnosticCode::GenerateUnsupportedFeature,
+            DiagnosticCode::CodegenTextFacilityNotServed,
         ),
     ] {
         let refused = written(catalogs, deployment, language).expect_err("refused");

@@ -442,7 +442,7 @@ pub const fn template_ships(kind: ForgeKind, lang: Language) -> bool {
 /// lane: it has the formatter (`backends/rust/text`) and the templates of the
 /// units of a deployment's languages and of a message set in them
 /// (`forge::generator::rust_message_text`). No other backend joins it: each, and the Interpreter,
-/// refuses a catalog by name (`generate/unsupported-feature`,
+/// refuses a catalog by name (`codegen/text-facility-not-served`,
 /// [`crate::forge::message_catalog::document_ungenerated`]).
 pub const MESSAGE_CATALOG_BACKENDS: &[Language] = &[Language::Rust];
 
@@ -1075,7 +1075,7 @@ pub const fn awaits_runtime(kind: ForgeKind, lang: Language) -> bool {
         ForgeKind::TensorGraph => !lists(TENSOR_GRAPH_BACKENDS, lang),
         // docs/adr/0158, D8: a message catalog is read and checked on every
         // backend, and a backend that does not generate one refuses it by name
-        // in its dispatch (`generate/unsupported-feature`).
+        // in its dispatch (`codegen/text-facility-not-served`).
         ForgeKind::MessageCatalog => !lists(MESSAGE_CATALOG_BACKENDS, lang),
         _ => false,
     }

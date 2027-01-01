@@ -1018,24 +1018,72 @@ fn a_message_holds_no_element_and_a_catalog_one_message_set() {
 
 // ── Generation (D5, D8) ────────────────────────────────────────────────────
 
-/// Every backend asks a catalog the same and then refuses to generate it alone: Rust for want of the
-/// languages it is written in, every other by name.
-#[test]
-fn every_backend_checks_a_catalog_and_refuses_it_alone() {
+/// The refusal of the catalog at `path`, generated alone in `language`.
+fn generated_alone(path: &Path, language: Language) -> Located<ForgeError> {
     let options = ForgeCompileOptions {
         go_module_prefix: Some("example.com/generated".to_string()),
         ..Default::default()
     };
-    let compiled = |path: &Path, language| match sce_build::compile_forge_file(
-        path,
-        language,
-        &[],
-        &options,
-    ) {
+    match sce_build::compile_forge_file(path, language, &[], &options) {
         Ok(_) => panic!("{language:?} generated a message catalog"),
         Err(refused) => refused,
-    };
-    let example = Path::new(env!("CARGO_MANIFEST_DIR")).join("kind-examples/message-catalog.scxml");
+    }
+}
+
+fn example() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("kind-examples/message-catalog.scxml")
+}
+
+/// A host writes a message, and the lane whose hosts hold the formatter is Rust, native and wasm32:
+/// every other refuses a catalog by the code of a facility of a text, which names the facility, the
+/// lane and the lanes that serve it, on the row of the catalog. The refusal is that lane's alone, so
+/// a `check` of every lane reports it and goes on.
+#[test]
+fn a_message_catalog_is_refused_by_name_on_a_lane_that_does_not_serve_it() {
+    let mut refusing = Vec::new();
+    for language in Language::ALL.iter().copied() {
+        let lane = match language {
+            // Generated with the catalogs of a deployment, and refused alone for another reason.
+            Language::Rust => continue,
+            Language::Cpp => "cpp",
+            Language::Kotlin => "kotlin",
+            Language::Go => "go",
+            Language::Python => "python",
+            Language::C11 => "c11",
+            Language::Swift => "swift",
+        };
+        let refused = generated_alone(&example(), language);
+        let record = refused.error.to_diagnostics().remove(0);
+        assert_eq!(
+            record.code,
+            DiagnosticCode::CodegenTextFacilityNotServed,
+            "{language:?}: {}",
+            record.message
+        );
+        assert_eq!(
+            record.message,
+            format!(
+                "the text of a message, which the message catalog 'message-catalog' holds and a \
+                 host writes, on the {lane} lane: the lanes that serve it are rust \
+                 (docs/adr/0158, D8)"
+            )
+        );
+        assert!(record.refuses_one_backend(), "{language:?}");
+        assert_eq!(refused.error.exit_code(), 7, "{language:?}");
+        let text = std::fs::read_to_string(example()).expect("the example");
+        let root = text.lines().position(|line| line.starts_with("<scxml"));
+        let row = root.and_then(|at| u32::try_from(at + 1).ok());
+        assert!(row.is_some());
+        assert_eq!(refused.location.line, row, "{language:?}");
+        refusing.push(lane);
+    }
+    assert_eq!(refusing.len(), 6, "{refusing:?}");
+}
+
+/// Every backend asks a catalog the same before it refuses to generate it alone: Rust for want of the
+/// languages it is written in, every other by name.
+#[test]
+fn every_backend_checks_a_catalog_and_refuses_it_alone() {
     let dir = tempfile::tempdir().expect("a scratch directory");
     for entry in std::fs::read_dir(fixture_dir()).expect("the fixtures") {
         let path = entry.expect("an entry").path();
@@ -1045,35 +1093,28 @@ fn every_backend_checks_a_catalog_and_refuses_it_alone() {
     let mistyped = dir.path().join("probe.scxml");
     std::fs::write(&mistyped, shop("en", "paidTo", "{$name :integer}")).expect("write a catalog");
     for language in Language::ALL.iter().copied() {
-        let (code, words) = match language {
+        let code = match language {
             // A unit is of a message set, in the languages of a deployment.
-            Language::Rust => (
-                DiagnosticCode::GenerateInvalidConfig,
-                "`languages:` of its deployment",
-            ),
+            Language::Rust => DiagnosticCode::GenerateInvalidConfig,
             Language::Cpp
             | Language::Kotlin
             | Language::Go
             | Language::Python
             | Language::C11
-            | Language::Swift => (
-                DiagnosticCode::GenerateUnsupportedFeature,
-                message_catalog::NOT_GENERATED,
-            ),
+            | Language::Swift => DiagnosticCode::CodegenTextFacilityNotServed,
         };
-        let refused = compiled(&example, language)
+        let refused = generated_alone(&example(), language)
             .error
             .to_diagnostics()
             .remove(0);
         assert_eq!(refused.code, code, "{language:?}: {}", refused.message);
-        for words in ["message catalog 'message-catalog'", words] {
-            assert!(
-                refused.message.contains(words),
-                "{language:?}: {}",
-                refused.message
-            );
-        }
-        let refused = compiled(&mistyped, language);
+        assert_eq!(
+            refused.message.contains("`languages:` of its deployment"),
+            language == Language::Rust,
+            "{language:?}: {}",
+            refused.message
+        );
+        let refused = generated_alone(&mistyped, language);
         assert_eq!(
             refused.error.to_diagnostics()[0].code,
             DiagnosticCode::ValidationMessageArgument,
