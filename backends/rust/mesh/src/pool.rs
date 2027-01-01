@@ -279,7 +279,7 @@ use crate::key;
 use crate::outbox::Outboxes;
 use crate::peers::{instance_of, KeyFrom, Machine, PeerLink, Sessions};
 use crate::router::{payload_text, response_to, within, RouterError, Standing};
-use crate::values::{self, Planned, PublishedValues, Writing};
+use crate::values::{self, Planned, PublishedValues, RowBlobs, Writing};
 use blobs::{BlobSide, Ledger, Moved};
 use pages::{Asked, Asking, NotAsked, Passing, Unposted};
 use slot::{Door, Full, KeyLease};
@@ -1927,6 +1927,8 @@ where
             metrics,
         ));
         let outboxes = Outboxes::of_machine(&machine, Arc::clone(&committer));
+        let blob_side =
+            blobs.map(|(store, handles)| Arc::new(BlobSide::new(machine, store, handles, places)));
         Ok(Self {
             machine,
             sessions,
@@ -1960,9 +1962,12 @@ where
                 queues,
                 readers: sync::Mutex::new(BTreeMap::new()),
             }),
-            values: values.map(|store| Arc::new(PublishedValues::new(store))),
-            blob_side: blobs
-                .map(|(store, handles)| Arc::new(BlobSide::new(machine, store, handles, places))),
+            values: values.map(|store| {
+                let blobs = blob_side.clone();
+                let blobs = blobs.map(|side| -> Arc<dyn RowBlobs> { side });
+                Arc::new(PublishedValues::new(store).telling_blobs_by(blobs))
+            }),
+            blob_side,
         })
     }
 
@@ -4275,7 +4280,13 @@ where
             .subscribable
             .iter()
             .map(|value| {
-                let row = values::row_of(state, value).map_err(Unplanned::NoValue)?;
+                let in_transit = |held: &str| {
+                    let ledger = session.blobs.as_ref()?;
+                    ledger.published(&state.session_id, value.value, held)
+                };
+                let (row, blobs) = values::row_of(state, value, &in_transit)
+                    .map_err(Unplanned::NoValue)?
+                    .map_or((None, Vec::new()), |(row, blobs)| (Some(row), blobs));
                 let held = || {
                     published
                         .store()
@@ -4300,6 +4311,7 @@ where
                 Ok(Planned {
                     value: value.value,
                     row,
+                    blobs,
                     writing,
                     generation,
                     markers: value.markers(),

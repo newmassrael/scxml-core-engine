@@ -22,6 +22,10 @@
 //! * every later checkpoint gives the row only when its bytes moved since the last write kept,
 //!   and removes it when the variable no longer holds a value.
 //!
+//! A row names each blob its value does in transit (docs/adr/0153, D3), and holds it by a grant of its
+//! own ([`Row::blobs`]) which the same write gives. Whoever the row is sent to is told of each by a
+//! handle of its own, and leased it, as the row leaves the store ([`RowBlobs`]).
+//!
 //! Once such a write answered, the pool tells the server through [`PublishedValues::watch`],
 //! which wakes the exchanges held for the value (D5).
 //!
@@ -33,7 +37,8 @@ use std::sync::{Arc, Mutex, PoisonError};
 use sce_rust_runtime::json::{self, Value};
 use sce_rust_runtime::saved_state::SavedState;
 use sce_rust_session_store::{
-    Edit, Failure, Generation, Markers, Published, PublishingStore, Row, ValueWrite,
+    Address, Edit, Failure, Generation, Markers, Published, PublishingStore, Row, ValueRow,
+    ValueWrite,
 };
 
 use crate::peers::Subscribable;
@@ -50,6 +55,23 @@ pub const ONE_ROW: &[u8] = &[0x80];
 /// and the session's version the write made.
 pub type ValueWake = Arc<dyn Fn(&str, &str, u64) + Send + Sync>;
 
+/// What tells a subscriber of the blobs a row names (docs/adr/0153, D3 and D4).
+pub(crate) trait RowBlobs: Send + Sync {
+    /// Whether a row of `value` may name a blob.
+    fn named_by(&self, value: &str) -> bool;
+
+    /// The bytes of `row`, one of `value`, as `subscriber` is to have them at `now`: each blob it
+    /// names by a handle of the subscriber's own, whose lease the store has begun before this answers.
+    /// `None` when the store keeps one of them no more: the row it is named by was replaced since.
+    fn told(
+        &self,
+        subscriber: &str,
+        value: &Subscribable,
+        row: &ValueRow,
+        now: u64,
+    ) -> Result<Option<Vec<u8>>, Failure>;
+}
+
 /// The changelogs of the values a pool's sessions publish: the store they are kept in, the one the
 /// pool keeps its sessions and their members' subscriptions in, and the server told of what
 /// moved. Shared by the pool, which writes them, and the server, which reads what a subscriber is
@@ -57,6 +79,8 @@ pub type ValueWake = Arc<dyn Fn(&str, &str, u64) + Send + Sync>;
 pub struct PublishedValues {
     store: Arc<dyn PublishingStore>,
     wake: Mutex<Option<ValueWake>>,
+    /// What tells a subscriber of the blobs a row names, where the sessions hold any.
+    blobs: Option<Arc<dyn RowBlobs>>,
 }
 
 impl PublishedValues {
@@ -65,7 +89,18 @@ impl PublishedValues {
         Self {
             store,
             wake: Mutex::new(None),
+            blobs: None,
         }
+    }
+
+    /// The same, each blob a row names told to a subscriber by `blobs`.
+    pub(crate) fn telling_blobs_by(self, blobs: Option<Arc<dyn RowBlobs>>) -> Self {
+        Self { blobs, ..self }
+    }
+
+    /// What tells a subscriber of the blobs the rows of `value` name; `None` where they name none.
+    pub(crate) fn blobs_of(&self, value: &str) -> Option<&dyn RowBlobs> {
+        self.blobs.as_deref().filter(|blobs| blobs.named_by(value))
     }
 
     /// The store the changelogs and the subscriptions are kept in.
@@ -91,10 +126,21 @@ impl PublishedValues {
     }
 }
 
+/// The row of a value: its bytes, and the addresses of the blobs they name.
+pub(crate) type ValueOf = (Vec<u8>, Vec<Address>);
+
+/// What writes the references of the JSON text of a variable in transit: the text, and the addresses
+/// of the blobs it names then; `None` for one that holds no reference.
+pub(crate) type InTransit<'a> = dyn Fn(&str) -> Option<(String, Vec<Address>)> + 'a;
+
 /// The row the saved state `state` holds of `value`: the deterministic CBOR of the variable's
-/// value, or `None` when the variable holds nothing; the reason, when the state holds no such
-/// variable or its value is none of the record's.
-pub(crate) fn row_of(state: &SavedState, value: &Subscribable) -> Result<Option<Vec<u8>>, String> {
+/// value, each reference of it as `in_transit` writes it, or `None` when the variable holds nothing;
+/// the reason, when the state holds no such variable or its value is none of the record's.
+pub(crate) fn row_of(
+    state: &SavedState,
+    value: &Subscribable,
+    in_transit: &InTransit<'_>,
+) -> Result<Option<ValueOf>, String> {
     let held = state
         .variables
         .iter()
@@ -104,8 +150,10 @@ pub(crate) fn row_of(state: &SavedState, value: &Subscribable) -> Result<Option<
     if matches!(held, Value::Null) {
         return Ok(None);
     }
-    sce_rust_runtime::record_cbor::encode(&json::write(held), value.record)
-        .map(Some)
+    let held = json::write(held);
+    let (held, blobs) = in_transit(&held).unwrap_or((held, Vec::new()));
+    sce_rust_runtime::record_cbor::encode(&held, value.record)
+        .map(|bytes| Some((bytes, blobs)))
         .map_err(|why| {
             alloc::format!(
                 "the variable '{}' it publishes holds no value of its record: {why}",
@@ -147,6 +195,8 @@ pub(crate) struct Planned {
     pub(crate) value: &'static str,
     /// The row the saved state holds of it.
     pub(crate) row: Option<Vec<u8>>,
+    /// The addresses of the blobs the row names.
+    pub(crate) blobs: Vec<Address>,
     pub(crate) writing: Writing,
     /// The generation a start is written under.
     pub(crate) generation: Generation,
@@ -160,7 +210,7 @@ pub(crate) fn rows_of(planned: &[Planned]) -> Vec<Vec<Row<'_>>> {
         .map(|plan| {
             plan.row
                 .iter()
-                .map(|bytes| Row::new(ONE_ROW, bytes, &[]))
+                .map(|bytes| Row::new(ONE_ROW, bytes, &plan.blobs))
                 .collect()
         })
         .collect()
@@ -213,6 +263,11 @@ mod tests {
         record: r#"{"uint":32}"#,
     };
 
+    /// Nothing of a variable is a reference.
+    fn no_blob(_: &str) -> Option<(String, Vec<Address>)> {
+        None
+    }
+
     /// A saved state whose variable `members` holds `held`.
     fn state(held: Value) -> SavedState {
         SavedState {
@@ -244,11 +299,17 @@ mod tests {
     #[test]
     fn a_row_is_the_deterministic_cbor_of_the_variable() {
         assert_eq!(
-            row_of(&state(Value::Number("24".to_string())), &MEMBERS),
-            Ok(Some(vec![0x18, 24]))
+            row_of(&state(Value::Number("24".to_string())), &MEMBERS, &no_blob),
+            Ok(Some((vec![0x18, 24], Vec::new())))
         );
-        assert_eq!(row_of(&state(Value::Null), &MEMBERS), Ok(None));
-        let refused = row_of(&state(Value::Text("many".to_string())), &MEMBERS);
+        // And as it is written in transit, where it holds a reference.
+        let written = |held: &str| Some((format!("{held}5"), vec![[0xA1; 32]]));
+        assert_eq!(
+            row_of(&state(Value::Number("2".to_string())), &MEMBERS, &written),
+            Ok(Some((vec![0x18, 25], vec![[0xA1; 32]])))
+        );
+        assert_eq!(row_of(&state(Value::Null), &MEMBERS, &no_blob), Ok(None));
+        let refused = row_of(&state(Value::Text("many".to_string())), &MEMBERS, &no_blob);
         assert!(
             matches!(&refused, Err(why) if why.contains("no value of its record")),
             "{refused:?}"
@@ -257,7 +318,7 @@ mod tests {
             value: "board",
             ..MEMBERS
         };
-        let missing = row_of(&state(Value::Null), &other);
+        let missing = row_of(&state(Value::Null), &other, &no_blob);
         assert!(
             matches!(&missing, Err(why) if why.contains("no variable 'board'")),
             "{missing:?}"
@@ -290,13 +351,15 @@ mod tests {
     }
 
     /// docs/adr/0152, D2: a start names the fresh generation and the whole value, a change gives
-    /// the row or removes the empty key, and an unmoved value writes nothing. Red if a removal
-    /// names another key, or a value that did not move is written.
+    /// the row or removes the empty key, each row with the blobs it names (docs/adr/0153, D3), and an
+    /// unmoved value writes nothing. Red if a removal names another key, if a value that did not move
+    /// is written, or if a row holds no grant of what it names.
     #[test]
     fn the_writes_of_a_checkpoint_name_the_one_row() {
         let plan = |value: &'static str, row: Option<Vec<u8>>, writing: Writing| Planned {
             value,
             row,
+            blobs: vec![[0xB2; 32]],
             writing,
             generation: [7; 16],
             markers: MEMBERS.markers(),
@@ -315,13 +378,13 @@ mod tests {
             writes[0].edit,
             Edit::Start {
                 generation: &[7; 16],
-                rows: &[Row::new(ONE_ROW, &[1], &[])],
+                rows: &[Row::new(ONE_ROW, &[1], &[[0xB2; 32]])],
             }
         );
         assert_eq!(
             writes[1].edit,
             Edit::Change {
-                rows: &[Row::new(ONE_ROW, &[2], &[])],
+                rows: &[Row::new(ONE_ROW, &[2], &[[0xB2; 32]])],
                 removed: &[],
                 markers: MEMBERS.markers(),
             }

@@ -22,6 +22,10 @@
 //!   unit of the session, all or none, which moves every value the client holds whole to the
 //!   session's version and completes each reset whose last page it carries. A session whose
 //!   values did not change since the cursors gives nothing (`Silent`).
+//! * **What names a blob names it to the subscriber** (docs/adr/0153, D3 and D4). A row names its
+//!   blobs in transit; each leaves by a handle of the subscriber's own, which has begun its lease by
+//!   then. An exchange whose cursor holds a value whole names what that value names, so the lease of
+//!   each blob in it begins again, for as long as the client goes on asking.
 //! * **A response carries the mailbox and what is owed in one budget**: what is owed after the
 //!   mailbox, the sessions taken in turn, each part (a page, or a unit with the last pages it
 //!   completes) whole, and always the first, so that neither the mailbox nor a large value
@@ -34,7 +38,9 @@ use alloc::vec::Vec;
 use std::collections::{HashMap, HashSet};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
-use sce_rust_session_store::{Failure, Named, Owed, Owing, Published, Subscribing, ValueRow};
+use sce_rust_session_store::{
+    Conflict, Cursor as Held, Failure, Named, Owed, Owing, Published, Subscribing, ValueRow,
+};
 
 use crate::frame::{self, LinkVersion};
 use crate::peers::{instance_of, KeyFrom, Machine, Subscribable};
@@ -46,6 +52,10 @@ use crate::values::PublishedValues;
 /// The fewest bytes a row of a page takes on the wire: the head of its array and the heads of
 /// its two byte strings. No page that fits a budget holds more rows than the budget over this.
 const FEWEST_ROW_BYTES: usize = 3;
+
+/// How often what one session is owed is read again, when a row of it that names a blob was replaced
+/// between the read and the lease of the blob: each time by another write of that session.
+const READS: usize = 8;
 
 /// What a response carries whole of what is owed: a page of a reset, or a session's unit with the
 /// last pages it completes before it.
@@ -409,10 +419,16 @@ impl Subscriptions {
         }
     }
 
-    /// What `live` is owed, each session read at one version, a page of a reset holding no more
-    /// rows than `budget` bytes could. Blocks for as long as the store does.
-    pub(super) fn owe(&self, live: &[Live], budget: usize) -> Result<Owes, Failure> {
-        let store = self.values.store();
+    /// What `subscriber` is owed of `live` at `now_ms`, each session read at one version, a page of a
+    /// reset holding no more rows than `budget` bytes could, and each blob a row names by a handle of
+    /// the subscriber's. Blocks for as long as the store does.
+    pub(super) fn owe(
+        &self,
+        subscriber: &str,
+        live: &[Live],
+        budget: usize,
+        now_ms: u64,
+    ) -> Result<Owes, Failure> {
         let limit = (budget / FEWEST_ROW_BYTES).max(1);
         let mut sessions: Vec<(&str, Vec<&Live>)> = Vec::new();
         for subscription in live {
@@ -424,25 +440,124 @@ impl Subscriptions {
         }
         let mut owes = Owes::default();
         for (key, held) in sessions {
-            let asked: Vec<_> = held
-                .iter()
-                .map(|subscription| {
-                    (
-                        Published {
-                            value: subscription.value.value,
-                            viewer: "",
-                        },
-                        subscription.cursor.as_store(),
-                    )
-                })
-                .collect();
-            let owing = store.owed_together(key, &asked, limit)?;
+            let owing = self.owing(subscriber, key, &held, limit, now_ms)?;
             let parts = parts_of(&held, owing);
             if !parts.is_empty() {
                 owes.sessions.push(parts);
             }
         }
         Ok(owes)
+    }
+
+    /// What `subscriber` is owed of `held`, its subscriptions of the session `key`, read at one
+    /// version.
+    fn owing(
+        &self,
+        subscriber: &str,
+        key: &str,
+        held: &[&Live],
+        limit: usize,
+        now_ms: u64,
+    ) -> Result<Vec<Option<Owing>>, Failure> {
+        let asked: Vec<_> = held
+            .iter()
+            .map(|subscription| (published(subscription), subscription.cursor.as_store()))
+            .collect();
+        for _ in 0..READS {
+            let mut owing = self.values.store().owed_together(key, &asked, limit)?;
+            if self.tell_blobs(subscriber, key, held, &mut owing, limit, now_ms)? {
+                return Ok(owing);
+            }
+        }
+        Err(Failure::refused(Conflict::Collected))
+    }
+
+    /// Name each blob of the rows of `owing`, read for `held` in order, to `subscriber`, and begin the
+    /// lease of those that name one, and of those a value it holds whole names, at `now_ms`: `false`
+    /// when a row was replaced since it was read, and what it named is kept no more.
+    fn tell_blobs(
+        &self,
+        subscriber: &str,
+        key: &str,
+        held: &[&Live],
+        owing: &mut [Option<Owing>],
+        limit: usize,
+        now_ms: u64,
+    ) -> Result<bool, Failure> {
+        for (subscription, owing) in held.iter().zip(owing) {
+            let value = subscription.value;
+            let (Some(blobs), Some(Owing { owed, caught_up })) =
+                (self.values.blobs_of(value.value), owing)
+            else {
+                continue;
+            };
+            let (Owed::Changes { rows, .. } | Owed::Page { rows, .. }) = owed;
+            let caught_up = caught_up
+                .iter_mut()
+                .flat_map(|caught_up| &mut caught_up.rows);
+            for row in rows.iter_mut().chain(caught_up) {
+                match blobs.told(subscriber, value, row, now_ms)? {
+                    Some(bytes) => row.bytes = bytes,
+                    None => return Ok(false),
+                }
+            }
+            if matches!(subscription.cursor, Cursor::Whole { .. }) {
+                let lasting = self.rows_now(key, subscription, limit, &mut |row| {
+                    let told = blobs.told(subscriber, value, row, now_ms)?;
+                    Ok(told.is_some())
+                })?;
+                if !lasting {
+                    return Ok(false);
+                }
+            }
+        }
+        Ok(true)
+    }
+
+    /// Call `each` with every row the value of `subscription`, of the session `key`, has now, until it
+    /// answers `false`: whether it never did.
+    fn rows_now(
+        &self,
+        key: &str,
+        subscription: &Live,
+        limit: usize,
+        each: &mut dyn FnMut(&ValueRow) -> Result<bool, Failure>,
+    ) -> Result<bool, Failure> {
+        let store = self.values.store();
+        let of = published(subscription);
+        let mut page = store.owed(key, of, Held::Nothing, limit)?;
+        while let Some(Owed::Page {
+            generation,
+            first,
+            rows,
+            last,
+            ..
+        }) = page
+        {
+            for row in &rows {
+                if !each(row)? {
+                    return Ok(false);
+                }
+            }
+            let Some(row) = rows.last().filter(|_| !last) else {
+                break;
+            };
+            let after = Held::Reading {
+                generation: &generation,
+                first,
+                after: &row.key,
+            };
+            page = store.owed(key, of, after, limit)?;
+        }
+        Ok(true)
+    }
+}
+
+/// The changelog the value of `subscription` is kept in.
+fn published(subscription: &Live) -> Published<'static> {
+    Published {
+        value: subscription.value.value,
+        viewer: "",
     }
 }
 
@@ -522,8 +637,8 @@ fn written(source: &str, part: &[Value], version: LinkVersion) -> Option<Vec<u8>
     Some(bytes)
 }
 
-/// The rows of a read, as the wire carries them. A row names no blob: the values a pool
-/// publishes write none (`crate::values`).
+/// The rows of a read, as the wire carries them: the bytes name each blob of the row by then
+/// ([`Subscriptions::tell_blobs`]).
 fn rows_of(rows: Vec<ValueRow>) -> Vec<Row> {
     rows.into_iter()
         .map(|row| Row {
@@ -869,6 +984,128 @@ mod tests {
         due.keep_only(&HashSet::from(["b".to_string()]));
         assert!(!due.leaves_out("a", 8, &[]), "the client is absent");
         assert!(due.unheard.is_empty());
+    }
+
+    /// What tells a subscriber of the blob a row of `board` names: the row's bytes are told after the
+    /// subscriber's name, and each is noted with the moment. The next `gone` of them find it kept no
+    /// more.
+    struct Noting {
+        told: Mutex<Vec<(Vec<u8>, u64)>>,
+        gone: Mutex<usize>,
+    }
+
+    impl crate::values::RowBlobs for Noting {
+        fn named_by(&self, value: &str) -> bool {
+            value == "board"
+        }
+
+        fn told(
+            &self,
+            subscriber: &str,
+            value: &Subscribable,
+            row: &ValueRow,
+            now: u64,
+        ) -> Result<Option<Vec<u8>>, Failure> {
+            assert_eq!(value.value, "board");
+            let mut gone = self.gone.lock().expect("no test panics with it held");
+            if let Some(left) = gone.checked_sub(1) {
+                *gone = left;
+                return Ok(None);
+            }
+            locked_rows(&self.told).push((row.bytes.clone(), now));
+            Ok(Some([subscriber.as_bytes(), &row.bytes].concat()))
+        }
+    }
+
+    fn locked_rows(told: &Mutex<Vec<(Vec<u8>, u64)>>) -> MutexGuard<'_, Vec<(Vec<u8>, u64)>> {
+        told.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// docs/adr/0153, D3 and D4: a subscriber is sent each row as it is told of the row's blobs, in a
+    /// page and in a change alike; an exchange that names a value it holds whole is told of them again,
+    /// which begins their leases again, though nothing is owed; and a row replaced under the read is
+    /// read again, and no further than so often. Red if a row leaves as the changelog keeps it, if a
+    /// client that only waits loses what it still shows, or if a value that names none is told of.
+    #[test]
+    fn a_row_leaves_as_its_subscriber_is_told_of_its_blobs() {
+        use sce_rust_session_store::{Edit, Row as Kept, SessionStore, ValueWrite, Write};
+        let store = MemoryStore::new();
+        let wrote = |version: u64, board: &[u8]| {
+            let lease = store.acquire("", "p", 10, 0).expect("a lease");
+            let (boards, secrets) = ([Kept::new(b"k", board, &[])], [Kept::new(b"k", b"s", &[])]);
+            let values = [("board", &boards), ("secret", &secrets)].map(|(value, rows)| {
+                let edit = if version == 0 {
+                    Edit::Start {
+                        generation: &[3; 16],
+                        rows,
+                    }
+                } else {
+                    Edit::Change {
+                        rows,
+                        removed: &[],
+                        markers: LISTED[0].markers(),
+                    }
+                };
+                let of = Published { value, viewer: "" };
+                ValueWrite { of, edit }
+            });
+            let write = Write {
+                values: &values,
+                ..Write::put(b"s", None, version, lease.fence)
+            };
+            store.write("", &write).expect("a write").version
+        };
+        let first = wrote(0, b"1");
+        let noting = Arc::new(Noting {
+            told: Mutex::default(),
+            gone: 2.into(),
+        });
+        let values = PublishedValues::new(Arc::new(store.clone()));
+        let served = Subscriptions {
+            values: Arc::new(values.telling_blobs_by(Some(noting.clone()))),
+            ..served(&store, KeyFrom::One)
+        };
+        let secret = Live {
+            value: &LISTED[1],
+            ..live(2, "", Cursor::Nothing)
+        };
+        let sent = |live: &[Live], now: u64| -> Vec<Vec<Row>> {
+            let owes = served.owe(PHONE, live, 1_024, now).expect("a read");
+            let values = owes.sessions.into_iter().flatten().flatten();
+            let rows = values.map(|value| match value {
+                Value::Reset(reset) => reset.rows,
+                Value::Change(change) => change.moves.into_iter().flat_map(|m| m.rows).collect(),
+                other => panic!("a row of neither: {other:?}"),
+            });
+            rows.filter(|rows| !rows.is_empty()).collect()
+        };
+        let told = || core::mem::take(&mut *locked_rows(&noting.told));
+        assert_eq!(
+            sent(&[live(1, "", Cursor::Nothing), secret], 5),
+            [[wire_row(b"k", b"phone/a11")], [wire_row(b"k", b"s")]]
+        );
+        assert_eq!(told(), [(b"1".to_vec(), 5)]);
+
+        let whole = |version| {
+            let generation = [3; 16];
+            [live(
+                1,
+                "",
+                Cursor::Whole {
+                    generation,
+                    version,
+                },
+            )]
+        };
+        assert!(sent(&whole(first), 7).is_empty(), "nothing is owed");
+        assert_eq!(told(), [(b"1".to_vec(), 7)]);
+
+        wrote(first, b"2");
+        assert_eq!(sent(&whole(first), 9), [[wire_row(b"k", b"phone/a12")]]);
+        assert!(told().iter().all(|told| *told == (b"2".to_vec(), 9)));
+
+        *noting.gone.lock().expect("no test panics with it held") = usize::MAX;
+        assert!(served.owe(PHONE, &whole(first), 1_024, 9).is_err());
     }
 
     /// A page that is not the last is a part of its own; the last page goes with the session's

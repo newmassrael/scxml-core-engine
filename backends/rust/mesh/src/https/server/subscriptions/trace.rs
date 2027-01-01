@@ -338,7 +338,10 @@ impl Run {
             .expect("the subscribes are judged");
         assert!(judged.ends.is_empty(), "{:?}", judged.ends);
         self.waiting = Some(self.served.wait(CLIENT, &judged.live));
-        let owes = self.served.owe(&judged.live, 1).expect("the store reads");
+        let owes = self
+            .served
+            .owe(CLIENT, &judged.live, 1, 0)
+            .expect("the store reads");
         if owes.is_empty() {
             return Vec::new();
         }

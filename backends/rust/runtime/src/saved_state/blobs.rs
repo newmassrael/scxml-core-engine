@@ -150,6 +150,11 @@ impl BlobPaths {
         !self.0.is_empty()
     }
 
+    /// Whether there is any below `of`, an event's name or a variable's id.
+    pub fn any_below(&self, of: &str) -> bool {
+        self.below(of).next().is_some()
+    }
+
     fn below<'p>(&'p self, of: &'p str) -> impl Iterator<Item = &'static BlobPlace> + 'p {
         self.0.iter().copied().filter(move |place| place.of == of)
     }

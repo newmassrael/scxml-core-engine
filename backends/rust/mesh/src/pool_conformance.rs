@@ -87,6 +87,9 @@ const TOLD: &str = "told";
 /// The value it publishes: how many names it holds.
 const COUNT: &str = "count";
 const COUNT_RECORD: &str = r#"{"uint":32}"#;
+/// And the references it holds, where it is given blobs.
+const PICTURES: &str = "blobs";
+const PICTURES_RECORD: &str = r#"{"list":{"max":64,"min":0,"of":{"record":[["handle",false,{"text":64},null],["size",false,{"uint":64},null],["sha256",false,{"text":64},null]]}}}"#;
 /// The name that ends the tally once it is taken in.
 const LAST: &str = "last";
 /// The session every name of a run is told to, and the session of the feeder that tells it some.
@@ -260,13 +263,22 @@ fn machine(needs: &[StorePart]) -> Machine {
             position_from: None,
             observes: None,
             subscribable: if needs(StorePart::Values) {
-                &[Subscribable {
-                    value: COUNT,
-                    audience: &[PHONE],
-                    tombstones: 4,
-                    tombstone_retention_ms: 60_000,
-                    record: COUNT_RECORD,
-                }]
+                &[
+                    Subscribable {
+                        value: COUNT,
+                        audience: &[PHONE],
+                        tombstones: 4,
+                        tombstone_retention_ms: 60_000,
+                        record: COUNT_RECORD,
+                    },
+                    Subscribable {
+                        value: PICTURES,
+                        audience: &[PHONE],
+                        tombstones: 4,
+                        tombstone_retention_ms: 60_000,
+                        record: PICTURES_RECORD,
+                    },
+                ]
             } else {
                 &[]
             },
@@ -985,12 +997,31 @@ impl<O: PooledStore> Run<O> {
             );
         }
         if self.needs(StorePart::Values) {
+            let count = self.published(process, COUNT);
             assert_eq!(
-                self.published(process),
+                count.map(|(count, _)| count),
                 loaded.is_some().then(|| names.len().to_string()),
                 "{:?}: what is published is of the write that keeps the names",
                 self.needs
             );
+            // Each name that brought a blob published a reference in transit, which the row holds.
+            let pictures = self.published(process, PICTURES);
+            if let Some((data, blobs)) = pictures.filter(|_| self.needs(StorePart::Blobs)) {
+                let held = self.held_by(process, OF_TALLY);
+                assert_eq!(blobs.into_iter().collect::<BTreeSet<_>>(), held);
+                let Ok(Value::Array(pictures)) = json::parse(&data) else {
+                    panic!("no list of references: {data}");
+                };
+                let said = pictures.iter().map(|picture| {
+                    let (handle, blob) = referred(&json::write(picture));
+                    assert_eq!(handle, "", "the tally's own handle is published");
+                    blob.sha256
+                });
+                assert_eq!(
+                    said.collect::<BTreeSet<_>>(),
+                    held.iter().map(named_by).collect()
+                );
+            }
         }
         names
     }
@@ -1080,19 +1111,16 @@ impl<O: PooledStore> Run<O> {
             .collect()
     }
 
-    /// The number published, or `None` before the first.
-    fn published(&self, process: &Process<O>) -> Option<String> {
+    /// What is published of `value`, and the blobs its row holds; `None` before the first.
+    fn published(&self, process: &Process<O>, value: &str) -> Option<(String, Vec<Address>)> {
         let values = process
             .pool
             .values()
             .unwrap_or_else(|| panic!("{:?}: the pool publishes no value", self.needs));
-        let count = Published {
-            value: COUNT,
-            viewer: "",
-        };
+        let of = Published { value, viewer: "" };
         let owed = values
             .store()
-            .owed(ROOM, count, Cursor::Nothing, 64)
+            .owed(ROOM, of, Cursor::Nothing, 64)
             .unwrap_or_else(|failure| panic!("the changelog does not read: {failure}"))?;
         let Owed::Page {
             rows, last: true, ..
@@ -1103,10 +1131,14 @@ impl<O: PooledStore> Run<O> {
         let [row] = rows.as_slice() else {
             panic!("the value is one row: {rows:?}");
         };
-        Some(
-            record_cbor::decode(&row.bytes, COUNT_RECORD)
-                .unwrap_or_else(|refusal| panic!("no number: {refusal:?}")),
-        )
+        let record = if value == COUNT {
+            COUNT_RECORD
+        } else {
+            PICTURES_RECORD
+        };
+        let data = record_cbor::decode(&row.bytes, record)
+            .unwrap_or_else(|refusal| panic!("no value of {value}: {refusal:?}"));
+        Some((data, row.blobs.clone()))
     }
 
     /// Every name of `told` is held once, and nothing else is, in the order of each way.

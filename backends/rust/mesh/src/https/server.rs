@@ -3158,7 +3158,7 @@ async fn exchange(shared: Arc<Shared>, request: Request<Incoming>, came: Came) -
         // it: a subscription that becomes due answers the exchange as an envelope that arrives
         // does.
         if !live.is_empty() {
-            let Some(read) = owed(&shared, &live, settings.max_response_bytes).await else {
+            let Some(read) = owed(&shared, &name, &live, settings.max_response_bytes).await else {
                 return shared.shed(
                     ServerShed::Store,
                     ResponseStatus::ServiceUnavailable,
@@ -3327,19 +3327,21 @@ fn signs(shared: &Shared) -> bool {
     matches!(shared.authenticator, Authenticator::Key(_)) && shared.settings.signer.is_some()
 }
 
-/// What `live` is owed (docs/adr/0152, D4), read on the blocking pool, a page of a reset holding
+/// What `subscriber` is owed of `live` (docs/adr/0152, D4), read on the blocking pool, a page of a reset holding
 /// no more rows than `budget` bytes could; nothing for a server that serves no subscription.
 /// `None` when the store did not answer.
-async fn owed(shared: &Shared, live: &[Live], budget: usize) -> Option<Owes> {
+async fn owed(shared: &Shared, subscriber: &str, live: &[Live], budget: usize) -> Option<Owes> {
     let subscriptions = match shared.subscriptions.get() {
         Some(subscriptions) if !live.is_empty() => Arc::clone(subscriptions),
         _ => return Some(Owes::default()),
     };
-    let live = live.to_vec();
-    tokio::task::spawn_blocking(move || subscriptions.owe(&live, budget))
-        .await
-        .ok()?
-        .ok()
+    let (subscriber, live) = (subscriber.to_string(), live.to_vec());
+    tokio::task::spawn_blocking(move || {
+        subscriptions.owe(&subscriber, &live, budget, unix_millis())
+    })
+    .await
+    .ok()?
+    .ok()
 }
 
 /// The machine whose name the value envelopes of a response carry as their source: the server
