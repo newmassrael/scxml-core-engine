@@ -61,6 +61,8 @@ mod a_send_is_held_to_the_schema_its_receiver_reads;
 mod a_statechart_calls_the_forge_kinds_that_are_functions;
 #[path = "../a_statechart_crosses_an_optional_enum_slot_of_a_call.rs"]
 mod a_statechart_crosses_an_optional_enum_slot_of_a_call;
+#[path = "../a_statechart_hands_a_record_that_holds_a_json_object.rs"]
+mod a_statechart_hands_a_record_that_holds_a_json_object;
 #[path = "../a_statechart_holds_a_json_object_of_no_schema.rs"]
 mod a_statechart_holds_a_json_object_of_no_schema;
 #[path = "../a_statechart_prints_a_value_of_a_schema_as_json.rs"]

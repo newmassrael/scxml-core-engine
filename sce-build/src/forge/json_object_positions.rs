@@ -31,6 +31,7 @@
 
 use std::path::Path;
 
+use crate::forge::algorithm_types::record_locals;
 use crate::forge::error::{ForgeError, GenerateError, Located};
 use crate::forge::inductive::typed_positions;
 use crate::forge::model::{
@@ -100,6 +101,27 @@ fn in_a_page(seam: &SeamModel, ty: &WrittenType) -> bool {
         .iter()
         .filter_map(|operation| operation.pull.as_ref())
         .any(|pull| pull.page.contains(alias))
+}
+
+/// Whether `ty` is a record named by its alias, or a list of one: the types
+/// of an algorithm's parameter that hold a record without writing its fields.
+fn holds_by_record_name(ty: &WrittenType) -> bool {
+    match ty {
+        WrittenType::Record { .. } => true,
+        WrittenType::List { elem, .. } => matches!(**elem, WrittenType::Record { .. }),
+        WrittenType::Scalar(_)
+        | WrittenType::Text { .. }
+        | WrittenType::Regexp { .. }
+        | WrittenType::Bytes { .. }
+        | WrittenType::Optional { .. }
+        | WrittenType::Union { .. }
+        | WrittenType::Map { .. }
+        | WrittenType::Set { .. }
+        | WrittenType::Decimal(_)
+        | WrittenType::Param { .. }
+        | WrittenType::JsonObject(_)
+        | WrittenType::Inductive { .. } => false,
+    }
 }
 
 /// Every position of `parsed` that holds a value of the one type grammar, in
@@ -186,12 +208,48 @@ fn positions(parsed: &ParsedForge) -> Vec<Position> {
                 )
             })
             .collect(),
-        ForgeDocument::Algorithm(algorithm) => algorithm
-            .declared_types()
-            .into_iter()
-            .map(|(element, ty)| Position::nowhere(element, ty.clone(), None))
-            .chain(imported(&parsed.imports))
-            .collect(),
+        // An algorithm holds a record that holds one where it reads it and
+        // builds none: as a parameter, of the record or of a list of it (the
+        // amendment of 2027-01-01). Its locals, its return and every map hold
+        // none, and no parameter is the object itself, which no expression of
+        // an algorithm reads. An import names a record by itself, which holds
+        // nothing until a type writes it; a union's case is a union's own.
+        ForgeDocument::Algorithm(algorithm) => {
+            let params = algorithm.signature.params.len();
+            // A record local is a local too, which the types declared do not
+            // name by a type of their own.
+            let record_locals =
+                record_locals(&algorithm.body)
+                    .into_iter()
+                    .map(|(name, alias, _)| {
+                        Position::of_record(format!("<sce:var name=\"{name}\">"), alias, None)
+                    });
+            algorithm
+                .declared_types()
+                .into_iter()
+                .enumerate()
+                .map(|(at, (element, ty))| {
+                    let stands = if at < params && holds_by_record_name(ty) {
+                        JsonObjectStands::Held
+                    } else {
+                        JsonObjectStands::Nowhere
+                    };
+                    Position {
+                        element,
+                        ty: ty.clone(),
+                        stands,
+                        line: None,
+                    }
+                })
+                .chain(record_locals)
+                .chain(imported(&parsed.imports).map(|mut position| {
+                    if matches!(position.ty, WrittenType::Record { .. }) {
+                        position.stands = JsonObjectStands::Held;
+                    }
+                    position
+                }))
+                .collect()
+        }
         ForgeDocument::Seam(seam) => seam
             .value_types()
             .into_iter()

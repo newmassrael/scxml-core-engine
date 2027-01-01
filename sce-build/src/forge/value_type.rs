@@ -3424,7 +3424,8 @@ pub fn json_object_unlowered(place: &str) -> String {
          statechart or an optional of either, in a record that is itself a field, a variable, an \
          optional, an element of a list, the value of a map or the case of a union that stands in \
          one of these, a row of a table of a view or of its result, a parameter of a view whose \
-         members a read asks for, or a change of the page of an operation of a seam that pulls, \
+         members a read asks for, a change of the page of an operation of a seam that pulls, or a \
+         parameter of an algorithm that is a record or a list of one, \
          and nothing else holds one yet \
          ({JSON_OBJECT_LANDING})"
     )

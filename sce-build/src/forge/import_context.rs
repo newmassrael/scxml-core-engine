@@ -1373,6 +1373,13 @@ pub struct RecordImport {
     /// and then only as a parameter, which the algorithm reads and does not
     /// write ([`resolve_record_param`]).
     pub lists: Vec<RecordListField>,
+    /// Each field that holds a JSON object of no schema, present or optional,
+    /// beside [`Self::fields`] (docs/adr/0163, "Amendment (2027-01-01)"): the
+    /// algorithm carries it with the record and reads nothing of it, and the
+    /// record that holds one is a parameter alone, of the record or of a list
+    /// of it ([`crate::forge::json_object_positions`]). Empty for a schema that
+    /// holds none, and on every backend that serves none.
+    pub carried: Vec<RecordCarriedField>,
     /// Whether this is the value of a codec and not the payload of an event
     /// schema (docs/adr/0205, D1): the type the codec's own unit declares,
     /// which is no plain data the backend copies. A parameter of it is lent
@@ -1406,6 +1413,15 @@ pub enum RecordListElem {
     /// element as a record of its own import of that schema
     /// ([`record_import_alias`]).
     Record(crate::forge::types::RecordId),
+}
+
+/// A field of an imported event-schema that holds a JSON object of no schema
+/// ([`RecordImport::carried`]).
+#[derive(Debug, Clone)]
+pub struct RecordCarriedField {
+    pub id: String,
+    /// The field's type, its bounds stated: what a refusal of the record names.
+    pub ty: crate::forge::value_type::ValueType,
 }
 
 /// One field of an imported event-schema, as an algorithm's record holds it.
@@ -1459,11 +1475,11 @@ impl RecordImport {
     }
 
     /// Whether a backend that copies plain data by assignment makes a copy of
-    /// this record by a clone: a record that holds text, and the value of a
-    /// codec, whose unit declares a type that is not plain data
-    /// ([`Self::codec_value`]).
+    /// this record by a clone: a record that holds text or a JSON object it
+    /// carries ([`Self::carried`]), and the value of a codec, whose unit
+    /// declares a type that is not plain data ([`Self::codec_value`]).
     pub fn held_by_clone(&self) -> bool {
-        self.holds_text() || self.codec_value
+        self.holds_text() || !self.carried.is_empty() || self.codec_value
     }
 
     /// The first field that may be absent and is of an element `spelled` says the
@@ -1783,7 +1799,7 @@ pub fn resolve_record_param<'i>(
     // A schema with no field is a contract about an event that carries no
     // data (or nothing settled), and no backend emits a payload struct for
     // it — there is no record for this type to name.
-    if record.fields.is_empty() && record.lists.is_empty() {
+    if record.fields.is_empty() && record.lists.is_empty() && record.carried.is_empty() {
         return Err(refuse(format!(
             "a schema that declares a field — `{alias}` declares none, so the event it names \
              carries no payload and no record type is generated for it"

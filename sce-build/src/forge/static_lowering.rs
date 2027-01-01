@@ -1232,6 +1232,11 @@ pub struct UnitCrossing<'a> {
     lang: Option<Language>,
     schemas: &'a std::collections::BTreeMap<String, EntrySchema>,
     enums: &'a std::collections::BTreeMap<String, EnumModel>,
+    /// For a call: by the alias of a record, the fields beside its entries that
+    /// hold a JSON object of no schema, which cross whole, as the value they
+    /// are (docs/adr/0163, "Amendment (2027-01-01)"). `None` for a crossing of
+    /// a map's entry or a view's row, whose records hold none.
+    carried: Option<&'a std::collections::BTreeMap<String, Vec<String>>>,
 }
 
 impl<'a> UnitCrossing<'a> {
@@ -1241,6 +1246,14 @@ impl<'a> UnitCrossing<'a> {
         self.schemas
             .get(alias)
             .filter(|schema| schema.fields.iter().all(|f| self.field_crosses(f)))
+    }
+
+    /// The fields of the record `alias` that cross whole beside its entries
+    /// ([`Self::carried`]).
+    fn carried_of(&self, alias: &str) -> &'a [String] {
+        self.carried
+            .and_then(|carried| carried.get(alias))
+            .map_or(&[], Vec::as_slice)
     }
 
     /// Whether the field `f` of a record crosses between the type a machine
@@ -1644,8 +1657,13 @@ pub struct AdapterSpec<'a> {
     pub call: String,
     pub callee: &'a StaticCallee,
     pub params: Vec<AdapterParam<'a>>,
-    /// Every schema the document imports, by the alias it imports it under.
+    /// Every schema the document imports, by the alias it imports it under:
+    /// each of entries alone, and on a target that holds a JSON object of no
+    /// schema, each whose every other field is one, with its entries.
     pub schemas: &'a std::collections::BTreeMap<String, EntrySchema>,
+    /// For each schema of [`Self::schemas`] that carries JSON objects of no
+    /// schema, the fields that hold them, by its alias.
+    pub carried: &'a std::collections::BTreeMap<String, Vec<String>>,
     /// The alias of the schema of the event each payload is held as: the payload
     /// struct of an argument held as `p` is that event's.
     pub payload_events: &'a std::collections::BTreeMap<String, String>,
@@ -1688,6 +1706,7 @@ impl<'a> AdapterSpec<'a> {
             lang: self.lang,
             schemas: self.schemas,
             enums: self.enums,
+            carried: Some(self.carried),
         }
     }
 }
@@ -7383,6 +7402,16 @@ fn rust_record_to_unit(
                 .map(|value| format!("{field}: {value}"))
         })
         .collect::<Option<Vec<String>>>()?;
+    // The JSON objects of no schema the record carries, which no payload held
+    // as parts holds: one type on both sides, copied whole.
+    let carried = crossing.carried_of(alias).iter().map(|id| {
+        format!(
+            "{}: {from}.{}.clone()",
+            event_schema_field_ident(id, Language::Rust),
+            target.record_field(id)
+        )
+    });
+    let fields: Vec<String> = fields.into_iter().chain(carried).collect();
     Some(format!(
         "{} {{ {} }}",
         event_schema_payload_type(&schema.name, Language::Rust),
@@ -7417,6 +7446,14 @@ fn rust_record_from_unit(
                 .map(|value| format!("{}: {value}", target.record_field(&f.id)))
         })
         .collect::<Option<Vec<String>>>()?;
+    let carried = crossing.carried_of(alias).iter().map(|id| {
+        format!(
+            "{}: {from}.{}.clone()",
+            target.record_field(id),
+            event_schema_field_ident(id, Language::Rust)
+        )
+    });
+    let fields: Vec<String> = fields.into_iter().chain(carried).collect();
     Some(format!(
         "{} {{ {} }}",
         target.record_type(crossing.machine, alias),
@@ -8209,6 +8246,7 @@ impl StaticTarget for RustTarget<'_> {
                     event_schema_payload_type(&schema.name, Language::Rust),
                     crate::forge::schema_unit_type::rust_storage_arguments(
                         crate::forge::schema_unit_type::entries_hold_storage(&schema.fields)
+                            || spec.carried.contains_key(alias)
                     )
                 )
             })
@@ -14034,6 +14072,23 @@ pub fn lower(
     // the fields of one entry it holds: what a record variable's fields are
     // written against, a record variable being one whatever its schema holds.
     let held_records = model.given_records();
+    // The records a call copies: those of entries, and, where the target holds
+    // a JSON object of no schema, those whose other fields are all objects of
+    // it, which cross with their entries (docs/adr/0163, "Amendment
+    // (2027-01-01)").
+    let mut crossed_records = records.clone();
+    let mut carried_fields: std::collections::BTreeMap<String, Vec<String>> = Default::default();
+    if target.holds_json_objects() {
+        for (alias, schema) in &model.imported_records {
+            if let Some(carried) = schema.carried_json_objects() {
+                crossed_records.insert(alias.clone(), schema.given_fields());
+                carried_fields.insert(
+                    alias.clone(),
+                    carried.iter().map(|field| field.id.clone()).collect(),
+                );
+            }
+        }
+    }
     let received = model.received_events();
     // The events whose schema holds a composition, each with its schema's name:
     // `_event.data` on a transition taken on one is typed by walking its
@@ -14463,6 +14518,7 @@ pub fn lower(
         lang: target.expr_target().language(),
         schemas: &records,
         enums: &held_enums,
+        carried: None,
     };
     let mut view_crossings = ViewCrossings::new(model, target, machine, &held_enums);
     let mut views: Vec<StaticView> = Vec::new();
@@ -16106,7 +16162,7 @@ pub fn lower(
             .and_then(|call| scope.value_callee(&call.alias))
             .and_then(|callee| callee.value.as_ref());
         if let Some(value) = called {
-            named_enums.extend(crossing_enums(value, &records));
+            named_enums.extend(crossing_enums(value, &crossed_records));
         }
     }
     // Each enum a call of a seam carries, a parameter or a result, is held in the
@@ -16352,7 +16408,8 @@ pub fn lower(
                 .call,
             callee,
             params,
-            schemas: &records,
+            schemas: &crossed_records,
+            carried: &carried_fields,
             payload_events: &payload_events_by_alias,
             lent_list_bounds,
             enums: &held_enums,
@@ -16395,7 +16452,7 @@ pub fn lower(
             .filter(|_| target.adapter_names_returned_schema());
         for slot in value.params.iter().chain(returned) {
             for alias in crossing_records(slot) {
-                if let Some(line) = records
+                if let Some(line) = crossed_records
                     .get(alias)
                     .and_then(|schema| target.schema_import(&schema.name))
                 {
@@ -16413,7 +16470,7 @@ pub fn lower(
         // The unit of each enum a value crosses the adapter in — a slot of its own
         // or a field of a record the call hands over or takes back — which the
         // adapter names the algorithm's variants through.
-        for alias in crossing_enums(value, &records) {
+        for alias in crossing_enums(value, &crossed_records) {
             if let Some(line) = held_enums
                 .get(&alias)
                 .and_then(|model| target.enum_import(&model.name))
@@ -17010,6 +17067,7 @@ impl<'t> TypeDeclarations<'t> {
             lang: target.expr_target().language(),
             schemas: records,
             enums: self.held_enums,
+            carried: None,
         };
         let defs = target
             .map_unit_defs(&crossing, alias, schema, unit, key, &enum_types)

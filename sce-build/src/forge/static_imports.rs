@@ -144,6 +144,10 @@ fn record_schema(
     let id = RecordId::intern(&source.identity(), &schema.name);
     let schema = match schema.entry_schema() {
         Ok(schema) => schema,
+        // A JSON object of no schema a record carries crosses whole beside its
+        // entries, which alone are judged here (docs/adr/0163, "Amendment
+        // (2027-01-01)").
+        Err(_) if schema.carried_json_objects().is_some() => schema.given_fields(),
         Err(composed) => {
             return Some((
                 id,

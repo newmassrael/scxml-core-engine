@@ -26,6 +26,9 @@
 - Amended (2026-12-25, confirmed by the consumer who asked for it, approved for building by the owner after ADR 0238 and
   before ADR 0162's remaining steps, and built on Rust): "Amendment (2026-12-25)", before "Sources". Beside D11's raw
   place, a type for a JSON value of unknown shape that a document compares and reads one member of.
+- Amended (2027-01-01, built on Rust): "Amendment (2027-01-01)", before "Sources". A record that holds an object of
+  the type is read whole out of a map and is a parameter of an algorithm, which carries the object and reads none of
+  it.
 - Written under the owner's standing rule (the most long-term correct structure, textbook in its foundations, cost
   ignored; decided, not asked) and the owner's scope rule of 2026-11-22: a facility is built on the backends a consumer
   needs, Rust by default; its contract is general, and what is special to one application stays in the application. A
@@ -2351,6 +2354,31 @@ every value, in the tables and in the circuit; to share only the object's would 
 the circuit two ways to hold a text. And it is not free: a shared text keeps a count beside it, which a short text pays
 as a long one does, on every path. What it wins in bytes and costs in time is to be measured on views of short columns
 before it is decided. Until then a deployment that keeps many long objects in a view counts them twice.
+
+## Amendment (2027-01-01): a record that holds one is read whole from a map, and handed to an algorithm
+
+A consumer keeps such records in a map by a key (A1 already lets the value of a map hold one, and V1 says how one is
+put there), reads one of them whole into a record variable, and hands it, or a list of them, to an algorithm that reads
+the other fields. Both were refused, the first with a sentence about taking a record by name.
+
+- **Read whole from a map.** `<assign location="entry" expr="entries[key]"/>` takes a record that holds an object as
+  it takes one of entries alone. The value the map holds is the machine's own record, so the copy is the object's
+  canonical text with the rest, and a key the map does not hold writes nothing, as for any record. A record that holds
+  any other composition, a list among them, is not read so, and an element of a list is taken whole by no variable of a
+  record, as before.
+- **Handed to an algorithm, on Rust.** A record that holds one is a parameter of an algorithm, `record:R` or
+  `list<record:R>[N]`, and nothing else of one: a local, the return, an `optional`, a map and the object itself are
+  refused by name, as before. The algorithm carries the object with the record and reads nothing of it, so
+  `r.metadata` is `expression/unknown-member`, naming the fields there are. No expression of an algorithm has a value
+  of the type, so none of its operations is asked.
+- **Across a statechart's call** the object is the one value of both sides, the type of the language with the same
+  bounds, and is copied whole beside the entries, which cross as they did. A record whose every field beside its
+  entries is an object, present or `optional`, crosses. A record that holds a list beside one does not cross, as a
+  record that holds a list does not (ADR 0086 section 7.3).
+- **Other lanes** refuse such a document by name, as A5 says.
+
+Held by `a_statechart_hands_a_record_that_holds_a_json_object.rs`, which compiles and runs the generated machine, and
+`a_json_object_type_is_read_with_its_three_bounds.rs`.
 
 ## Sources
 

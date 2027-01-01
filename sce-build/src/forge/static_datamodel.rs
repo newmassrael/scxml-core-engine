@@ -9419,6 +9419,20 @@ impl<'a> Judge<'a> {
             }
             _ => return self.record_of("assign", written, spelling, alias, state),
         }
+        let Some(schema) = self.schemas.get(alias) else {
+            // A record that carries JSON objects of no schema has no field
+            // copy: it is read whole out of the map or the list, as the value
+            // it is (docs/adr/0163, "Amendment (2027-01-01)"). A record that
+            // holds any other composition is refused, as before it.
+            if self
+                .lift_schemas
+                .get(alias)
+                .is_some_and(|schema| schema.carried_json_objects().is_some())
+            {
+                return self.judge_whole_source(ctx, written, spelling);
+            }
+            return self.record_of("assign", written, spelling, alias, state);
+        };
         if names_identifier(index, location) {
             return Err(refuse(format!(
                 "the {at} of the {} reads `{location}`, which the copy writes a field at a time, \
@@ -9430,9 +9444,6 @@ impl<'a> Judge<'a> {
                 }
             )));
         }
-        let Some(schema) = self.schemas.get(alias) else {
-            return self.record_of("assign", written, spelling, alias, state);
-        };
         for field in &schema.fields {
             // An enum is untyped to an expression: the schema holds it to the enum.
             let slot = match &field.sce_type {

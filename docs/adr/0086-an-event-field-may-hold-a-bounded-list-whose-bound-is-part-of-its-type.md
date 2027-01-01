@@ -62,6 +62,8 @@
 - Amended by: ADR 0223 D1 to D3 and D6 (2026-12-11): section 6.1's whole value is also taken into a record's field
   from a variable of a type that fits it and from a call of an imported algorithm, the call made before the field is
   written; section 7.3's compositions gain `list<string[N]>` in an algorithm's parameter, and in no other slot.
+- Amended by: ADR 0163 (its amendment of 2027-01-01): on Rust, section 7.3's compositions gain a record that holds a
+  `json_object` in an algorithm's parameter, of the record or of a list of it, which a statechart's call hands over.
 - Amends:
   - ADR 0087 section 1.1: the JSON Schema of a list that states a lower count carries `minItems`, and its GBNF
     grammar leaves the shorter lists out (section 15.9, 15.10); section 2.3: a fourteenth refusal code, `tooFew`

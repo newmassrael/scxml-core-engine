@@ -8903,6 +8903,7 @@ fn validate_and_enrich_imports(
                             fields,
                             id: forge::types::RecordId::intern_codec(&source.identity(), &cm.name),
                             lists: Vec::new(),
+                            carried: Vec::new(),
                             codec_value: true,
                         });
                     }
@@ -9107,6 +9108,7 @@ fn validate_and_enrich_imports(
                 // list, a record or an optional over either is named here and
                 // refused by name where an algorithm names it.
                 let mut lists = Vec::new();
+                let mut carried = Vec::new();
                 let listed = listed_record_fields(full, ctx.record_type.as_ref());
                 let sm = match full.entry_schema() {
                     Ok(sm) => Some(sm),
@@ -9115,12 +9117,20 @@ fn validate_and_enrich_imports(
                             if forge::codegen_matrix::ALGORITHM_LISTED_RECORD_BACKENDS
                                 .contains(language) =>
                         {
-                            lists = listed;
+                            lists = listed.lists;
+                            carried = listed.carried;
                             Some(full.given_fields())
                         }
-                        Some(listed) => {
+                        Some(listed) if listed.carried.is_empty() => {
                             ctx.record_composed =
-                                Some(listed_record_unlowered(&full.name, &listed));
+                                Some(listed_record_unlowered(&full.name, &listed.lists));
+                            None
+                        }
+                        // A backend that holds no such record names the object,
+                        // which it holds on no lane either.
+                        Some(_) => {
+                            ctx.record_composed =
+                                Some(composed.sentence(&full.name, "an algorithm"));
                             None
                         }
                         None => {
@@ -9191,6 +9201,7 @@ fn validate_and_enrich_imports(
                         .collect(),
                     id: forge::types::RecordId::intern(&source.identity(), &sm.name),
                     lists: std::mem::take(&mut lists),
+                    carried: std::mem::take(&mut carried),
                     codec_value: false,
                 });
             }
@@ -11470,12 +11481,22 @@ fn algorithm_record_slots(
 fn listed_record_fields(
     full: &forge::model::EventSchemaModel,
     scoped: Option<&forge::value_type::ScopedRecord>,
-) -> Option<Vec<forge::generator::RecordListField>> {
+) -> Option<ListedRecord> {
     use forge::generator::RecordListElem;
     use forge::value_type::ValueType;
     let mut lists = Vec::new();
+    let mut carried = Vec::new();
     for field in &full.fields {
         if field.entry_field().is_ok() {
+            continue;
+        }
+        // A JSON object of no schema is carried with the record and read by
+        // nothing (docs/adr/0163, "Amendment (2027-01-01)").
+        if field.sce_type.json_object().is_some() {
+            carried.push(forge::generator::RecordCarriedField {
+                id: field.id.clone(),
+                ty: field.sce_type.clone(),
+            });
             continue;
         }
         let ValueType::List { elem, .. } = &field.sce_type else {
@@ -11502,7 +11523,14 @@ fn listed_record_fields(
             ty: field.sce_type.clone(),
         });
     }
-    (!lists.is_empty()).then_some(lists)
+    (!lists.is_empty() || !carried.is_empty()).then_some(ListedRecord { lists, carried })
+}
+
+/// The fields of a record's schema that an algorithm holds beside its entries
+/// ([`listed_record_fields`]).
+struct ListedRecord {
+    lists: Vec<forge::generator::RecordListField>,
+    carried: Vec<forge::generator::RecordCarriedField>,
 }
 
 /// The refusal of a record whose schema `schema` holds the list fields

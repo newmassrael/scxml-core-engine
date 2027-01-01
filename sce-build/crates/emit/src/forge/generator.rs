@@ -45,8 +45,8 @@ use crate::forge::import_context::{
 pub use crate::forge::import_context::{
     import_type_scope, AlgorithmSlots, ArmDocument, CalleeEnum, CalleeEnumSlots, CalleeSlot,
     CodecList, CollectionElement, EmptyArm, EnumText, ForwardedInput, ImportContext, InvertedArm,
-    RecordField, RecordImport, RecordListElem, RecordListField, TestComponentImport,
-    TestPortTypeImport, TestTemplateImport, VacantParts,
+    RecordCarriedField, RecordField, RecordImport, RecordListElem, RecordListField,
+    TestComponentImport, TestPortTypeImport, TestTemplateImport, VacantParts,
 };
 pub(crate) use crate::forge::import_identity::forge_import_identity;
 use crate::forge::import_identity::normalized_go_prefix;
@@ -46819,9 +46819,7 @@ fn rust_unevaluated_at_build(m: &AlgorithmModel, imports: &[ImportContext]) -> O
             .iter()
             .find(|imp| imp.alias == alias)
             .and_then(|imp| imp.record.as_ref())
-            .is_some_and(|record| {
-                record.lists.is_empty() && !record.holds_text() && !record.codec_value
-            }),
+            .is_some_and(|record| record.lists.is_empty() && !record.held_by_clone()),
         None => ty
             .scalar()
             .is_some_and(|ty| !matches!(ty, SceType::Bytes | SceType::String)),
@@ -52213,11 +52211,11 @@ fn lower_algorithm_stmt(
             {
                 let named = rhs.trim();
                 if records.get(named) == Some(alias) {
-                    let holds_text =
-                        resolve_record(imports, alias, None, "<sce:assign>")?.holds_text();
+                    let by_clone =
+                        resolve_record(imports, alias, None, "<sce:assign>")?.held_by_clone();
                     let value = optional_record_lift(
                         lang,
-                        &owned_record(lang, &l.local_id(named), holds_text),
+                        &owned_record(lang, &l.local_id(named), by_clone),
                     )?;
                     out.push_str(&format!("{pad}{} = {value};\n", l.local_id(trimmed_target)));
                     return Ok(());
@@ -52611,9 +52609,9 @@ fn lower_algorithm_stmt(
                         )?;
                         // The list keeps its own copy: a Rust record that holds
                         // text is cloned in, as the body may read it again.
-                        let holds_text =
-                            resolve_record(imports, alias, None, "<sce:append>")?.holds_text();
-                        owned_record(lang, &l.local_id(name), holds_text)
+                        let by_clone =
+                            resolve_record(imports, alias, None, "<sce:append>")?.held_by_clone();
+                        owned_record(lang, &l.local_id(name), by_clone)
                     }
                     // A union element is a union of the list's own document, by
                     // the name of the parameter, local or loop item that holds it,
@@ -53457,7 +53455,7 @@ fn lower_algorithm_stmt(
                         })?;
                         let element = format!("<sce:foreach item=\"{item}\" in=\"{source}\">");
                         let record = resolve_record(imports, alias, None, &element)?;
-                        item_is_borrowed = record.holds_text();
+                        item_is_borrowed = record.held_by_clone();
                         Some(record.qualified_type.clone())
                     }
                     // An item over a list of unions is a value of the type the
@@ -56287,7 +56285,7 @@ fn render_algorithm(
         record_renames.push((
             name.to_string(),
             if record.lists.is_empty() && !record.codec_value {
-                owned_record(lang, &local, record.holds_text())
+                owned_record(lang, &local, record.held_by_clone())
             } else {
                 local.clone()
             },

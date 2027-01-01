@@ -2204,6 +2204,22 @@ impl EventSchemaModel {
         })
     }
 
+    /// The fields of the schema that hold a JSON object of no schema, present
+    /// or optional, where every field that is not one entry is one of those
+    /// (docs/adr/0163, "Amendment (2027-01-01)"): what a record a statechart
+    /// hands to a call carries beside its entries, copied whole and read by
+    /// nothing in the algorithm. `None` for a schema whose every field is one
+    /// entry, and for one with a composed field of any other kind.
+    pub fn carried_json_objects(&self) -> Option<Vec<&SchemaField>> {
+        let carried = self
+            .fields
+            .iter()
+            .filter(|field| field.entry_field().is_err())
+            .map(|field| field.sce_type.json_object().map(|_| field))
+            .collect::<Option<Vec<_>>>()?;
+        (!carried.is_empty()).then_some(carried)
+    }
+
     /// The fields of the schema a `<sce:set>` gives where a statechart declares a
     /// `record:R` variable of it, each seen as one entry, in declaration order:
     /// every field of one entry, and none that holds a composition, which starts

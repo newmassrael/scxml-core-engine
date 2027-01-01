@@ -8551,12 +8551,17 @@ value itself the first, and `K` the members of every object it holds together.
   document (a union that is one, and a union a member's field names, among them), the
   entry of a CBOR codec, the rule of a text codec, a test template and a test port's
   message, every other type of a seam (its state, its world, a parameter, a result and
-  the record an operation answers), and an algorithm's parameters, locals and return. A map's or a set's key of the type is
+  the record an operation answers), and an algorithm's parameters, locals and return. A record that holds one is the
+  exception at an algorithm's parameter, of the record or of a list of it, on Rust: the algorithm carries the object and
+  reads nothing of it, so a member access of the field is `expression/unknown-member`, and a statechart's call hands
+  such a record over where every field beside its entries is an object, present or `optional` (docs/adr/0163,
+  "Amendment (2027-01-01)"). A map's or a set's key of the type is
   `validation/map-key-type`, as every type that is no key is, and a test suite's module
   parameter `validation/attribute-rule-violated`, as every type with no literal is.
 - **What a statechart does with one** (`datamodel="sce-static"`). Nothing in a document
   writes a value, so a variable is `optional<json_object[...]>` with `expr="null"`;
-  any other is `scxml/static-datamodel-rule`. An `<assign>` and a `<param>` take one
+  any other is `scxml/static-datamodel-rule`. A record that holds one is read whole from a
+  map's value as a record of entries is. An `<assign>` and a `<param>` take one
   whole, from a payload's field, a variable, a field of either or a loop's item, into a
   place whose three bounds are each at least the value's, or `null` into an optional
   place; a smaller bound is `expression/type-mismatch`, naming both types. `===` and

@@ -659,9 +659,11 @@ fn a_seam_and_a_test_hold_no_object() {
     );
 }
 
-/// ... an algorithm's parameters, its locals and its return among them.
+/// ... an algorithm's parameters, its locals and its return among them. A
+/// record that holds one is a parameter of an algorithm, of the record or of a
+/// list of it, and nothing else of one (the amendment of 2027-01-01).
 #[test]
-fn an_algorithm_holds_no_object_and_no_record_that_holds_one() {
+fn an_algorithm_holds_no_object_and_carries_a_record_that_holds_one_as_a_parameter() {
     let algorithm = |aliases: &[(&str, &str)], param: &str, local: &str, returned: &str| {
         document(
             "sce:kind=\"algorithm\" name=\"probe\"",
@@ -684,13 +686,40 @@ fn an_algorithm_holds_no_object_and_no_record_that_holds_one() {
     ] {
         refused(what, &probe, &[], unsupported, &[OBJECT, PLACES]);
     }
-    refused(
-        "a parameter of a record that holds one",
-        &algorithm(&[("Item", "item.scxml")], "record:Item", "", "int64"),
-        &[item()],
-        unsupported,
-        &["holds the field 'extra' of", OBJECT, PLACES],
-    );
+    let imported = [("Item", "item.scxml")];
+    for (what, param) in [
+        ("a parameter of a record that holds one", "record:Item"),
+        ("a parameter of a list of one", "list<record:Item>[4]"),
+    ] {
+        let (ok, out) = run(
+            &SERVED,
+            &algorithm(&imported, param, "", "int64"),
+            &[item()],
+            &[],
+        );
+        assert!(ok, "{what} is refused:\n{out}");
+    }
+    let local = "    <sce:var name=\"kept\" type=\"record:Item\">\n      \
+                 <sce:set name=\"id\" expr=\"given.id\"/>\n      \
+                 <sce:set name=\"extra\" expr=\"given.extra\"/>\n    </sce:var>\n";
+    for (what, probe) in [
+        (
+            "a local of a record that holds one",
+            algorithm(&imported, "record:Item", local, "int64"),
+        ),
+        (
+            "the return of a record that holds one",
+            algorithm(&imported, "record:Item", "", "record:Item"),
+        ),
+    ] {
+        refused(
+            what,
+            &probe,
+            &[item()],
+            unsupported,
+            &["holds the field 'extra' of", OBJECT, PLACES],
+        );
+    }
 }
 
 /// A5: a backend outside the table refuses an event schema that holds one by
