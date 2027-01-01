@@ -33,12 +33,14 @@ use sce_rust_runtime::{
 use crate::addressed::{self, Addressee, Behind};
 use crate::causal::{CausalLayer, Dot, Refusal, Start};
 use crate::checkpoint::{Checkpoint, CheckpointError, Clocks, EndpointSection, RetryState};
+use crate::generated::rpc_status::RpcStatus;
 use crate::outbound::{AfterFailure, Attempts};
 use crate::quote::Quoted;
 use crate::router::{
     is_request, Effect, Invoked, Router, RouterError, Standing, StoredRefusal, ENDED_INCARNATION,
     ENDED_PERSON, UNBOUND,
 };
+use crate::rpc::parse_uuid_text;
 use crate::signal::Signal;
 
 /// The `<send type>` a Mesh send is lowered to — the runtime's constant, so
@@ -409,6 +411,9 @@ pub struct Endpoint<T, E> {
     /// What every reference to a blob the machine's sessions pass is held to
     /// ([`Self::open_blob_door`]).
     blob_door: Option<Arc<dyn BlobDoor>>,
+    /// What holds the references of an event that crosses to or from another party
+    /// ([`Self::hold_blobs_by`]).
+    blob_crossing: Option<Arc<dyn BlobCrossing>>,
 }
 
 /// The verdict of a causal peer's layer on a change the machine sent to it
@@ -449,6 +454,24 @@ pub trait Sealer: Send {
     fn seal(&mut self, target: &str, event: &str, data: &str) -> Result<Option<String>, String>;
 }
 
+/// What holds the references to blobs of an event that crosses between the machine and another
+/// party (docs/adr/0153, D3). A session holds its blobs by handles of its own, so within its tree a
+/// reference goes in transit ([`BlobDoor`]); a client is given handles it asks the store by, and
+/// what it sends back names them.
+pub(crate) trait BlobCrossing: Send + Sync {
+    /// The data `event` leaves for `peer` with in place of `data`, each reference of it as `peer`
+    /// is to have it; `None` where it holds none to write.
+    fn leaves(&self, peer: &str, event: &str, data: &str) -> Option<String>;
+
+    /// The data `event` of `peer` reaches the machine with in place of `data`, each reference of it
+    /// in transit; `None` where it holds none to write, and the reason where it names a blob that
+    /// `peer` does not hold.
+    fn arrives(&self, peer: &str, event: &str, data: &str) -> Result<Option<String>, &'static str>;
+
+    /// `envelope`, an answer `peer` was given before, goes to it again.
+    fn repeats(&self, peer: &str, envelope: &[u8]);
+}
+
 /// For whom the host's machine asks, of each request it starts (docs/adr/0194, A1): a gate that
 /// judged the credential of a caller says so here, and the request leaves quoting them. A document
 /// cannot say it, nor an event it is told: who a caller is is the host's to judge.
@@ -479,6 +502,7 @@ impl<T: Transport, E: Environment> Endpoint<T, E> {
             revokes: false,
             revoked: Vec::new(),
             blob_door: None,
+            blob_crossing: None,
         }
     }
 
@@ -488,6 +512,13 @@ impl<T: Transport, E: Environment> Endpoint<T, E> {
     /// initial configuration passes it as every later run does.
     pub fn open_blob_door(&mut self, door: Arc<dyn BlobDoor>) {
         self.blob_door = Some(door);
+    }
+
+    /// Hold every reference to a blob of an event the machine sends another party, and of one it is
+    /// sent, to `crossing`: an event that names a blob its sender does not hold is dropped and told
+    /// to the host as [`RouterError::EventNotAdmitted`], and a request is answered with the refusal.
+    pub(crate) fn hold_blobs_by(&mut self, crossing: Arc<dyn BlobCrossing>) {
+        self.blob_crossing = Some(crossing);
     }
 
     /// The door the endpoint was given for the machine's references to blobs.
@@ -653,7 +684,12 @@ impl<T: Transport, E: Environment> Endpoint<T, E> {
             }
             None => None,
         };
-        let effects = match sealed {
+        let named = self.blob_crossing.as_ref().and_then(|crossing| {
+            let peer = sce_rust_runtime::helpers::send::mesh_peer(&request.target)?;
+            let data = sealed.as_deref().unwrap_or(&request.event_data);
+            crossing.leaves(peer, &request.event_name, data)
+        });
+        let effects = match named.or(sealed) {
             Some(event_data) => self.router.send(
                 &HostSendRequest {
                     event_data,
@@ -941,16 +977,32 @@ impl<T: Transport, E: Environment> Endpoint<T, E> {
     }
 
     /// Apply what the router made of what arrived on `peer`'s link, past the events the link may
-    /// not deliver ([`Self::forbid_events_from`]) and the host's admission
-    /// ([`Self::set_admission`]).
+    /// not deliver ([`Self::forbid_events_from`]), the host's admission ([`Self::set_admission`])
+    /// and the blobs `peer` holds ([`Self::hold_blobs_by`]).
     fn take_in(&mut self, peer: &str, mut effects: Result<Vec<Effect>, RouterError>) {
         let mut refused: Vec<RouterError> = Vec::new();
+        // Each request refused for a blob, its event and its wire `invoke_id`.
+        let mut unheld: Vec<(String, [u8; 16], &'static str)> = Vec::new();
         if let Ok(list) = effects.as_mut() {
             let forbidden = self.forbidden.get(peer);
             let admission = &mut self.admission;
+            let crossing = self.blob_crossing.as_deref();
             list.retain_mut(|effect| {
-                let Effect::Deliver { event, data, .. } = effect else {
-                    return true;
+                let (event, data, invoke_id) = match effect {
+                    Effect::Deliver {
+                        event,
+                        data,
+                        invoke_id,
+                        ..
+                    } => (event, data, invoke_id),
+                    // What an arrival has leave at once is the answer a repeat of a request is given.
+                    Effect::Transmit { peer, bytes, .. } => {
+                        if let Some(crossing) = crossing {
+                            crossing.repeats(peer, bytes);
+                        }
+                        return true;
+                    }
+                    _ => return true,
                 };
                 if forbidden.is_some_and(|events| events.contains(event)) {
                     refused.push(RouterError::EventForbidden {
@@ -966,18 +1018,42 @@ impl<T: Transport, E: Environment> Endpoint<T, E> {
                             event: event.clone(),
                             reason,
                         });
-                        false
+                        return false;
                     }
-                    Some(Ok(Some(admitted))) => {
-                        *data = admitted;
-                        true
-                    }
-                    _ => true,
+                    Some(Ok(Some(admitted))) => *data = admitted,
+                    Some(Ok(None)) | None => {}
                 }
+                match crossing.map_or(Ok(None), |c| c.arrives(peer, event, data)) {
+                    Ok(Some(named)) => *data = named,
+                    Ok(None) => {}
+                    Err(why) => {
+                        refused.push(RouterError::EventNotAdmitted {
+                            peer: peer.to_string(),
+                            event: event.clone(),
+                            reason: why.to_string(),
+                        });
+                        let request = invoke_id.as_deref().and_then(parse_uuid_text);
+                        unheld.extend(request.map(|invoke| (event.clone(), invoke, why)));
+                        return false;
+                    }
+                }
+                true
             });
         }
         self.host_errors.append(&mut refused);
         self.apply(effects);
+        for (event, invoke, why) in unheld {
+            let why = StoredRefusal {
+                status: RpcStatus::InvalidArgument,
+                reason: why.to_string(),
+            };
+            let id = self.environment.envelope_id();
+            let now = self.environment.now_ms();
+            let effects = self
+                .router
+                .refuse_request(peer, &invoke, &event, &why, id, now);
+            self.apply(effects);
+        }
     }
 
     /// `peer`'s transport became ready.

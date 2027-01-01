@@ -278,7 +278,7 @@ use crate::inbound::ConfigError;
 use crate::key;
 use crate::outbox::Outboxes;
 use crate::peers::{instance_of, KeyFrom, Machine, PeerLink, Sessions};
-use crate::router::{payload_text, within, RouterError, Standing};
+use crate::router::{payload_text, response_to, within, RouterError, Standing};
 use crate::values::{self, Planned, PublishedValues, Writing};
 use blobs::{BlobSide, Ledger, Moved};
 use pages::{Asked, Asking, NotAsked, Passing, Unposted};
@@ -1962,7 +1962,7 @@ where
             }),
             values: values.map(|store| Arc::new(PublishedValues::new(store))),
             blob_side: blobs
-                .map(|(store, handles)| Arc::new(BlobSide::new(store, handles, places))),
+                .map(|(store, handles)| Arc::new(BlobSide::new(machine, store, handles, places))),
         })
     }
 
@@ -3996,14 +3996,17 @@ where
             self.append_held(key, &loaded.checkpoint, now)?;
         }
         // docs/adr/0153, D3: every reference the machine passes is held to what its sessions have
-        // grants of, from its first run on.
+        // grants of, from its first run on, and every one that crosses to or from another party to
+        // what that party is given.
         let blobs = match &self.blob_side {
             Some(side) => {
-                let state = loaded.as_ref().map(|loaded| &loaded.checkpoint.state);
-                let ledger = Ledger::load(side, state, now)
+                let checkpoint = loaded.as_ref().map(|loaded| &loaded.checkpoint);
+                let ledger = Ledger::load(side, checkpoint, now)
                     .map_err(|failure| self.store_failed(key, failure))?;
                 let ledger = Arc::new(ledger);
-                lock(&endpoint).open_blob_door(ledger.clone());
+                let mut endpoint = lock(&endpoint);
+                endpoint.open_blob_door(ledger.clone());
+                endpoint.hold_blobs_by(ledger.clone());
                 Some(ledger)
             }
             None => None,
@@ -4127,18 +4130,16 @@ where
             return Ok(());
         }
         let incarnation = self.incarnation();
-        let appends: Vec<Append<'_>> = held
-            .iter()
-            .map(|unreleased| Append {
-                client: &unreleased.peer,
-                incarnation: &incarnation,
-                sender: Some(key),
-                under: unreleased.under,
-                addressed: self.addressee(unreleased),
-                envelope: &unreleased.envelope,
-                blobs: &[],
-            })
-            .collect();
+        // docs/adr/0153, D4: its entry holds what the client's own grant still holds of it.
+        let named: Vec<Vec<Address>> = match &self.blob_side {
+            Some(side) => held
+                .iter()
+                .map(|sent| side.standing(&sent.peer, &sent.envelope, now))
+                .collect::<Result<_, Failure>>()
+                .map_err(|failure| self.store_failed(key, failure))?,
+            None => held.iter().map(|_| Vec::new()).collect(),
+        };
+        let appends = self.appends_of(key, &incarnation, held.iter().copied(), &named);
         match self.store.append(&appends, now) {
             Ok(appended) => {
                 // The load reads the notes this can have written (`Self::raise_notes`).
@@ -4148,6 +4149,29 @@ where
             }
             Err(failure) => Err(self.store_failed(key, failure)),
         }
+    }
+
+    /// What `sent`, envelopes of the session `key` for durable clients, appends to their outboxes,
+    /// each with the blobs of `blobs` it names.
+    fn appends_of<'a>(
+        &self,
+        key: &'a str,
+        incarnation: &'a str,
+        sent: impl IntoIterator<Item = &'a Unreleased>,
+        blobs: &'a [Vec<Address>],
+    ) -> Vec<Append<'a>> {
+        sent.into_iter()
+            .zip(blobs)
+            .map(|(unreleased, blobs)| Append {
+                client: &unreleased.peer,
+                incarnation,
+                sender: Some(key),
+                under: unreleased.under,
+                addressed: self.addressee(unreleased),
+                envelope: &unreleased.envelope,
+                blobs,
+            })
+            .collect()
     }
 
     /// The refusal of a load of the session `key` the store failed, told to the host.
@@ -4585,6 +4609,26 @@ where
                 break;
             };
             let now = self.wall_now();
+            // docs/adr/0153, D3: what a client's envelope names is read before it is taken in, so that
+            // one the store was not asked for is carried again.
+            if let (
+                Some(blobs),
+                Input::Envelope {
+                    peer,
+                    bytes,
+                    receipt,
+                    ..
+                },
+            ) = (&session.blobs, &input)
+            {
+                if let Err(failure) = blobs.arriving(peer, bytes, now) {
+                    if self.away(Some(key), failure).is_some() {
+                        receipt.found_store_away();
+                    }
+                    receipt.turn_away();
+                    continue;
+                }
+            }
             let mut event = matches!(input, Input::Envelope { .. });
             // docs/adr/0113, D5 and D4: the store's answer for a member drops completion
             // records, and the end of a membership unbinds its instance, each of which the
@@ -5013,7 +5057,7 @@ where
         let moved_blobs = session
             .blobs
             .as_ref()
-            .map_or_else(Vec::new, |blobs| blobs.plan(&taken));
+            .map_or_else(Vec::new, |blobs| blobs.plan(&taken, now));
         let (document, checkpoint) = taken.written();
         let keeping = Kept {
             checkpoint,
@@ -5025,25 +5069,15 @@ where
             } else {
                 self.incarnation()
             };
-            let appends: Vec<Append<'_>> = outbound
-                .iter()
-                .map(|unreleased| Append {
-                    client: &unreleased.peer,
-                    incarnation: &incarnation,
-                    sender: Some(key),
-                    under: unreleased.under,
-                    addressed: self.addressee(unreleased),
-                    envelope: &unreleased.envelope,
-                    blobs: &[],
-                })
-                .collect();
             // docs/adr/0153, D4: each holds the blobs it names from where the write appends it.
             let named = Named::of(
                 session.blobs.as_deref(),
                 &session.facts,
                 &session.observed,
+                &outbound,
                 &outgoing,
             );
+            let appends = self.appends_of(key, &incarnation, &outbound, &named.sent);
             let enqueues = enqueues_of(&outgoing, &named.queued);
             // docs/adr/0114, D1: the facts the state said are appended by the
             // write that keeps it, so both are durable or neither is.
@@ -5338,6 +5372,7 @@ where
                 finished.blobs.as_deref(),
                 &finished.facts,
                 &finished.observed,
+                &outbound,
                 &outgoing,
             );
             let facts = facts_of(&finished.facts, &named.facts);
@@ -5356,7 +5391,7 @@ where
             let ended_blobs = finished
                 .blobs
                 .as_ref()
-                .map_or_else(Vec::new, |blobs| blobs.ended());
+                .map_or_else(Vec::new, |blobs| blobs.ended(now));
             let blobs: Vec<GrantChange<'_>> = ended_blobs.iter().map(Moved::change).collect();
             let nothing_kept_by_the_removal = host_sessions.is_empty()
                 && facts.is_empty()
@@ -5375,18 +5410,7 @@ where
                     } else {
                         self.incarnation()
                     };
-                    let appends: Vec<Append<'_>> = outbound
-                        .iter()
-                        .map(|unreleased| Append {
-                            client: &unreleased.peer,
-                            incarnation: &incarnation,
-                            sender: Some(key),
-                            under: unreleased.under,
-                            addressed: self.addressee(unreleased),
-                            envelope: &unreleased.envelope,
-                            blobs: &[],
-                        })
-                        .collect();
+                    let appends = self.appends_of(key, &incarnation, &outbound, &named.sent);
                     let enqueues = enqueues_of(&outgoing, &named.queued);
                     self.committer
                         .write(
@@ -5697,16 +5721,25 @@ where
         };
         let now = self.wall_now();
         let incarnation = self.incarnation();
+        // docs/adr/0153, D4: a page names blobs the client was given as it was made.
+        let named: Vec<Vec<Address>> = answers
+            .iter()
+            .map(|answer| {
+                let side = self.blob_side.as_ref();
+                side.map_or_else(Vec::new, |side| side.said_in(&answer.bytes))
+            })
+            .collect();
         let appends: Vec<Append<'_>> = answers
             .iter()
-            .map(|answer| Append {
+            .zip(&named)
+            .map(|(answer, blobs)| Append {
                 client: &answer.peer,
                 incarnation: &incarnation,
                 sender: None,
                 under: answer.under,
                 addressed: Addressee::Incarnation,
                 envelope: &answer.bytes,
-                blobs: &[],
+                blobs,
             })
             .collect();
         let appended = self
@@ -5870,32 +5903,39 @@ fn observations_of<'a>(
 struct Named {
     facts: Vec<Vec<Address>>,
     observed: Vec<Vec<Address>>,
+    /// The envelopes for durable clients, and those for sessions over the store.
+    sent: Vec<Vec<Address>>,
     queued: Vec<Vec<Address>>,
 }
 
 impl Named {
-    /// What `facts`, `observed` and `outgoing` name of the blobs `ledger` holds them to; nothing of a
-    /// machine that holds none.
+    /// What `facts`, `observed`, `outbound` and `outgoing` name of the blobs `ledger` holds them to;
+    /// nothing of a machine that holds none.
     fn of(
         ledger: Option<&Ledger>,
         facts: &[Said],
         observed: &[ObservedChange],
+        outbound: &[Unreleased],
         outgoing: &[checkpoint::Append],
     ) -> Self {
         let held = |blobs: &[BlobInTransit]| {
             ledger.map_or_else(Vec::new, |ledger| ledger.addresses(blobs))
         };
+        let of_event =
+            |envelope: &[u8]| ledger.map_or_else(Vec::new, |ledger| ledger.addresses_of(envelope));
         Self {
             facts: facts.iter().map(|said| held(&said.entry.blobs)).collect(),
             observed: observed
                 .iter()
                 .map(|observed| held(&observed.change.entry.blobs))
                 .collect(),
+            sent: outbound
+                .iter()
+                .map(|sent| of_event(&sent.envelope))
+                .collect(),
             queued: outgoing
                 .iter()
-                .map(|sent| {
-                    ledger.map_or_else(Vec::new, |ledger| ledger.addresses_of(&sent.envelope))
-                })
+                .map(|sent| of_event(&sent.envelope))
                 .collect(),
         }
     }
@@ -6139,14 +6179,6 @@ fn refusal_envelope(
         ..reply_envelope(machine, &event, request, &id)?
     }
     .encode_to_vec())
-}
-
-/// The name of the reply to the request `event`, by the event-name convention.
-fn response_to(event: &str) -> String {
-    match event.strip_prefix("service.request.") {
-        Some(suffix) => alloc::format!("service.response.{suffix}"),
-        None => event.to_string(),
-    }
 }
 
 /// What every reply to `request` the pool makes itself says, as `event` from `machine`: the id of

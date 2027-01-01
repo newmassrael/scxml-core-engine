@@ -20,30 +20,35 @@
 //! * **A digest proves nothing.** A reference in transit is taken in only where the blob is known to
 //!   have crossed: a session of the tree held it where it left, or the envelope, the entry or the
 //!   waiting send that brought it holds a grant of it ([`BlobSide::brought`]).
+//! * **A client asks by handles of its own.** Its envelope names a blob by the handle the client was
+//!   given, which the store is asked for before the envelope is taken in ([`Ledger::arriving`]), and
+//!   what it is sent names one the same way ([`BlobCrossing`]). Each blob it names or is told of is
+//!   leased to it again by the session's next write.
 //!
 //! What a session knows of its blobs is read from the store when it is loaded, and is its [`Ledger`]'s
 //! from then on.
 
-use alloc::collections::BTreeMap;
+use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 use std::sync::{Arc, Mutex};
 
 use sce_forge_runtime::codec::SceCursor;
 use sce_rust_runtime::saved_state::{
-    blobs_reached, BlobHolder, BlobName, BlobPaths, BlobPlaces, SavedInvokes, SavedState,
+    blobs_reached, BlobHolder, BlobName, BlobPaths, BlobPlaces, NamedBlob, SavedInvokes, SavedState,
 };
 use sce_rust_runtime::{BlobDoor, BlobInTransit};
 use sce_rust_session_store::blob::{
     address_named, named_by, BlobHandles, Grant, GrantChange, GrantPlace, Holder, HolderKind,
 };
-use sce_rust_session_store::{Address, BlobForm, BlobStore, Failure};
+use sce_rust_session_store::{Address, BlobForm, BlobStore, Conflict, Failure};
 
 use super::reader::Unhanded;
 use super::{lock, Pool, SessionFactory};
 use crate::checkpoint::Checkpoint;
-use crate::endpoint::{Environment, Transport};
+use crate::endpoint::{BlobCrossing, Environment, Told, Transport};
 use crate::generated::envelope::Envelope;
+use crate::peers::{instance_of, Machine, PeerLink, Receipt};
 use crate::router::payload_text;
 
 /// How many rows [`Pool::sweep_blobs`] deletes in one transaction at most: a chunk of a blob is one,
@@ -67,8 +72,53 @@ impl Blob {
     }
 }
 
+/// Why an event is refused that names a blob its sender does not hold: the same words whether or not
+/// the store has the blob.
+const UNKNOWN: &str = "it names a blob its sender does not hold (unknown_blob)";
+
+/// What a party that the machine exchanges events with does with a reference to a blob.
+enum Reach {
+    /// The sessions of a pool over the same store, which take it in from where it waits in transit.
+    Store,
+    /// A client that asks the store by handles of its own, each leased for so long.
+    Client { lease_ms: u64 },
+    /// Nothing: it cannot ask the store, and the build refused to send it one.
+    Nothing,
+}
+
+impl Reach {
+    fn of(link: &PeerLink) -> Self {
+        match link {
+            PeerLink::Store { .. } => Reach::Store,
+            PeerLink::HttpsAccept {
+                blobs: Some(blobs),
+                receipt,
+                retain_ms,
+                ..
+            } => {
+                // What names the blob may wait in the client's outbox before the client has it.
+                let waits = match receipt {
+                    Receipt::Durable { .. } => *retain_ms,
+                    Receipt::Transport => 0,
+                };
+                Reach::Client {
+                    lease_ms: blobs.grant_ms.saturating_add(waits),
+                }
+            }
+            PeerLink::HttpsAccept { blobs: None, .. }
+            | PeerLink::WssDial { .. }
+            | PeerLink::WssAccept { .. }
+            | PeerLink::ZenohInbox
+            | PeerLink::HttpsDial { .. }
+            | PeerLink::HttpApi { .. } => Reach::Nothing,
+        }
+    }
+}
+
 /// What a pool keeps the blobs of its sessions by.
 pub(super) struct BlobSide {
+    /// The pool's machine, whose peers a reference crosses to and from.
+    machine: Machine,
     store: Arc<dyn BlobStore>,
     handles: Arc<dyn BlobHandles>,
     /// Where a state of the pool's machine holds a reference.
@@ -79,11 +129,13 @@ pub(super) struct BlobSide {
 
 impl BlobSide {
     pub(super) fn new(
+        machine: Machine,
         store: Arc<dyn BlobStore>,
         handles: Arc<dyn BlobHandles>,
         places: &'static BlobPlaces,
     ) -> Self {
         Self {
+            machine,
             store,
             handles,
             places,
@@ -100,21 +152,94 @@ impl BlobSide {
         }
     }
 
-    /// The blobs `holder` has a grant of at `now`. A handle says of which blob it was made, so a grant
-    /// changed on the medium to name another is none, and neither is one of a blob whose row was.
+    /// What `peer`, as the router names it, does with a reference: what its binding says, or that of
+    /// the machine whose instance or session it is.
+    fn reach(&self, peer: &str) -> Reach {
+        let bound = |name: &str| {
+            let peers = self.machine.peers;
+            peers.iter().find(|bound| bound.name == name)
+        };
+        let of_instance = || {
+            let (machine, _) = instance_of(peer)?;
+            self.machine.open_peer(machine).map(|open| &open.peer)
+        };
+        let of_session = || {
+            let (machine, _) = peer.split_once('/')?;
+            bound(machine).filter(|bound| matches!(bound.link, PeerLink::Store { .. }))
+        };
+        bound(peer)
+            .or_else(of_instance)
+            .or_else(of_session)
+            .map_or(Reach::Nothing, |bound| Reach::of(&bound.link))
+    }
+
+    /// The blob `holder` has under `handle` at `now`. A handle says of which blob it was made, so a
+    /// grant changed on the medium to name another is none, and neither is one of a blob whose row was.
+    fn held(&self, holder: Holder<'_>, handle: &str, now: u64) -> Result<Option<Blob>, Failure> {
+        let held = self.store.held_blob(holder, handle, now)?;
+        Ok(held
+            .filter(|held| matches!(held.form, BlobForm::Clear { .. }))
+            .filter(|held| handle == self.handle(holder, &held.address))
+            .map(|held| Blob {
+                address: held.address,
+                size: held.size,
+            }))
+    }
+
+    /// The blobs `holder` has a grant of at `now`.
     fn granted(&self, holder: Holder<'_>, now: u64) -> Result<Vec<(GrantPlace, Blob)>, Failure> {
         let mut granted = Vec::new();
         for row in self.store.blob_grants_of(holder)? {
-            if row.place.handle != self.handle(holder, &row.address) {
-                continue;
-            }
-            let held = self.store.held_blob(holder, &row.place.handle, now)?;
-            if let Some(held) = held.filter(|held| matches!(held.form, BlobForm::Clear { .. })) {
-                let (address, size) = (held.address, held.size);
-                granted.push((row.place, Blob { address, size }));
+            if let Some(blob) = self.held(holder, &row.place.handle, now)? {
+                granted.push((row.place, blob));
             }
         }
         Ok(granted)
+    }
+
+    /// The handles the event of `envelope`, one a client sent or is sent, names blobs by, each once.
+    fn handles_in(&self, envelope: &[u8]) -> BTreeSet<String> {
+        let mut handles = BTreeSet::new();
+        if let Some((event, data)) = event_of(envelope) {
+            self.events.each(&event, &data, &mut |name| {
+                if let BlobName::Handle { handle, .. } = name {
+                    handles.insert(handle.to_string());
+                }
+            });
+        }
+        handles
+    }
+
+    /// The blobs that `peer` has a grant of at `now` among those `envelope`, which its session sent it
+    /// before, names: what the envelope may still hold of them.
+    pub(super) fn standing(
+        &self,
+        peer: &str,
+        envelope: &[u8],
+        now: u64,
+    ) -> Result<Vec<Address>, Failure> {
+        let mut standing = Vec::new();
+        for handle in self.handles_in(envelope) {
+            if let Some(blob) = self.held(client(peer), &handle, now)? {
+                standing.push(blob.address);
+            }
+        }
+        Ok(standing)
+    }
+
+    /// The addresses of the blobs `envelope`, which the pool wrote, names, each once.
+    pub(super) fn said_in(&self, envelope: &[u8]) -> Vec<Address> {
+        let mut addresses = Vec::new();
+        if let Some((event, data)) = event_of(envelope) {
+            self.events.each(&event, &data, &mut |name| {
+                if let Some(address) = said(name).and_then(|blob| address_named(&blob.sha256)) {
+                    if !addresses.contains(&address) {
+                        addresses.push(address);
+                    }
+                }
+            });
+        }
+        addresses
     }
 
     /// The blobs `carrier` holds, an entry the store keeps whose event `event` with `data` a session is
@@ -204,8 +329,19 @@ struct Granted {
 /// kept.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum Moved {
-    Given { place: GrantPlace, address: Address },
-    Ended { place: GrantPlace },
+    Given {
+        place: GrantPlace,
+        address: Address,
+    },
+    Ended {
+        place: GrantPlace,
+    },
+    /// A client named the blob, or was told of it: it has it for that long from now.
+    Leased {
+        place: GrantPlace,
+        address: Address,
+        until_ms: u64,
+    },
 }
 
 impl Moved {
@@ -232,6 +368,17 @@ impl Moved {
                 holder: of(place),
                 handle: &place.handle,
             },
+            Moved::Leased {
+                place,
+                address,
+                until_ms,
+            } => GrantChange::Lease {
+                address,
+                holder: of(place),
+                handle: &place.handle,
+                until_ms: *until_ms,
+                sealed: &[],
+            },
         }
     }
 }
@@ -244,6 +391,12 @@ struct Known {
     /// How many bytes each blob has that a session of the tree may be given: one a session held where
     /// it left since the last write kept, and one a carrier holds.
     crossed: BTreeMap<Address, u64>,
+    /// The blobs clients named to the sessions, or were told of, since the last write kept, each by
+    /// the handle of its client.
+    named: BTreeMap<GrantPlace, Blob>,
+    /// Those of them named by an envelope that waits for the one before it, as the last checkpoint
+    /// planned holds them: what the event is taken in by once it is let go.
+    waiting: BTreeSet<GrantPlace>,
 }
 
 /// What the sessions of one key's tree hold of blobs while this process serves the key: the door
@@ -254,15 +407,16 @@ pub(super) struct Ledger {
 }
 
 impl Ledger {
-    /// What the store holds at `now` for the tree whose state is `state`; nothing for one just started.
+    /// What the store holds at `now` for the tree whose state `checkpoint` keeps; nothing for one just
+    /// started.
     pub(super) fn load(
         side: &Arc<BlobSide>,
-        state: Option<&SavedState>,
+        checkpoint: Option<&Checkpoint>,
         now: u64,
     ) -> Result<Self, Failure> {
         let mut known = Known::default();
-        for (place, session) in state
-            .map(sessions_of)
+        for (place, session) in checkpoint
+            .map(|checkpoint| sessions_of(&checkpoint.state))
             .unwrap_or_default()
             .iter()
             .enumerate()
@@ -290,10 +444,30 @@ impl Ledger {
             }
         }
         known.crossed = carried(&known.grants);
-        Ok(Self {
+        let ledger = Self {
             side: Arc::clone(side),
             known: Mutex::new(known),
-        })
+        };
+        for (peer, envelope) in checkpoint.into_iter().flat_map(out_of_order) {
+            ledger.arriving(peer, envelope, now)?;
+        }
+        Ok(ledger)
+    }
+
+    /// `peer` sent `envelope`, which a session of the tree is about to take in: each blob it names by
+    /// a handle the client has at `now` is one it brings. The store is asked here, where the caller can
+    /// leave the envelope to its sender, and not where its event is judged ([`BlobCrossing::arrives`]).
+    pub(super) fn arriving(&self, peer: &str, envelope: &[u8], now: u64) -> Result<(), Failure> {
+        let Reach::Client { .. } = self.side.reach(peer) else {
+            return Ok(());
+        };
+        for handle in self.side.handles_in(envelope) {
+            if let Some(blob) = self.side.held(client(peer), &handle, now)? {
+                let named = place(client(peer), handle);
+                lock(&self.known).named.insert(named, blob);
+            }
+        }
+        Ok(())
     }
 
     /// A session takes in what a carrier that holds `blobs` brought ([`BlobSide::brought`]).
@@ -321,24 +495,19 @@ impl Ledger {
         addresses
     }
 
-    /// [`Self::addresses`] of what the event of `envelope` names.
+    /// [`Self::addresses`] of what the event of `envelope`, which a session sent, names.
     pub(super) fn addresses_of(&self, envelope: &[u8]) -> Vec<Address> {
-        let Some((event, data)) = event_of(envelope) else {
-            return Vec::new();
-        };
-        let mut named = Vec::new();
-        self.side.events.each(&event, &data, &mut |name| {
-            if let BlobName::InTransit(blob) = name {
-                named.push(blob);
-            }
-        });
-        self.addresses(&named)
+        let mut addresses = self.side.said_in(envelope);
+        let known = lock(&self.known);
+        addresses.retain(|address| known.crossed.contains_key(address));
+        addresses
     }
 
-    /// What the write that keeps `checkpoint` makes of the grants: a grant for each reference it
-    /// reaches that the store holds none for, and the end of each it reaches no more. Until the write
-    /// is told kept ([`Self::settle`]) the store may hold either.
-    pub(super) fn plan(&self, checkpoint: &Checkpoint) -> Vec<Moved> {
+    /// What the write that keeps `checkpoint` at `now` makes of the grants: a grant for each reference
+    /// it reaches that the store holds none for, the end of each it reaches no more, and the lease of
+    /// each blob a client named or was told of. Until the write is told kept ([`Self::settle`]) the
+    /// store may hold either.
+    pub(super) fn plan(&self, checkpoint: &Checkpoint, now: u64) -> Vec<Moved> {
         let state = &checkpoint.state;
         let mut known = lock(&self.known);
         let known = &mut *known;
@@ -364,16 +533,31 @@ impl Ledger {
                     kind,
                     id: &state.session_id,
                 };
-                let Some((event, data)) = event_of(answer) else {
-                    continue;
+                for address in self.side.said_in(answer) {
+                    if let Some((place, blob)) = self.given(known, holder, &address) {
+                        reached.insert(place, blob);
+                    }
+                }
+            }
+            // What its endpoint holds for the machine, which takes it in after the write.
+            for (event, data) in told_to(checkpoint) {
+                let holder = Holder {
+                    kind: HolderKind::Session,
+                    id: &state.session_id,
                 };
-                self.side.events.each(&event, &data, &mut |name| {
+                self.side.events.each(event, data, &mut |name| {
                     if let Some((place, blob)) = self.names(known, holder, name) {
                         reached.insert(place, blob);
                     }
                 });
             }
         }
+        known.waiting = out_of_order(checkpoint)
+            .flat_map(|(peer, envelope)| {
+                let handles = self.side.handles_in(envelope).into_iter();
+                handles.map(move |handle| place(client(peer), handle))
+            })
+            .collect();
         let mut moved = Vec::new();
         for (place, held) in &mut known.grants {
             if held.in_store != InStore::No && !reached.contains_key(place) {
@@ -394,19 +578,99 @@ impl Ledger {
                 moved.push(Moved::Given { place, address });
             }
         }
+        moved.extend(self.leased(known, now));
         moved
     }
 
-    /// The end of every grant of the tree, for the write that removes its session.
-    pub(super) fn ended(&self) -> Vec<Moved> {
-        lock(&self.known)
-            .grants
-            .iter()
+    /// The end of every grant of the tree, for the write that removes its session at `now`, and the
+    /// lease of each blob a client named to it or was told of by it since the write before.
+    pub(super) fn ended(&self, now: u64) -> Vec<Moved> {
+        let known = lock(&self.known);
+        let held = known.grants.iter();
+        let mut moved: Vec<Moved> = held
             .filter(|(_, held)| held.in_store != InStore::No)
             .map(|(place, _)| Moved::Ended {
                 place: place.clone(),
             })
-            .collect()
+            .collect();
+        moved.extend(self.leased(&known, now));
+        moved
+    }
+
+    /// The lease, from `now` on, of each blob clients named or were told of.
+    fn leased<'k>(&'k self, known: &'k Known, now: u64) -> impl Iterator<Item = Moved> + 'k {
+        known.named.iter().filter_map(move |(place, blob)| {
+            let Reach::Client { lease_ms } = self.side.reach(&place.holder) else {
+                return None;
+            };
+            Some(Moved::Leased {
+                place: place.clone(),
+                address: blob.address,
+                until_ms: now.saturating_add(lease_ms),
+            })
+        })
+    }
+
+    /// `page`, the data of the event `event` the host answers `peer` with at `now` in a session's
+    /// place, each reference a session of the tree holds as `peer` is to have it, whose lease of it the
+    /// store has given before this answers. The references of the page are read off a state the store
+    /// keeps, so nothing else holds them: one collected meanwhile refuses the page.
+    pub(super) fn page(
+        &self,
+        peer: &str,
+        event: &str,
+        page: &str,
+        now: u64,
+    ) -> Result<Option<String>, Failure> {
+        let (renamed, leases) = {
+            let known = lock(&self.known);
+            let held: BTreeMap<&str, Blob> = known
+                .grants
+                .iter()
+                .filter(|(place, _)| place.kind == HolderKind::Session)
+                .map(|(place, held)| (place.handle.as_str(), held.blob))
+                .collect();
+            let mut named = BTreeMap::new();
+            let renamed = self.side.events.renamed(event, page, &mut |name| {
+                let blob = match name {
+                    BlobName::Handle { handle, .. } => held.get(handle).copied(),
+                    BlobName::InTransit(_) => None,
+                };
+                Some(self.told(peer, blob, &mut named))
+            });
+            let told = Known {
+                named,
+                ..Known::default()
+            };
+            let leases: Vec<Moved> = self.leased(&told, now).collect();
+            (renamed, leases)
+        };
+        if !leases.is_empty() {
+            let changes: Vec<GrantChange<'_>> = leases.iter().map(Moved::change).collect();
+            if !self.side.store.change_grants(&changes)? {
+                return Err(Failure::refused(Conflict::Collected));
+            }
+        }
+        Ok(renamed)
+    }
+
+    /// The reference `peer` is told `blob` by, and `named` the grant it is leased; one that names
+    /// nothing for a party that cannot ask the store, and where there is no blob.
+    fn told(
+        &self,
+        peer: &str,
+        blob: Option<Blob>,
+        named: &mut BTreeMap<GrantPlace, Blob>,
+    ) -> NamedBlob {
+        let (Some(blob), Reach::Client { .. }) = (blob, self.side.reach(peer)) else {
+            return NamedBlob::nothing();
+        };
+        let handle = self.side.handle(client(peer), &blob.address);
+        named.insert(place(client(peer), handle.clone()), blob);
+        NamedBlob {
+            handle,
+            blob: blob.in_transit(),
+        }
     }
 
     /// The write that made `moved` is kept. What the run took in and its state does not reach is held
@@ -424,10 +688,14 @@ impl Ledger {
                 Moved::Ended { place } => {
                     known.grants.remove(place);
                 }
+                // The client's, and no session's.
+                Moved::Leased { .. } => {}
             }
         }
         known.grants.retain(|_, held| held.in_store != InStore::No);
         known.crossed = carried(&known.grants);
+        let waiting = &known.waiting;
+        known.named.retain(|place, _| waiting.contains(place));
     }
 
     /// The grant `name` is, of a reference `holder` holds, and its blob; `None` where it has none: a
@@ -496,6 +764,114 @@ impl BlobDoor for Ledger {
     }
 }
 
+impl BlobCrossing for Ledger {
+    fn leaves(&self, peer: &str, event: &str, data: &str) -> Option<String> {
+        // Its envelope waits in the queue of the two, in transit.
+        if let Reach::Store = self.side.reach(peer) {
+            return None;
+        }
+        let mut known = lock(&self.known);
+        let known = &mut *known;
+        self.side.events.renamed(event, data, &mut |name| {
+            let address = match name {
+                BlobName::InTransit(blob) => address_named(&blob.sha256),
+                // Nothing leaves a session by its handle.
+                BlobName::Handle { .. } => None,
+            };
+            let blob = address.and_then(|address| {
+                let size = *known.crossed.get(&address)?;
+                Some(Blob { address, size })
+            });
+            Some(self.told(peer, blob, &mut known.named))
+        })
+    }
+
+    fn arrives(&self, peer: &str, event: &str, data: &str) -> Result<Option<String>, &'static str> {
+        // What the envelope held was told apart when it was read ([`BlobSide::brought`]).
+        if let Reach::Store = self.side.reach(peer) {
+            return Ok(None);
+        }
+        let mut known = lock(&self.known);
+        let known = &mut *known;
+        let mut unknown = false;
+        let renamed = self.side.events.renamed(event, data, &mut |name| {
+            let blob = match name {
+                BlobName::Handle { handle, .. } => {
+                    let named = place(client(peer), handle.to_string());
+                    known.named.get(&named).copied()
+                }
+                // A digest is no proof that its blob may be had.
+                BlobName::InTransit(_) => None,
+            };
+            let Some(blob) = blob else {
+                unknown = true;
+                return None;
+            };
+            known.crossed.insert(blob.address, blob.size);
+            Some(NamedBlob::in_transit(blob.in_transit()))
+        });
+        if unknown {
+            Err(UNKNOWN)
+        } else {
+            Ok(renamed)
+        }
+    }
+
+    fn repeats(&self, peer: &str, envelope: &[u8]) {
+        let Reach::Client { .. } = self.side.reach(peer) else {
+            return;
+        };
+        let addresses = self.side.said_in(envelope);
+        let mut known = lock(&self.known);
+        let known = &mut *known;
+        for address in addresses {
+            // The kept answer holds it.
+            if let Some(size) = known.crossed.get(&address).copied() {
+                self.told(peer, Some(Blob { address, size }), &mut known.named);
+            }
+        }
+    }
+}
+
+/// The client whose events the router names `peer`'s.
+fn client(peer: &str) -> Holder<'_> {
+    Holder {
+        kind: HolderKind::Client,
+        id: peer,
+    }
+}
+
+/// The blob the fields of a reference say, whatever handle stands beside them.
+fn said(name: BlobName<'_>) -> Option<BlobInTransit> {
+    match name {
+        BlobName::Handle { said, .. } => said,
+        BlobName::InTransit(blob) => Some(blob),
+    }
+}
+
+/// The envelopes `checkpoint` holds that arrived before the one they follow, each with who sent it.
+fn out_of_order(checkpoint: &Checkpoint) -> impl Iterator<Item = (&str, &[u8])> {
+    let senders = checkpoint
+        .endpoints
+        .iter()
+        .flat_map(|section| &section.router.senders);
+    senders.flat_map(|sender| {
+        let held = sender.held.iter();
+        held.map(|held| (sender.source.as_str(), held.envelope.as_slice()))
+    })
+}
+
+/// The events the endpoints of `checkpoint` hold for the machine, each with its data.
+fn told_to(checkpoint: &Checkpoint) -> impl Iterator<Item = (&str, &str)> {
+    let calls = checkpoint.endpoints.iter().flat_map(|held| &held.calls);
+    calls.filter_map(|told| match told {
+        Told::Event { name, data, .. } => Some((name.as_str(), data.as_str())),
+        // The answer to a request of the machine holds no reference: what it answers with is the
+        // value of a parameter, which is no record.
+        Told::End { .. } => None,
+    })
+}
+
 fn place(holder: Holder<'_>, handle: String) -> GrantPlace {
     GrantPlace {
         kind: holder.kind,
@@ -552,9 +928,13 @@ fn sessions_of(state: &SavedState) -> Vec<&str> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::checkpoint::{EndpointSection, ReplyState, RouterState, SenderState};
+    use crate::checkpoint::{EndpointSection, HeldState, ReplyState, RouterState, SenderState};
     use crate::generated::payload_codec::PayloadCodec;
-    use crate::router::within;
+    use crate::inbound::Delivery;
+    use crate::peers::{
+        ClientBlobs, EdgeRates, HttpsAuthenticator, Instances, KeyFrom, Members, OpenPeer, Peer,
+    };
+    use crate::router::{within, PeerConfig, Responders};
     use alloc::format;
     use alloc::vec;
     use sce_rust_runtime::json::Value;
@@ -597,8 +977,94 @@ mod tests {
 
     fn side(store: &MemoryStore) -> Arc<BlobSide> {
         let store: Arc<dyn BlobStore> = Arc::new(store.clone());
-        Arc::new(BlobSide::new(store, Arc::new(Spelled), &SHELF))
+        Arc::new(BlobSide::new(ROOMS, store, Arc::new(Spelled), &SHELF))
     }
+
+    const LINK: PeerConfig = PeerConfig {
+        transport: "https",
+        buffer: None,
+        retry: None,
+        stamp_sequence: false,
+        delivery: Delivery {
+            dedup: true,
+            ordered: false,
+        },
+        responders: Responders::Instance,
+        deadline_ms: None,
+        reply_events: &[],
+        causal: None,
+    };
+
+    /// The accepting side of a binding whose clients ask the store for blobs, each leased a tenth of
+    /// a second, under `receipt`, which keeps what it sends a client for a second at most.
+    const fn https(receipt: Receipt) -> PeerLink {
+        PeerLink::HttpsAccept {
+            listen: "127.0.0.1:9443",
+            authenticator: HttpsAuthenticator::Key,
+            max_hold_ms: 1_000,
+            max_body_bytes: 65_536,
+            absence_ms: 60_000,
+            mailbox: 4,
+            max_clients: 16,
+            max_response_bytes: 65_536,
+            rate: EdgeRates::NONE,
+            trusted_proxies: &[],
+            sign: None,
+            max_skew_ms: 300_000,
+            fresh_ms: None,
+            receipt,
+            retain_ms: 1_000,
+            blobs: Some(ClientBlobs { grant_ms: 100 }),
+        }
+    }
+
+    /// A pool whose sessions send to those of `lobby` over the store, to the instances of `phone`
+    /// and to `kiosk`, which ask the store, and to `radio`, which cannot.
+    const ROOMS: Machine = Machine {
+        name: "rooms",
+        dedup_window: 64,
+        gap_timeout_ms: 50,
+        peers: &[
+            Peer {
+                name: "lobby",
+                config: LINK,
+                link: PeerLink::Store {
+                    window: 4,
+                    key_from: KeyFrom::Field("room"),
+                    max_key_bytes: 16,
+                },
+            },
+            Peer {
+                name: "kiosk",
+                config: LINK,
+                link: https(Receipt::Durable {
+                    window: 4,
+                    retry_ms: 1_000,
+                }),
+            },
+            Peer {
+                name: "radio",
+                config: LINK,
+                link: PeerLink::WssAccept { keepalive_ms: None },
+            },
+        ],
+        open_peers: &[OpenPeer {
+            peer: Peer {
+                name: "phone",
+                config: LINK,
+                link: https(Receipt::Transport),
+            },
+            members: Members {
+                lease_ms: 60_000,
+                provisional_ms: 60_000,
+                max_instances: 2,
+                max_subscriptions: 0,
+                person: None,
+            },
+        }],
+        instances: Instances::One,
+        sessions: None,
+    };
 
     /// A store in which a client uploaded the blobs at A and B.
     fn uploaded() -> MemoryStore {
@@ -685,11 +1151,21 @@ mod tests {
         }
     }
 
-    fn envelope(address: &Address) -> Vec<u8> {
-        let data = format!(
-            r#"{{"photo":{{"handle":"","size":"8","sha256":"{}"}}}}"#,
+    /// The data of `photo.added` whose picture is the blob at `address`, by `handle`.
+    fn photo(handle: &str, address: &Address) -> String {
+        format!(
+            r#"{{"photo":{{"handle":"{handle}","size":"8","sha256":"{}"}}}}"#,
             named_by(address)
-        );
+        )
+    }
+
+    fn envelope(address: &Address) -> Vec<u8> {
+        envelope_of("", address)
+    }
+
+    /// The envelope of [`photo`].
+    fn envelope_of(handle: &str, address: &Address) -> Vec<u8> {
+        let data = photo(handle, address);
         Envelope {
             source: within("rooms").expect("a machine's name"),
             event_type: within("photo.added").expect("an event's name"),
@@ -744,20 +1220,20 @@ mod tests {
         });
         assert_eq!(a, Spelled.handle(ROOM, &A));
 
-        let lost = ledger.plan(&checkpoint(&a, None));
+        let lost = ledger.plan(&checkpoint(&a, None), 0);
         assert!(matches!(lost.as_slice(), [Moved::Given { address, .. }] if *address == A));
-        let again = ledger.plan(&checkpoint(&a, None));
+        let again = ledger.plan(&checkpoint(&a, None), 0);
         assert_eq!(again, lost, "the store may hold it or not");
         write(&store, &again).expect("a write");
         ledger.settle(&again);
         assert_eq!(holders(&store, &A), [(ROOM.kind, ROOM.id.to_string())]);
         assert_eq!(holders(&store, &B), []);
-        assert_eq!(ledger.plan(&checkpoint(&a, None)), []);
+        assert_eq!(ledger.plan(&checkpoint(&a, None), 0), []);
         assert_eq!(ledger.held(ROOM.id, &b), None, "let go unwritten");
 
         ledger.cross(&[blob(B)]);
         ledger.take(ROOM.id, &in_transit(&B)).expect("it crossed");
-        let moved = ledger.plan(&checkpoint(&b, None));
+        let moved = ledger.plan(&checkpoint(&b, None), 0);
         assert!(
             matches!(moved.as_slice(), [Moved::Ended { place }, Moved::Given { address, .. }]
                 if place.handle == a && *address == B),
@@ -768,7 +1244,7 @@ mod tests {
         assert_eq!(holders(&store, &A), []);
         assert_eq!(holders(&store, &B), [(ROOM.kind, ROOM.id.to_string())]);
 
-        let ended = ledger.ended();
+        let ended = ledger.ended(0);
         assert!(matches!(ended.as_slice(), [Moved::Ended { place }] if place.handle == b));
     }
 
@@ -791,7 +1267,7 @@ mod tests {
         assert_eq!(ledger.held("s2", &handle), None, "another session's");
 
         // A child the session hands it to, while no write was made.
-        let moved = ledger.plan(&checkpoint(&handle, None));
+        let moved = ledger.plan(&checkpoint(&handle, None), 0);
         ledger.settle(&moved);
         assert_eq!(
             ledger.take("s2", &in_transit(&A)),
@@ -814,17 +1290,17 @@ mod tests {
         ledger.cross(&[blob(A), blob(B)]);
         let handle = ledger.take(ROOM.id, &in_transit(&A)).expect("it crossed");
         let kept = checkpoint(&handle, Some(envelope(&B)));
-        let moved = ledger.plan(&kept);
+        let moved = ledger.plan(&kept, 0);
         write(&store, &moved).expect("a write");
         let of_room = |kind| vec![(kind, ROOM.id.to_string())];
         assert_eq!(holders(&store, &A), of_room(HolderKind::Session));
         assert_eq!(holders(&store, &B), of_room(HolderKind::KeptReply));
 
-        let restored = Ledger::load(&side, Some(&kept.state), 0).expect("its grants");
-        assert_eq!(restored.plan(&kept), []);
+        let restored = Ledger::load(&side, Some(&kept), 0).expect("its grants");
+        assert_eq!(restored.plan(&kept, 0), []);
         assert_eq!(restored.held(ROOM.id, &handle), Some(in_transit(&A)));
         assert_eq!(restored.addresses_of(&envelope(&B)), [B], "sent again");
-        let moved = restored.plan(&checkpoint(&handle, None));
+        let moved = restored.plan(&checkpoint(&handle, None), 0);
         write(&store, &moved).expect("a write");
         assert_eq!(holders(&store, &B), []);
     }
@@ -834,7 +1310,7 @@ mod tests {
     #[test]
     fn a_grant_of_another_blob_under_a_handle_is_none() {
         let store = uploaded();
-        let state = checkpoint("", None).state;
+        let kept = checkpoint("", None);
         let of_a = Spelled.handle(ROOM, &A);
         let given = GrantChange::Give {
             address: &B,
@@ -847,7 +1323,7 @@ mod tests {
             },
         };
         assert!(store.change_grants(&[given]).expect("a grant"));
-        let ledger = Ledger::load(&side(&store), Some(&state), 0).expect("its grants");
+        let ledger = Ledger::load(&side(&store), Some(&kept), 0).expect("its grants");
         assert_eq!(ledger.held(ROOM.id, &of_a), None);
     }
 
@@ -874,5 +1350,276 @@ mod tests {
         assert_eq!(brought(ROOM), [blob(A)]);
         let named_nothing = side.brought(ROOM, "photo.removed", &data, 0);
         assert_eq!(named_nothing.expect("nothing is asked"), []);
+    }
+
+    /// What `ledger` hands `peer` of `photo.added` whose picture is A, which a session of it held.
+    fn told(ledger: &Ledger, peer: &str) -> Option<String> {
+        ledger.leaves(peer, "photo.added", &photo("", &A))
+    }
+
+    /// The end of the grant `holder` has of A, where it has one.
+    fn ends(store: &MemoryStore, holder: Holder<'_>) -> Option<Option<u64>> {
+        let place = place(holder, Spelled.handle(holder, &A));
+        let row = store.blob_grant(&place).expect("a read")?;
+        Some(row.until_ms)
+    }
+
+    const KIOSK: Holder<'static> = Holder {
+        kind: HolderKind::Client,
+        id: "kiosk",
+    };
+
+    /// D3 and D4: what a session sends a client names the blob by the client's own handle, with the size
+    /// and the digest the store has, and the write that keeps the run leases it to the client: for as
+    /// long as the envelope may wait, and `grant_ms` after. Red if the session's or an empty handle
+    /// crosses, if the client is given no grant, or one that ends before the envelope reaches it; if
+    /// what goes over the store is renamed, or a party that cannot ask the store is told of the blob.
+    #[test]
+    fn a_client_is_told_of_a_blob_by_a_handle_of_its_own_and_leased_it() {
+        let store = uploaded();
+        let other = Holder {
+            id: "phone/b2",
+            ..UPLOADER
+        };
+        let ledger = Ledger::load(&side(&store), None, 0).expect("nothing to read");
+        ledger.cross(&[blob(A)]);
+        for client in [other, KIOSK] {
+            let handle = Spelled.handle(client, &A);
+            assert_eq!(told(&ledger, client.id), Some(photo(&handle, &A)));
+            let sent = envelope_of(&handle, &A);
+            assert_eq!(ledger.addresses_of(&sent), [A], "its envelope holds it");
+        }
+        assert_eq!(told(&ledger, "lobby"), None, "it waits in transit");
+        assert_eq!(told(&ledger, "lobby/r2"), None);
+        let nothing = r#"{"photo":{"handle":"","size":"0","sha256":""}}"#;
+        assert_eq!(told(&ledger, "radio").as_deref(), Some(nothing));
+        let of_none = ledger.leaves(KIOSK.id, "photo.added", &photo("", &B));
+        assert_eq!(of_none.as_deref(), Some(nothing), "no session held it");
+
+        let moved = ledger.plan(&checkpoint("", None), 50);
+        assert_eq!(ledger.plan(&checkpoint("", None), 50), moved, "until kept");
+        write(&store, &moved).expect("a write");
+        ledger.settle(&moved);
+        assert_eq!(ends(&store, other), Some(Some(150)));
+        assert_eq!(ends(&store, KIOSK), Some(Some(1_150)));
+        assert_eq!(ledger.plan(&checkpoint("", None), 60), []);
+
+        // And by the write that removes the session.
+        ledger.cross(&[blob(A)]);
+        told(&ledger, other.id);
+        write(&store, &ledger.ended(70)).expect("a write");
+        assert_eq!(ends(&store, other), Some(Some(170)));
+    }
+
+    /// D3: an event of a client brings the blobs the client has a grant of, each by the client's own
+    /// handle, and its lease is begun again. Red if the digest beside a handle is believed, if a
+    /// handle of another client, of nobody or one whose lease ended brings a blob, or if naming a blob
+    /// leaves its lease to run out.
+    #[test]
+    fn an_event_of_a_client_brings_the_blobs_the_client_holds() {
+        let store = uploaded();
+        let of_phone = Spelled.handle(UPLOADER, &A);
+        let of_kiosk = Spelled.handle(KIOSK, &A);
+        let given = GrantChange::Give {
+            address: &A,
+            grant: Grant {
+                holder: KIOSK,
+                handle: &of_kiosk,
+                until_ms: Some(40),
+                by: None,
+                sealed: &[],
+            },
+        };
+        assert!(store.change_grants(&[given]).expect("a grant"));
+        let ledger = Ledger::load(&side(&store), None, 0).expect("nothing to read");
+        // The fields beside the handle say another blob.
+        let arrived = |peer: &str, handle: &str, now: u64| {
+            let envelope = envelope_of(handle, &B);
+            ledger.arriving(peer, &envelope, now).expect("a read");
+            ledger.arrives(peer, "photo.added", &photo(handle, &B))
+        };
+        for (peer, handle) in [
+            (KIOSK.id, of_phone.as_str()),
+            ("phone/b2", of_phone.as_str()),
+            (UPLOADER.id, "hand-written"),
+            (UPLOADER.id, ""),
+            ("radio", of_phone.as_str()),
+            ("nobody", of_phone.as_str()),
+        ] {
+            assert_eq!(arrived(peer, handle, 39), Err(UNKNOWN), "{peer} {handle}");
+        }
+        assert_eq!(arrived(KIOSK.id, &of_kiosk, 40), Err(UNKNOWN), "it ended");
+        assert_eq!(ledger.take(ROOM.id, &in_transit(&A)), None, "none crossed");
+
+        for (client, handle) in [(UPLOADER, &of_phone), (KIOSK, &of_kiosk)] {
+            let taken = Ok(Some(photo("", &A)));
+            assert_eq!(arrived(client.id, handle, 39), taken);
+        }
+        let of_room = ledger.take(ROOM.id, &in_transit(&A)).expect("it crossed");
+        let moved = ledger.plan(&checkpoint(&of_room, None), 39);
+        write(&store, &moved).expect("a write");
+        ledger.settle(&moved);
+        assert_eq!(ends(&store, KIOSK), Some(Some(1_139)));
+        assert_eq!(ends(&store, UPLOADER), Some(None), "one that has no end");
+        assert_eq!(ends(&store, ROOM), Some(None));
+        let again = ledger.arrives(KIOSK.id, "photo.added", &photo(&of_kiosk, &A));
+        assert_eq!(again, Err(UNKNOWN), "the store is asked of each envelope");
+
+        // What a sibling sends over the store was told apart as it was read.
+        let stored = ledger.arrives("lobby", "photo.added", &photo("", &B));
+        assert_eq!(stored, Ok(None));
+    }
+
+    /// D4: an envelope that waits for the one before it is taken in by what it named as it arrived,
+    /// whichever write or restore comes between, and its client keeps the blob meanwhile. Red if its
+    /// event is refused once it is let go, or if the lease runs out while it waits.
+    #[test]
+    fn an_envelope_held_past_a_gap_brings_its_blobs_when_it_is_let_go() {
+        let store = uploaded();
+        let side = side(&store);
+        let handle = Spelled.handle(UPLOADER, &A);
+        let envelope = envelope_of(&handle, &A);
+        let mut kept = checkpoint("", None);
+        let sender = &mut kept.endpoints[0].router.senders[0];
+        sender.source = UPLOADER.id.to_string();
+        sender.held = vec![HeldState {
+            sequence: 2,
+            arrived: 0,
+            envelope: envelope.clone(),
+        }];
+        let ledger = Ledger::load(&side, None, 0).expect("nothing to read");
+        let taken = || ledger.arrives(UPLOADER.id, "photo.added", &photo(&handle, &A));
+        ledger.arriving(UPLOADER.id, &envelope, 0).expect("a read");
+        for now in [10, 20] {
+            let moved = ledger.plan(&kept, now);
+            assert!(
+                matches!(moved.as_slice(), [Moved::Leased { place, until_ms, .. }]
+                    if place.handle == handle && *until_ms == now + 100),
+                "{moved:?}"
+            );
+            ledger.settle(&moved);
+        }
+        assert_eq!(taken(), Ok(Some(photo("", &A))));
+
+        let restored = Ledger::load(&side, Some(&kept), 0).expect("its grants");
+        let let_go = restored.arrives(UPLOADER.id, "photo.added", &photo(&handle, &A));
+        assert_eq!(let_go, Ok(Some(photo("", &A))));
+
+        // Once it is let go its client holds the blob by its lease alone.
+        ledger.settle(&ledger.plan(&checkpoint("", None), 30));
+        assert_eq!(ledger.plan(&checkpoint("", None), 40), []);
+        assert_eq!(taken(), Err(UNKNOWN));
+    }
+
+    /// D4: an event its endpoint holds for the machine is the session's, whose write gives it the grant.
+    /// Red if what was taken in and not told by the time a checkpoint is made is held by nobody.
+    #[test]
+    fn an_event_the_machine_is_not_told_yet_is_held_by_its_session() {
+        let store = uploaded();
+        let side = side(&store);
+        let ledger = Ledger::load(&side, None, 0).expect("nothing to read");
+        ledger.cross(&[blob(A)]);
+        let mut kept = checkpoint("", None);
+        kept.endpoints[0].calls = vec![Told::Event {
+            name: "photo.added".to_string(),
+            data: photo("", &A),
+            source: UPLOADER.id.to_string(),
+            send_id: String::new(),
+            invoke_id: String::new(),
+            principal: None,
+        }];
+        write(&store, &ledger.plan(&kept, 0)).expect("a write");
+        assert_eq!(holders(&store, &A), [(ROOM.kind, ROOM.id.to_string())]);
+        let restored = Ledger::load(&side, Some(&kept), 0).expect("its grants");
+        let handle = restored.take(ROOM.id, &in_transit(&A));
+        assert_eq!(handle, Some(Spelled.handle(ROOM, &A)));
+    }
+
+    /// D4: an answer kept for a client's request that comes again holds the blob it names by the
+    /// client's handle, and a repeat begins the client's lease again. Red if the answer holds nothing,
+    /// so that the repeat names a blob that is gone, or if the client is told again of one it may
+    /// not ask for any more.
+    #[test]
+    fn an_answer_kept_for_a_client_holds_its_blob_and_leases_it_again() {
+        let store = uploaded();
+        let side = side(&store);
+        let handle = Spelled.handle(KIOSK, &A);
+        let answer = envelope_of(&handle, &A);
+        let mut kept = checkpoint("", Some(answer.clone()));
+        kept.endpoints[0].router.senders[0].source = KIOSK.id.to_string();
+        let ledger = Ledger::load(&side, None, 0).expect("nothing to read");
+        ledger.cross(&[blob(A)]);
+        told(&ledger, KIOSK.id);
+        write(&store, &ledger.plan(&kept, 0)).expect("a write");
+        let held = [(HolderKind::KeptReply, ROOM.id.to_string())];
+        assert_eq!(holders(&store, &A), held);
+        assert_eq!(ends(&store, KIOSK), Some(Some(1_100)));
+
+        let restored = Ledger::load(&side, Some(&kept), 0).expect("its grants");
+        assert_eq!(restored.plan(&kept, 500), []);
+        restored.repeats(KIOSK.id, &answer);
+        restored.repeats("radio", &answer);
+        let moved = restored.plan(&kept, 500);
+        assert_eq!(moved.len(), 1, "{moved:?}");
+        write(&store, &moved).expect("a write");
+        assert_eq!(ends(&store, KIOSK), Some(Some(1_600)));
+    }
+
+    /// D3: a page names a blob by the handle of who asked for it, whose lease the store has given by the
+    /// time the page leaves, since no write of the session follows it. Red if the session's own handle
+    /// is answered, which its client asks the store by in vain; if one the session does not hold is
+    /// named; or if the page is answered though the blob was collected.
+    #[test]
+    fn a_page_names_blobs_by_the_handles_of_who_asked() {
+        let store = uploaded();
+        let ledger = Ledger::load(&side(&store), None, 0).expect("nothing to read");
+        ledger.cross(&[blob(A)]);
+        let of_room = ledger.take(ROOM.id, &in_transit(&A)).expect("it crossed");
+        let page =
+            |peer: &str, handle: &str| ledger.page(peer, "photo.added", &photo(handle, &A), 10);
+        let of_phone = Spelled.handle(UPLOADER, &A);
+        let of_kiosk = Spelled.handle(KIOSK, &A);
+        let answered = page(KIOSK.id, &of_room).expect("its lease");
+        assert_eq!(answered, Some(photo(&of_kiosk, &A)));
+        assert_eq!(ends(&store, KIOSK), Some(Some(1_110)), "given already");
+        assert_eq!(ledger.side.said_in(&envelope_of(&of_kiosk, &A)), [A]);
+
+        let nothing = r#"{"photo":{"handle":"","size":"0","sha256":""}}"#;
+        let of_no_session = page(KIOSK.id, "hand-written").expect("nothing to lease");
+        assert_eq!(of_no_session.as_deref(), Some(nothing));
+        let of_radio = page("radio", &of_room).expect("nothing to lease");
+        assert_eq!(of_radio.as_deref(), Some(nothing));
+
+        // The session's own grant is not written yet, so the blob ends with the two others.
+        let ends = [UPLOADER, KIOSK].map(|holder| GrantChange::EndAll { holder });
+        assert!(store.change_grants(&ends).expect("their ends"));
+        let collected = page(UPLOADER.id, &of_room).expect_err("nobody keeps it");
+        assert!(collected.to_string().contains("collected"), "{collected}");
+        assert_ne!(of_phone, of_kiosk);
+    }
+
+    /// D4: an envelope an earlier checkpoint held for a client is kept in the client's outbox with what
+    /// the client's grants still hold of it. Red if it is appended with a blob that may be gone, which
+    /// refuses it, and with it the load of its session.
+    #[test]
+    fn an_envelope_released_late_holds_what_its_client_still_has() {
+        let store = uploaded();
+        let side = side(&store);
+        let handle = Spelled.handle(KIOSK, &A);
+        let given = GrantChange::Lease {
+            address: &A,
+            holder: KIOSK,
+            handle: &handle,
+            until_ms: 40,
+            sealed: &[],
+        };
+        assert!(store.change_grants(&[given]).expect("a lease"));
+        let standing = |peer: &str, now: u64| {
+            side.standing(peer, &envelope_of(&handle, &A), now)
+                .expect("a read")
+        };
+        assert_eq!(standing(KIOSK.id, 39), [A]);
+        assert_eq!(standing(KIOSK.id, 40), Vec::<Address>::new());
+        assert_eq!(standing(UPLOADER.id, 0), Vec::<Address>::new());
     }
 }

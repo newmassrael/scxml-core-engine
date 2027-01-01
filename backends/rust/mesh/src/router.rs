@@ -498,8 +498,9 @@ pub struct StoreKeying {
 }
 
 /// Why a session refused an envelope a session of a machine bound over the store sent it
-/// ([`Router::refuse_stored`], docs/adr/0116, "Amendment of 2026-12-25"): the class of the
-/// refusal, which the sender's document reads as `status`, and the words, its `detail`.
+/// ([`Router::refuse_stored`], docs/adr/0116, "Amendment of 2026-12-25"), or a request it answers
+/// without its machine (`Router::refuse_request`): the class of the refusal, which the sender's
+/// document reads as `status`, and the words, its `detail`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StoredRefusal {
     pub status: RpcStatus,
@@ -2449,6 +2450,60 @@ impl Router {
         ))
     }
 
+    /// Answer the request `event` of `peer` whose wire `invoke_id` is `invoke`, which was taken in
+    /// and which the machine is not told of, with `why`: the reply its requester ends its invocation
+    /// with, `id` its own. It is the request's one answer, kept and sent as one the machine makes
+    /// ([`Self::send`]), so a repeat of the request is answered with it too. Nothing for a request
+    /// that no longer waits for an answer.
+    pub(crate) fn refuse_request(
+        &mut self,
+        peer: &str,
+        invoke: &[u8; 16],
+        event: &str,
+        why: &StoredRefusal,
+        id: [u8; 16],
+        now_ms: i64,
+    ) -> Result<Vec<Effect>, RouterError> {
+        let Some(bound) = self.peers.get_mut(peer) else {
+            return Err(RouterError::UnknownPeer(peer.to_string()));
+        };
+        if !self.inbound.awaits_answer(peer, invoke) {
+            return Ok(Vec::new());
+        }
+        let event = response_to(event);
+        let reply = Envelope {
+            id: (&id).into(),
+            source: within(self.machine.as_str())?,
+            instance: self.instance.as_deref().map(within).transpose()?,
+            event_type: within(event.as_str())?,
+            pattern: PatternKind::RpcReply,
+            datacontenttype: PayloadCodec::None,
+            invoke_id: Some(invoke.into()),
+            rpc_status: Some(why.status),
+            rpc_error_message: Some(within(why.reason.as_str())?),
+            ..Envelope::new()
+        };
+        let (bytes, sequence) = match write_envelope(bound, reply) {
+            Ok(written) => written,
+            Err(signal) => {
+                return Ok(alloc::vec![Effect::Raise {
+                    peer: Some(peer.to_string()),
+                    signal,
+                }])
+            }
+        };
+        self.inbound
+            .answered(peer, invoke, &bytes, self.persist.is_some());
+        Ok(hand_over(
+            self.persist.as_mut(),
+            peer,
+            bound,
+            by_the_router(bytes),
+            sequence,
+            now_ms,
+        ))
+    }
+
     /// Take `standing`, the store's latest answer for the member whose instance
     /// is `peer` (docs/adr/0113, D5 and D6): the completion records below its
     /// mark are dropped, since the instance has their answers. What the router
@@ -3421,6 +3476,14 @@ fn undelivered(peer_name: &str, peer: &Peer, envelope: &[u8], why: &str) -> Opti
             transport_error: Some(why.to_string()),
         },
     })
+}
+
+/// The name of the reply to the request `event`, by the event-name convention.
+pub(crate) fn response_to(event: &str) -> String {
+    match event.strip_prefix("service.request.") {
+        Some(suffix) => alloc::format!("service.response.{suffix}"),
+        None => event.to_string(),
+    }
 }
 
 /// Whether `bytes` are the envelope of a request (§mesh-9.5).

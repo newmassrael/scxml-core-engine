@@ -41,6 +41,7 @@ use alloc::vec::Vec;
 use sce_rust_metrics::PoolShed;
 use sce_rust_runtime::saved_state::{ReadPrincipal, ReadRefused, Reader};
 use sce_rust_runtime::Principal;
+use sce_rust_session_store::Failure;
 
 use super::slot::Full;
 use super::{
@@ -498,6 +499,14 @@ fn page_envelope(
     .encode_to_vec())
 }
 
+/// Why a page is not answered.
+enum Unread {
+    /// The machine reads none.
+    Refused(ReadRefused),
+    /// The store did not give who asked the blobs the page names.
+    Failed(Failure),
+}
+
 impl<F, T, E> Pool<F, T, E>
 where
     F: SessionFactory<T, E>,
@@ -606,6 +615,16 @@ where
             Ok(()) => machine.answer_read(&request.event, &reader, &asked.data),
             Err(refused) => Some(Err(refused)),
         };
+        // docs/adr/0153, D3: the page is read off the state in the session's own handles.
+        let read = read.map(|read| {
+            read.map_err(Unread::Refused).and_then(|page| {
+                let Some(blobs) = &session.blobs else {
+                    return Ok(page);
+                };
+                let renamed = blobs.page(peer, &response_to(&request.event), &page, now);
+                Ok(renamed.map_err(Unread::Failed)?.unwrap_or(page))
+            })
+        });
         let refusal = match read {
             Some(Ok(page)) => {
                 let id = lock(&self.environment).envelope_id();
@@ -621,13 +640,14 @@ where
                     }
                 }
             }
-            Some(Err(ReadRefused::Payload(refused))) => {
+            Some(Err(Unread::Refused(ReadRefused::Payload(refused)))) => {
                 Refusal::new(RpcStatus::InvalidArgument, refused.to_string())
             }
-            Some(Err(ReadRefused::NoViewer)) => no_viewer(),
-            Some(Err(ReadRefused::ViewersFull { .. })) => {
+            Some(Err(Unread::Refused(ReadRefused::NoViewer))) => no_viewer(),
+            Some(Err(Unread::Refused(ReadRefused::ViewersFull { .. }))) => {
                 Refusal::unavailable(VIEWERS_FULL.to_string())
             }
+            Some(Err(Unread::Failed(failure))) => self.store_failed(key, failure),
             // The deployment the machine was generated for lists the request nowhere, and the peer
             // table of the pool does: the two are of two builds.
             None => {
