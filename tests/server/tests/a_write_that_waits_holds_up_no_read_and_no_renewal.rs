@@ -85,6 +85,7 @@ fn hold(file: &str) -> ! {
         valid_ms: None,
         actor: None,
         read: &[],
+        blobs: &[],
     }];
     store
         .write(
