@@ -45,6 +45,7 @@ impl SessionMachine for Teller {
                         data,
                         valid_ms: None,
                         principal: event.principal.clone(),
+                        blobs: Vec::new(),
                     });
                 }
                 "close" => self.closed = true,
@@ -348,6 +349,7 @@ fn a_fact_said_for_a_person_is_written_as_said_for_them() {
         data: b"fact".to_vec(),
         valid_ms: None,
         principal: principal.map(Box::new),
+        blobs: Vec::new(),
     };
     let entries = [said(Some(alice)), said(None)].map(|entry| Said {
         entry,

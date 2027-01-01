@@ -506,6 +506,7 @@ impl SessionMachine for Clerk {
                 data,
                 valid_ms: None,
                 principal: event.principal.clone(),
+                blobs: Vec::new(),
             });
         }
         stepped

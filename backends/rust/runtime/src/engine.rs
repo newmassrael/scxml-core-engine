@@ -4807,6 +4807,14 @@ impl<P: StatePolicy> EngineState<P> {
         }
     }
 
+    /// The blobs `data`, of the event `event` as [`blobs_sent`](Self::blobs_sent)
+    /// answered it, names: what an entry of the journal whose data it is names
+    /// (docs/adr/0153, D3).
+    #[cfg(feature = "std")]
+    pub fn blobs_named(&self, event: &str, data: &str) -> Vec<crate::BlobInTransit> {
+        crate::saved_state::in_transit(P::BLOBS.events, event, data)
+    }
+
     /// §scxml-5.5 + 6.3.1: Stash the donedata payload evaluated on a
     /// top-level `<final>` so the invoking parent can lift it onto
     /// `done.invoke.<id>._event.data`.

@@ -59,6 +59,11 @@ pub struct JournalEntry<A = Option<Box<Principal>>> {
     /// nobody for a macrostep made for nobody, and for every entry of a machine
     /// whose document reads no person.
     pub principal: A,
+    /// The blobs its data names (docs/adr/0153, D3), in the order of the places it
+    /// names them at: what the host's write gives the entry a grant of. Empty where
+    /// the schema has no reference to one, and where the host opened no door
+    /// ([`BlobDoor`](crate::BlobDoor)).
+    pub blobs: Vec<crate::BlobInTransit>,
 }
 
 impl<A> JournalEntry<A> {
@@ -71,6 +76,7 @@ impl<A> JournalEntry<A> {
             data,
             valid_ms,
             principal: _,
+            blobs,
         } = self;
         JournalEntry {
             schema,
@@ -78,6 +84,7 @@ impl<A> JournalEntry<A> {
             data,
             valid_ms,
             principal,
+            blobs,
         }
     }
 }
@@ -92,6 +99,7 @@ impl<A: PrincipalSlot> JournalEntry<A> {
             data,
             valid_ms,
             principal,
+            blobs,
         } = self;
         JournalEntry {
             schema,
@@ -99,6 +107,7 @@ impl<A: PrincipalSlot> JournalEntry<A> {
             data,
             valid_ms,
             principal: principal.into_record(),
+            blobs,
         }
     }
 }
@@ -201,6 +210,9 @@ pub fn entry(
         valid_ms,
         // The engine writes who it was said for as it keeps the entry.
         principal: crate::event::NoPrincipal,
+        // The send names the blobs as it hands the entry to the engine, of a schema
+        // that has a reference to one.
+        blobs: Vec::new(),
     })
 }
 

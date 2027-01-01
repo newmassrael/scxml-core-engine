@@ -1003,6 +1003,11 @@ engine.arm_slot({{ dues.arm[due_name] }}, {{ action.delay_us }}_u64);
     )
     .map_err(|why| why.to_string())
     .and_then(|entry| {
+{% if action.event in blob_events %}
+        // docs/adr/0153, D3: the write that appends the entry gives it a grant of
+        // each blob its data names.
+        let entry = ::sce_rust_runtime::journal::JournalEntry { blobs: engine.blobs_named("{{ action.event | escape_rust }}", event_data), ..entry };
+{% endif %}
         engine
             .record_observation(_send_origin, _send_version, entry)
             .map_err(|why| why.to_string())
@@ -1011,6 +1016,11 @@ engine.arm_slot({{ dues.arm[due_name] }}, {{ action.delay_us }}_u64);
 {% else %}
     ) {
         Ok(entry) => {
+{% if action.event in blob_events %}
+            // docs/adr/0153, D3: the write that appends the entry gives it a grant
+            // of each blob its data names.
+            let entry = ::sce_rust_runtime::journal::JournalEntry { blobs: engine.blobs_named("{{ action.event | escape_rust }}", event_data), ..entry };
+{% endif %}
             engine.record_journal_entry(entry);
             engine.raise_with({{ machine_name }}Event::{{ action.event | to_event_variant }}, |meta| meta.set_event_data(event_data));
         }

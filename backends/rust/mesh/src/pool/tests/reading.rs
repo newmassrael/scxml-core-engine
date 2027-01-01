@@ -70,6 +70,7 @@ impl SessionMachine for Decider {
                     data: self.taken.to_string().into_bytes(),
                     valid_ms: None,
                     principal: None,
+                    blobs: Vec::new(),
                 });
             }
         }

@@ -84,6 +84,7 @@ impl SessionMachine for Puller {
                         data: record,
                         valid_ms: None,
                         principal: NoPrincipal,
+                        blobs: Vec::new(),
                     },
                 },
             });

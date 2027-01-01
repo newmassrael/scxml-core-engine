@@ -624,7 +624,7 @@ What building the order of work decided that the decisions above leave open, eac
    child's under the child's own id, by the child document's own places; what a waiting send carries under that send,
    named by its place in the list until step 5 gives a carrier its id. A reference with an empty handle names nothing
    and is passed over, as is data that is no JSON: nothing of either is held. The replies kept for repeats are the
-   host's and not the state's, so their data is asked of `blobs_of_event` by whoever keeps them.
+   host's and not the state's, so their data is asked of `BlobPaths::of_events` by whoever keeps them.
 4. **A table that holds a reference stays in the state.** ADR 0249 D1 keeps a map or a set by its rows, and a write
    carries the rows that moved: the list of a state's references would then need every row that did not. So such a
    variable is no table of D1, and is written whole beside the others; `tables: rows` on a machine that has no other is

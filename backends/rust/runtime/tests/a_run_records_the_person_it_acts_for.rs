@@ -235,6 +235,7 @@ impl StatePolicy for Teller {
             data: Vec::new(),
             valid_ms: None,
             principal: NoPrincipal,
+            blobs: Vec::new(),
         };
         if transition == S_SAY {
             engine.record_journal_entry(said("say"));

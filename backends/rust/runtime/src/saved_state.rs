@@ -60,9 +60,10 @@ mod json_object;
 mod tables;
 
 pub use blobs::{
-    blobs_of_event, blobs_reached, BlobHolder, BlobName, BlobPlace, BlobPlaces, ChildBlobPlaces,
+    blobs_reached, BlobHolder, BlobName, BlobPaths, BlobPlace, BlobPlaces, ChildBlobPlaces,
+    NamedBlob,
 };
-pub(crate) use blobs::{sent, taken};
+pub(crate) use blobs::{in_transit, sent, taken};
 pub use tables::{
     map_rows_read_into, map_rows_to_saved, set_rows_read_into, set_rows_to_saved, settled_places,
     table_of_rows, MovedRoom, SavedRow, SavedRows, SavedTable, TablePlaces,

@@ -74,6 +74,7 @@ impl SessionMachine for Board {
                         .unwrap_or_else(|refusal| panic!("a fact of its record: {refusal:?}")),
                     valid_ms: None,
                     principal: None,
+                    blobs: Vec::new(),
                 });
             }
             if asked.member("tell").is_some() {

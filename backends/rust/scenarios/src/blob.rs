@@ -16,7 +16,7 @@ use std::mem::MaybeUninit;
 use std::sync::{Arc, Mutex};
 
 use sce_rust_runtime::saved_state::{
-    blobs_of_event, blobs_reached, BlobHolder, BlobName, StateRefusal,
+    blobs_reached, BlobHolder, BlobName, BlobPaths, NamedBlob, StateRefusal,
 };
 use sce_rust_runtime::{BlobDoor, BlobInTransit, Engine, StatePolicy};
 use serde_json::{json, Value};
@@ -146,7 +146,7 @@ fn grant(handle: &str) -> Value {
 /// How a reference names its blob: by its handle, or in transit by the blob.
 fn named(name: BlobName<'_>) -> String {
     match name {
-        BlobName::Handle(handle) => handle.to_string(),
+        BlobName::Handle { handle, .. } => handle.to_string(),
         BlobName::InTransit(blob) => format!("{} bytes of {}", blob.size, blob.sha256),
     }
 }
@@ -155,7 +155,7 @@ fn named(name: BlobName<'_>) -> String {
 /// holds it, the session's id, and the place of a send it keeps waiting.
 fn reached(engine: &Engine<Shelf>) -> Vec<String> {
     let mut found = Vec::new();
-    blobs_reached::<Shelf>(&save(engine), &mut |holder, name| {
+    blobs_reached(Shelf::BLOBS, &save(engine), &mut |holder, name| {
         let name = named(name);
         found.push(match holder {
             BlobHolder::Session(session) => format!("{session}: {name}"),
@@ -253,16 +253,25 @@ pub fn a_child_lists_the_blob_it_holds_under_its_own_session() {
 /// The data of one event is listed alone, as of a reply a host keeps for a request
 /// that is repeated; data no machine takes, and an event of no schema, list none.
 pub fn the_data_of_an_event_lists_the_blobs_it_names() {
+    let events = BlobPaths::of_events(Shelf::BLOBS);
     let of = |event: &str, data: &str| {
         let mut found = Vec::new();
-        blobs_of_event::<Shelf>(event, data, &mut |name| found.push(named(name)));
+        events.each(event, data, &mut |name| found.push(named(name)));
         found
     };
     let shown = json!({ "cover": grant("blob:cover") }).to_string();
     assert_eq!(of("shelf.shown", &shown), ["blob:cover"]);
     assert!(of("shelf.shown", "no JSON").is_empty());
     assert!(of("shelf.hide", &shown).is_empty());
-    assert!(Shelf::BLOBS.any());
+    assert!(Shelf::BLOBS.any() && events.any());
+    // The same places say where a host writes a reference for another holder.
+    let passed = events.renamed("shelf.shown", &shown, &mut |name| {
+        assert_eq!(named(name), "blob:cover");
+        Some(NamedBlob::nothing())
+    });
+    assert!(of("shelf.shown", &passed.expect("one was renamed")).is_empty());
+    let kept = events.renamed("shelf.shown", &shown, &mut |_| None);
+    assert_eq!(kept, None);
 }
 
 /// What a host knows of the blobs its sessions hold: each grant by its session and
