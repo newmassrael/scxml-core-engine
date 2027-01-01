@@ -233,10 +233,15 @@ fn a_subscriber_reads_the_photo_a_value_names() {
     viewer.client.stop();
 }
 
-/// D6: an instance uploads a photo to the generated server, has an album publish it, and downloads it
-/// by the handle the album's subscribers are told; what it lets go of it is not handed again, and what
-/// its deployment does not take it is refused. Red if the server serves no blob route, makes the
-/// handles of its clients under another key than its pool's, or takes more than its document bounds.
+/// D6: an instance uploads a photo to the generated server, has an album publish it, lets go of it,
+/// and downloads it by the handle the album's subscribers are told; what it has let go of is refused
+/// to it, and what its deployment does not take is refused. Red if the server serves no blob route,
+/// makes the handles of its clients under another key than its pool's, goes on handing a released
+/// blob, gives a subscriber no lease of what it tells it, or takes more than its document bounds.
+///
+/// It lets go before it subscribes: a client that holds a value leases again, at each exchange,
+/// every blob the value names (docs/adr/0153, D4), so a release made while it holds the cover stands
+/// only until the next exchange.
 #[test]
 fn a_photo_is_uploaded_to_an_album_and_downloaded_from_its_cover() {
     let scratch = Scratch::new("photo-moved");
@@ -251,6 +256,25 @@ fn a_photo_is_uploaded_to_an_album_and_downloaded_from_its_cover() {
         .upload(&mut Cursor::new(b"from a phone"))
         .expect("the server takes the photo");
     viewer.shows(Some(&photo_of(&given)));
+    let refused = |asked: &str, outcome: Result<(), BlobFailure>| match outcome {
+        Err(BlobFailure::Refused {
+            status,
+            proved: true,
+            ..
+        }) => status,
+        other => panic!("{asked} was not refused by the server: {other:?}"),
+    };
+
+    viewer.blobs.release(&given.handle).expect("it lets go");
+    let gone = viewer.blobs.download(&given).fetch(&mut Vec::new());
+    assert_eq!(
+        refused("the download of a released blob", gone),
+        404,
+        "the client holds it no more"
+    );
+    photos.sweep(wall_ms());
+    assert_eq!(photos.count(), 1, "the album does");
+
     viewer.subscribes();
     let told = viewer.cover().expect("the cover has a photo");
     let shown = Reference {
@@ -262,19 +286,12 @@ fn a_photo_is_uploaded_to_an_album_and_downloaded_from_its_cover() {
     assert_eq!(downloaded, Ok(()));
     assert_eq!(bytes, b"from a phone");
 
-    viewer.blobs.release(&shown.handle).expect("it lets go");
-    let refused = |outcome: Result<(), BlobFailure>| match outcome {
-        Err(BlobFailure::Refused {
-            status,
-            proved: true,
-            ..
-        }) => status,
-        other => panic!("not refused by the server: {other:?}"),
-    };
-    let gone = viewer.blobs.download(&shown).fetch(&mut Vec::new());
-    assert_eq!(refused(gone), 404, "the client holds it no more");
-    assert_eq!(photos.count(), 1, "the album does");
     let large = viewer.blobs.upload(&mut Cursor::new([0; 1_001]));
-    assert_eq!(refused(large.map(|_| ())), 413, "past the document's bound");
+    let large = large.map(|_| ());
+    assert_eq!(
+        refused("the upload of 1001 bytes", large),
+        413,
+        "past the document's bound"
+    );
     viewer.client.stop();
 }
