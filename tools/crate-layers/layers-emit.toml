@@ -172,6 +172,7 @@ modules = [
     "generator",
     "page_surface",
     "statechart_analysis",
+    "suite_image_read",
     "tests",
     "unreachable_statements",
 ]

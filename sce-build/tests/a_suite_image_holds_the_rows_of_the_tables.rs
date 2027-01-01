@@ -73,6 +73,10 @@ fn image_of(found: &[(String, SCXMLModel)]) -> SuiteImage {
             generator: "g".repeat(64),
             documents: "d".repeat(64),
         },
+        types: Vec::new(),
+        configurations: Vec::new(),
+        test_cases: Vec::new(),
+        suite: None,
         components: found
             .iter()
             .map(|(name, model)| {
@@ -177,6 +181,112 @@ fn the_rows_of_an_image_are_the_rows_of_the_tables() {
             expected.sort_unstable();
             assert_eq!(listed, expected, "{name}");
         }
+    }
+}
+
+/// Every test suite under `dir` that is no refusal fixture.
+fn suites(dir: &Path, found: &mut Vec<PathBuf>) {
+    let mut entries: Vec<PathBuf> = std::fs::read_dir(dir)
+        .expect("fixtures")
+        .map(|entry| entry.expect("entry").path())
+        .collect();
+    entries.sort();
+    for path in entries {
+        if path.is_dir() {
+            suites(&path, found);
+            continue;
+        }
+        let name = path
+            .file_name()
+            .expect("name")
+            .to_string_lossy()
+            .into_owned();
+        if path
+            .extension()
+            .is_some_and(|extension| extension == "scxml")
+            && !name.starts_with("refused_")
+            && std::fs::read_to_string(&path)
+                .expect("fixture")
+                .contains("sce:kind=\"test-suite\"")
+        {
+            found.push(path);
+        }
+    }
+}
+
+fn provenance() -> Provenance {
+    Provenance {
+        generator: "g".repeat(64),
+        documents: "d".repeat(64),
+    }
+}
+
+fn compiled(path: &Path) -> Result<SuiteImage, String> {
+    sce_build::compile_suite_image(
+        path,
+        &[],
+        &sce_build::ForgeCompileOptions::default(),
+        provenance(),
+    )
+    .map_err(|error| format!("{error}"))
+}
+
+/// Every suite of the profile's fixtures that C++ generates is read into an
+/// image, which reads back as it was made and is the same bytes each time.
+#[test]
+fn every_suite_c_plus_plus_generates_has_an_image() {
+    let mut found = Vec::new();
+    suites(&profile_dir(), &mut found);
+    assert!(found.len() >= 5, "only {} suites were found", found.len());
+
+    let mut refusals = Vec::new();
+    let mut images = 0;
+    for path in &found {
+        let generated = sce_build::compile_forge_file(
+            path,
+            Language::Cpp,
+            &[],
+            &sce_build::ForgeCompileOptions::default(),
+        );
+        if generated.is_err() {
+            continue;
+        }
+        match compiled(path) {
+            Ok(image) => {
+                images += 1;
+                let bytes = image.to_bytes().expect("bytes");
+                let read = SuiteImage::from_bytes(&bytes)
+                    .unwrap_or_else(|error| panic!("{}: {error}", path.display()));
+                assert_eq!(read, image, "{}", path.display());
+                let again = compiled(path).expect("the image again");
+                assert_eq!(
+                    again.to_bytes().expect("bytes"),
+                    bytes,
+                    "{}",
+                    path.display()
+                );
+            }
+            Err(refusal) => refusals.push(format!("{}: {refusal}", path.display())),
+        }
+    }
+    assert!(refusals.is_empty(), "no image of:\n{}", refusals.join("\n"));
+    assert!(images >= 5, "only {images} images were made");
+}
+
+/// The tables of the job suite are the tables of its documents: its
+/// executions name its test cases, each of which names a configuration, whose
+/// component types name components of the image.
+#[test]
+fn the_tables_of_a_suite_are_the_tables_of_its_documents() {
+    let image = compiled(&profile_dir().join("job_suite.scxml")).expect("image");
+    let suite = image.suite.as_ref().expect("a suite");
+    assert_eq!(suite.name, "job_suite");
+    assert!(!suite.executes.is_empty());
+    for execute in &suite.executes {
+        let case = &image.test_cases[execute.test_case as usize];
+        let configuration = &image.configurations[case.configuration as usize];
+        let mtc = &configuration.component_types[configuration.mtc as usize];
+        assert!((mtc.component as usize) < image.components.len());
     }
 }
 

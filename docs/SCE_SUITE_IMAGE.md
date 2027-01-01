@@ -10,7 +10,9 @@ follows that registry. The producer and the only reader of this version is
 ## Layout
 
 Every integer is little-endian. A **str** is a `u32` number of the string table,
-counted from 0. A **list** is a `u32` count followed by that many entries.
+counted from 0. A **list** is a `u32` count followed by that many entries. An
+**optional** is a byte 0, or a byte 1 followed by the value. A **bool** is a byte
+0 or 1.
 
 | Part | Content |
 |---|---|
@@ -21,19 +23,47 @@ counted from 0. A **list** is a `u32` count followed by that many entries.
 
 The sections stand in ascending order of their kind, each starting where the one
 before ends, and no byte follows the last. A reader refuses a version, a flag, a
-section or an order it does not know.
+section or an order it does not know, and a number that names what is not there.
 
 | Kind | Section |
 |---|---|
 | 1 | string table: a list of strings, each a `u32` length in bytes and that much UTF-8; each distinct string once, in the order it is first used |
 | 2 | provenance: str the digest of the generator's source closure, str the digest of the suite's document closure |
-| 3 | components: a list of components |
+| 3 | types: a list of type descriptors |
+| 4 | components: a list of components |
+| 5 | configurations: a list of configurations |
+| 6 | test cases: a list of test cases |
+| 7 | suite: an optional suite |
+
+### A type descriptor
+
+A `u8` tag and its fields. A descriptor names another by its number in the list,
+which is below its own, so no walk of a type loops. Each distinct descriptor
+stands once. An integer type is a `u8` width (8, 16, 32 or 64) and a bool signed.
+
+| Tag | Type | Fields |
+|---|---|---|
+| 0 | bool | none |
+| 1 | integer | an integer type |
+| 2 | float | `u8` width, 32 or 64 |
+| 3 | text | `u32` most bytes of UTF-8 |
+| 4 | byte string | `u32` most bytes |
+| 5 | enum | str name, integer type, bool strict, list of (str variant, `i128` number) |
+| 6 | record | str name, list of (str field, `u32` type) |
+| 7 | union | str name, str tag key, `u32` tag enum, list of (str variant, `i128` number, optional `u32` record) |
+| 8 | optional | `u32` element |
+| 9 | list | `u32` element, `u32` most elements |
+
+A type of any other form is refused by name where the suite is read.
+
+A **value** is a `u8` tag and its content: 0 bool, 1 `i128` integer, 2 str text, 3
+a `u32` length and that many bytes, 4 str the name of an enum's variant.
 
 ### A component
 
 | Field | Form |
 |---|---|
-| name | str |
+| name | str, its machine's name |
 | events | list of str, in ascending order of the names; an event's id is its position plus 1, and 0 is the null event |
 | states | list of: str name, `u16` parent, `u16` last descendant, `u16` kind (top two bits) over the initial transition |
 | histories | list of: str name, `u16` parent (top bit: deep), `u16` default transition |
@@ -52,13 +82,39 @@ of the pool (next bit) or 0x7FFF for none. The rows come from
 it (docs/SCE_TEST_PROFILE.md section 12.3), the same function every backend's
 machine is printed from.
 
+### A configuration
+
+str name; `u32` the MTC's component type; list of (str PTC id, `u32` component
+type); list of component types, each a `u32` component of section 4, list of str
+ports, list of (str port, `u32` capacity) and list of str timers; list of
+connections, each two endpoints (str component, str port); list of mappings, each
+an endpoint and a str system port; list of str module parameters; list of system
+ports, each str id, list of input messages and list of output messages (str name
+in the test log, `u32` record type), optional `u32` bound of the octets message
+type in and out, and list of map parameters (str name, `u32` type, `u8` 0 with a
+str module parameter or 1 with a value).
+
+### A test case
+
+str name, optional str description, `u32` configuration of section 5.
+
+### A suite
+
+str name; optional str version; list of module parameters (str id, `u32` type,
+optional value, optional str description, bool secret); list of features (str
+name, list of str required); list of executions, each `u32` test case of section
+6, optional `i64` guard in microseconds, optional `u32` most rounds of one
+instant, and optional selection. A selection is a `u8` 0 and a `u32` feature, 1
+and a list of selections that all hold, or 2 and a list of which one holds
+(ADR 0057), 64 deep at most.
+
 ## What it does not hold yet
 
-The behaviour program, the matcher trees, the type descriptors, the codec
-programs and the tables of configurations, test cases and the suite are added by
-later revisions of docs/adr/0242. No build emits an image of a suite before it
-can emit all of it.
+The behaviour program, the matcher trees and the codec programs are added by later
+revisions of docs/adr/0242. `sce_build::compile_suite_image` reads a suite's
+closure into its tables and the structure of its components; no command writes an
+image and nothing runs one.
 
 ## Determinism
 
-The same components and the same provenance give the same bytes.
+The same documents and the same provenance give the same bytes.

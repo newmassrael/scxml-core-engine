@@ -178,6 +178,10 @@ pub mod w3c_registry;
 /// `generate-w3c` when `--output-dir` names a root of the caller's own.
 pub mod w3c_suite;
 
+// docs/adr/0242, D2 and D3: a suite's document closure read into its image.
+mod suite_image_read;
+pub use suite_image_read::compile_suite_image;
+
 /// How far from this crate's manifest a test finds the package's fixtures: the
 /// one rule each crate of the generator counts by.
 #[cfg(test)]
@@ -5433,13 +5437,13 @@ pub fn compile_forge_from_parsed(
     // which the scope of the document's types holds under the codec's alias
     // (`forge::generator::import_type_scope`). A codec whose value the view has
     // no form for is refused at its import.
-    let messages = forge::record_view::named_messages(parsed, base_dir, language)
-        .map_err(|(e, line)| Located::new(e, label.diagnostic_label, line, None))?;
-    for view in messages {
-        if let Some(ctx) = import_ctx.iter_mut().find(|ctx| ctx.alias == view.alias) {
-            ctx.record_type = Some(view.record);
-        }
-    }
+    attach_message_views(
+        parsed,
+        base_dir,
+        language,
+        &mut import_ctx,
+        label.diagnostic_label,
+    )?;
 
     // docs/adr/0100 §1.2: the codec each known arm holds where its body's tag
     // is the arm's own, imported beside the document's own imports. The
@@ -14308,6 +14312,91 @@ pub fn find_template_base() -> std::path::PathBuf {
 /// Delegates to `find_template_dir_for(Language::Rust)` for consistent behavior.
 pub fn find_template_dir() -> std::path::PathBuf {
     find_template_dir_for(generator::Language::Rust)
+}
+
+/// Give each codec message type of `parsed` its record view (docs/adr/0102,
+/// section 1.1), on the import that names it.
+fn attach_message_views(
+    parsed: &forge::model::ParsedForge,
+    base_dir: &Path,
+    language: generator::Language,
+    imports: &mut [forge::generator::ImportContext],
+    label: &str,
+) -> Result<(), forge::error::Located<forge::error::ForgeError>> {
+    let messages = forge::record_view::named_messages(parsed, base_dir, language)
+        .map_err(|(e, line)| forge::error::Located::new(e, label, line, None))?;
+    for view in messages {
+        if let Some(ctx) = imports.iter_mut().find(|ctx| ctx.alias == view.alias) {
+            ctx.record_type = Some(view.record);
+        }
+    }
+    Ok(())
+}
+
+/// The imports of `parsed` as generation for `language` resolves them: each
+/// read and held, and each codec message type given its record view.
+fn resolved_imports(
+    parsed: &forge::model::ParsedForge,
+    base_dir: &Path,
+    language: generator::Language,
+    options: &ForgeCompileOptions,
+    label: &str,
+) -> Result<Vec<forge::generator::ImportContext>, forge::error::Located<forge::error::ForgeError>> {
+    let mut imports = forge::generator::resolve_imports(&parsed.imports, &language, options)
+        .map_err(|e| forge::error::Located::in_file(e, label))?;
+    validate_and_enrich_imports(
+        &mut imports,
+        &parsed.imports,
+        base_dir,
+        &language,
+        options,
+        label,
+    )?;
+    attach_message_views(parsed, base_dir, language, &mut imports, label)?;
+    Ok(imports)
+}
+
+/// The machine of the test component at `path` as the lowering of the test
+/// profile leaves it for C++, generated first as `generate` generates it, so
+/// what that refuses is refused (docs/adr/0242, D2). `lowered` is left empty
+/// for a machine that is no test component.
+fn lower_statechart_component(
+    path: &Path,
+    options: &ForgeCompileOptions,
+    lowered: &mut Option<model::SCXMLModel>,
+) -> Result<(), CompileError> {
+    let language = generator::Language::Cpp;
+    let path_text = path.to_string_lossy();
+    let template_dir = locate_template_dir_for(language).map_err(|missing| {
+        forge::error::Located::in_file(
+            forge::error::ForgeError::from(forge::error::GenerateError::from(missing)),
+            path_text.as_ref(),
+        )
+    })?;
+    compile_scxml_lang_typed_mutated(
+        &path_text,
+        &template_dir,
+        language,
+        &StatechartRun {
+            driver_root: None,
+            section_class: None,
+            options: &generator::StatechartCodegenOptions::default(),
+            forge: Some(options),
+            features: None,
+            digest: RunDigest::Unavailable(FILE_ENTRY_POINTS),
+        },
+        |_| Ok(()),
+        |model, _| {
+            if model.test_component.is_some() {
+                *lowered = Some(
+                    test_component::snapshot::lower(model, language)
+                        .map_err(|e| locate_codegen_error(e, &path_text, model))?,
+                );
+            }
+            Ok(())
+        },
+    )?;
+    Ok(())
 }
 
 #[cfg(test)]

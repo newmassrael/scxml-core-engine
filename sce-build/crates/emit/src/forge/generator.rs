@@ -220,6 +220,8 @@ pub mod seam_verus;
 mod seam_world;
 
 mod source_notation;
+/// The tables of a suite image (docs/adr/0242, D3), made of `test_tables`' rows.
+pub(crate) mod suite_image;
 mod swift_codec;
 mod swift_test_tables;
 mod swift_test_template;
