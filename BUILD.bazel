@@ -115,6 +115,7 @@ filegroup(
         "tools/formal/install/verus.sh",
         "tools/formal/install_tool.sh",
         "tools/formal/toolchain.json",
+        "unicode/pin.toml",
     ] + glob(["stdlib/**"]),
     visibility = [
         "//sce-build:__pkg__",

@@ -115,6 +115,7 @@ on:
       - 'sce/include/test/**'
       - 'sce/include/wrappers/**'
       - 'sce/src/parsing/scxml_content_model.json'
+      - 'unicode/pin.toml'
       - 'backends/c/forge-runtime/include/**'
       - 'backends/rust/runtime/src/**'
       - 'backends/rust/view-reference/src/**'

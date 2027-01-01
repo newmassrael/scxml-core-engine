@@ -39,7 +39,7 @@
       "items": { "type": "string", "minLength": 1 }
     },
     "members": {
-      "description": "Every entry the digest folds, in the order it folds them: the documents, every file their generation reads (an import, a child started by its file, a fragment), each standard document they reach, and the entries the run's options fold beside them (`deploy.yaml`, `limits`, `platform-class`), each with the sha256 of its bytes. Two lines of one closure whose hashes differ differ in an entry here.",
+      "description": "Every entry the digest folds, in the order it folds them: the documents, every file their generation reads (an import, a child started by its file, a fragment), each standard document they reach, and the entries folded beside them: of the run's options `deploy.yaml`, `limits` and `platform-class`, and `unicode-pin` where a document among them is generated from the pinned Unicode and CLDR data, each with the sha256 of its bytes. Two lines of one closure whose hashes differ differ in an entry here.",
       "type": "array",
       "minItems": 1,
       "items": {
@@ -48,12 +48,12 @@
         "additionalProperties": false,
         "properties": {
           "key": {
-            "description": "The key the fold names the entry by: a file's path relative to the directory the closure is keyed from (`..` where it lies outside it), a standard document's `sce:std/...` name, or `deploy.yaml`, `limits` or `platform-class`.",
+            "description": "The key the fold names the entry by: a file's path relative to the directory the closure is keyed from (`..` where it lies outside it), a standard document's `sce:std/...` name, or `deploy.yaml`, `limits`, `platform-class` or `unicode-pin`.",
             "type": "string",
             "minLength": 1
           },
           "sha256": {
-            "description": "The sha256 of the entry's bytes, 64 lowercase hex characters: a file's raw bytes before any expansion, the canonical text of the limits, the name of the platform class.",
+            "description": "The sha256 of the entry's bytes, 64 lowercase hex characters: a file's raw bytes before any expansion, the canonical text of the limits, the name of the platform class, `unicode/pin.toml` of the generator's sources.",
             "type": "string",
             "pattern": "^[0-9a-f]{64}$"
           }

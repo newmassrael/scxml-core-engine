@@ -11,7 +11,9 @@
 #
 # A change of the pin is one change: the exact requirements, this file and Cargo.lock together,
 # judged by every test that reads the data. `the_unicode_pin_names_the_data_the_lock_holds`
-# (sce-build/tests) holds this file to the lock and to the requirements.
+# (sce-repository-tests/tests) holds this file to the lock and to the requirements. The file is an
+# input of every file generated from the data (docs/adr/0158, D6): its digest is in their source hash,
+# so a change of the pin regenerates them.
 
 [versions]
 icu4x = "2.2.0"

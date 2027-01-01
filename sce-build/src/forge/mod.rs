@@ -242,6 +242,8 @@ pub mod type_spelling;
 pub mod typed_invoke;
 pub mod types;
 pub mod union_check;
+// Which documents are generated from the pinned Unicode and CLDR data.
+mod unicode_data;
 // What the unit generated from a forge document is named, and what it declares.
 pub mod unit_names;
 pub mod unpseudo;

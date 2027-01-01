@@ -36,7 +36,8 @@ use std::path::{Path, PathBuf};
 /// modules and configurations of the connectors whose promises a binding or a
 /// keyed pool of a deployment names (`sce_gen_formal::formal::requires`), the mapping a
 /// simulation host's schedule is judged through (`sce_gen_formal::formal::schedules`),
-/// the default formatting style, and the pins of the tools the judges run with the
+/// the default formatting style, the pin of the Unicode and CLDR data a source hash covers
+/// (`crate::forge::unicode_data`), and the pins of the tools the judges run with the
 /// installer and the procedures that put each together
 /// (`sce_gen_formal::formal::toolchain`), which stand in `tools/formal` because a
 /// build machine keys an installed tool by the path of its procedure, and no crate's
@@ -140,6 +141,7 @@ pub const WITNESS_FILES: &[&str] = &[
     "tools/formal/install/verus.sh",
     "tools/formal/install_tool.sh",
     "tools/formal/toolchain.json",
+    "unicode/pin.toml",
 ];
 
 /// Directories walked recursively, relative to the workspace root. Every
@@ -311,8 +313,8 @@ impl Library {
     /// else does: the modules and the configurations of `docs/formal` a judge lays
     /// out for a checker, the pins, the installer and the procedures of
     /// `tools/formal`, and their own module `Iteration`. What the core compiles in
-    /// is the rest: the content model of the readers, and the runtimes' sources its
-    /// build script reads names off.
+    /// is the rest: the content model of the readers, the pin of the Unicode data, and
+    /// the runtimes' sources its build script reads names off.
     pub fn that_compiles_in(file: &str) -> Option<Library> {
         if let Some("Cargo.lock" | "Cargo.toml" | "build.rs") = file.rsplit('/').next() {
             None
@@ -671,12 +673,12 @@ pub fn hex_encode(bytes: &[u8; 32]) -> String {
 // this block is invisible to the `include!` in `build.rs` and may use the
 // crate's dev-dependencies freely.
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     /// Minimal workspace carrying every named member of the witness set and
     /// one file in each of its trees.
-    fn fake_workspace(dir: &Path) {
+    pub(crate) fn fake_workspace(dir: &Path) {
         for file in WITNESS_FILES {
             let path = dir.join(file);
             fs::create_dir_all(path.parent().unwrap()).unwrap();
@@ -1019,6 +1021,7 @@ mod tests {
             ("backends/rust/runtime/src/lib.rs", false),
             ("docs/formal/AppendixD.tla", false),
             ("tools/formal/toolchain.json", false),
+            ("unicode/pin.toml", true),
         ] {
             write(file, "// before\n");
             let before = digests();

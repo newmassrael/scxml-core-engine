@@ -96,6 +96,7 @@
               "sce/include/scripting/**",
               "sce/include/static/StaticExecutionEngine.h",
               "sce/src/parsing/scxml_content_model.json",
+              "unicode/pin.toml",
               "backends/kotlin/method-size/fixtures/**",
               "backends/kotlin/tests/fixtures/jvm_long_text/**",
               "backends/rust/browser-node/kit/machine/documents/**",

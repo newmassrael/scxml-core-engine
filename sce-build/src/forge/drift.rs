@@ -65,6 +65,7 @@
 //!   limits, each by its raw bytes (pre-XInclude). XInclude expansion is NOT
 //!   applied to the bytes hashed — raw on-disk bytes drive the hash.
 
+use crate::forge::unicode_data;
 use crate::generator_witness::{hash_btreemap, hex_encode, sha256_bytes};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
@@ -245,7 +246,11 @@ impl SourceSet {
                 .map(|(name, _)| name)
                 .filter(|name| name.starts_with(&prefix))
                 .map(PathBuf::from);
-            for (name, content) in crate::forge::stdlib::closure(seeds) {
+            let standard = crate::forge::stdlib::closure(seeds);
+            if standard.values().copied().any(unicode_data::is_read_by) {
+                fold_unicode_pin(&mut entries, unicode_data::PIN);
+            }
+            for (name, content) in standard {
                 entries.insert(PathBuf::from(name), sha256_bytes(content.as_bytes()));
             }
             fold_limits(&mut entries);
@@ -282,6 +287,7 @@ impl SourceSet {
         // naming the document itself was enough. The committed Mesh trees
         // under stdlib/mesh import nothing from the library by that name, yet
         // every document added anywhere in it re-stamped all three of them.
+        let mut reads_unicode = false;
         let seeds: Vec<PathBuf> = entries
             .keys()
             .filter(|rel| is_a_document(rel))
@@ -289,6 +295,7 @@ impl SourceSet {
                 let file = input_root.join(rel);
                 let base = file.parent().map(Path::to_path_buf).unwrap_or_default();
                 let content = fs::read_to_string(&file).unwrap_or_default();
+                reads_unicode |= unicode_data::is_read_by(&content);
                 crate::forge::stdlib::import_sources(&content)
                     .into_iter()
                     .map(move |src| crate::forge::stdlib::resolve(&base, &src))
@@ -297,7 +304,11 @@ impl SourceSet {
             })
             .collect();
         for (name, content) in crate::forge::stdlib::closure(seeds) {
+            reads_unicode |= unicode_data::is_read_by(content);
             entries.insert(PathBuf::from(name), sha256_bytes(content.as_bytes()));
+        }
+        if reads_unicode {
+            fold_unicode_pin(&mut entries, unicode_data::PIN);
         }
         fold_limits(&mut entries);
         let members = entries
@@ -415,12 +426,28 @@ const LIMITS_ENTRY: &str = "limits";
 /// ([`ClosureOptions::platform_class`]): not a file either.
 const PLATFORM_CLASS_ENTRY: &str = "platform-class";
 
-/// Is `rel` a document of the set, and not the `deploy.yaml` or the limits a build
-/// was given, which the digest folds in beside the documents?
+/// The canonical key the pin of the Unicode and CLDR data is folded in under, where
+/// a document of the set is generated from that data ([`unicode_data`]): the
+/// generator holds the file, so it is no path a build system watches either.
+const UNICODE_PIN_ENTRY: &str = "unicode-pin";
+
+/// Is `rel` a document of the set, and not the `deploy.yaml`, the limits, the
+/// platform class or the pin, which the digest folds in beside the documents?
 fn is_a_document(rel: &Path) -> bool {
     rel != Path::new("deploy.yaml")
         && rel != Path::new(LIMITS_ENTRY)
         && rel != Path::new(PLATFORM_CLASS_ENTRY)
+        && rel != Path::new(UNICODE_PIN_ENTRY)
+}
+
+/// Fold the pin `pin` into a set a document of which is generated from the data
+/// it names (docs/adr/0158, D6): a change of the data is a change of what such a
+/// document is generated from, and of nothing another document is.
+fn fold_unicode_pin(entries: &mut BTreeMap<PathBuf, [u8; 32]>, pin: &str) {
+    entries.insert(
+        PathBuf::from(UNICODE_PIN_ENTRY),
+        sha256_bytes(pin.as_bytes()),
+    );
 }
 
 /// Fold the limits this thread's generator runs under into the set, when it runs
@@ -474,7 +501,9 @@ pub const SET_FORM_SEED: &str = "./";
 /// The input closure behind a `source-hash` (ADR 0094): the documents a file
 /// is generated from (its seeds), every file their generation reads,
 /// transitively ([`crate::import_closure::reads`]), `deploy.yaml` when the run
-/// is given one, and the limits when the build moves any ([`fold_limits`]).
+/// is given one, the limits when the build moves any ([`fold_limits`]), and the
+/// pin of the Unicode data where a file of them is generated from it
+/// ([`fold_unicode_pin`]).
 ///
 /// Each member is an entry `(key, sha256 of its raw bytes)`, folded by the
 /// fold the directory set uses ([`SourceSet::digest`]). A standard document
@@ -510,6 +539,16 @@ impl InputClosure {
     /// that cannot be read is refused, never left out: a closure without the
     /// document it describes would be a digest of something else.
     pub fn of(seeds: &[&Path], options: ClosureOptions<'_>) -> Result<Self, DriftHashError> {
+        Self::of_pinned(seeds, options, unicode_data::PIN)
+    }
+
+    /// [`of`](Self::of) under the pin `pin` of the Unicode data, which is supplied
+    /// so that a test can move the one file a build has one of.
+    fn of_pinned(
+        seeds: &[&Path],
+        options: ClosureOptions<'_>,
+        pin: &str,
+    ) -> Result<Self, DriftHashError> {
         let walk = crate::import_closure::WalkOptions {
             include_dirs: options.include_dirs,
             input_root: options.input_root,
@@ -540,7 +579,7 @@ impl InputClosure {
             reader.fold_platform_class(options.platform_class);
             keys.sort();
             keys.dedup();
-            if let Some(closure) = reader.finish(keys) {
+            if let Some(closure) = reader.finish(keys, pin) {
                 return Ok(closure);
             }
         }
@@ -579,7 +618,8 @@ impl InputClosure {
                 let _ = reader.read(&member);
             }
             reader.fold_platform_class(options.platform_class);
-            if let Some(closure) = reader.finish(vec![SET_FORM_SEED.to_string()]) {
+            if let Some(closure) = reader.finish(vec![SET_FORM_SEED.to_string()], unicode_data::PIN)
+            {
                 return Ok(closure);
             }
         }
@@ -602,8 +642,8 @@ impl InputClosure {
     /// Every entry [`digest`](Self::digest) folds, in the order it folds
     /// them: the key the entry is named by and the sha256 of its bytes. A key
     /// is a file's path from the anchor, a standard document's library name,
-    /// or the canonical key `deploy.yaml`, the limits or the platform class
-    /// are folded under. What `sce-codegen source-hash` prints of the closure
+    /// or the canonical key `deploy.yaml`, the limits, the platform class or
+    /// the Unicode pin is folded under. What `sce-codegen source-hash` prints of the closure
     /// (docs/adr/0218), so a reader sees which entry moved a digest.
     pub fn members(&self) -> impl Iterator<Item = (&Path, &[u8; 32])> {
         self.entries
@@ -611,8 +651,8 @@ impl InputClosure {
             .map(|(key, digest)| (key.as_path(), digest))
     }
 
-    /// Whether a document contributed, and not only `deploy.yaml` or the
-    /// limits. A set form over a directory that holds no document has
+    /// Whether a document contributed, and not only an entry folded beside
+    /// the documents. A set form over a directory that holds no document has
     /// nothing to describe, and is refused by its caller.
     pub fn holds_a_document(&self) -> bool {
         self.entries.keys().any(|key| is_a_document(key.as_path()))
@@ -831,6 +871,8 @@ struct ClosureReader {
     /// The canonical path of every file already read.
     seen: BTreeSet<PathBuf>,
     witnesses: Vec<ReadWitness>,
+    /// Whether a file read is generated from the Unicode data.
+    reads_unicode: bool,
 }
 
 impl ClosureReader {
@@ -841,6 +883,7 @@ impl ClosureReader {
             paths: Vec::new(),
             seen: BTreeSet::new(),
             witnesses: Vec::new(),
+            reads_unicode: false,
         }
     }
 
@@ -851,6 +894,7 @@ impl ClosureReader {
         if crate::forge::stdlib::names_standard(path) {
             let content = crate::forge::stdlib::lookup(path)
                 .ok_or_else(|| std::io::Error::from(std::io::ErrorKind::NotFound))?;
+            self.reads_unicode |= unicode_data::is_read_by(content);
             let key = PathBuf::from(crate::forge::stdlib::identity(path));
             self.entries
                 .entry(key.clone())
@@ -872,6 +916,7 @@ impl ClosureReader {
             ReadWitness::observe(path)
         };
         let bytes = crate::confine::read(path)?;
+        self.reads_unicode |= unicode_data::is_read_by(&String::from_utf8_lossy(&bytes));
         self.entries.insert(key.clone(), sha256_bytes(&bytes));
         self.witnesses.extend(before);
         self.seen.insert(real.clone());
@@ -909,13 +954,16 @@ impl ClosureReader {
 
     /// The closure, when nothing it read moved while it was read; `None`
     /// when something did, for the caller to read it again.
-    fn finish(mut self, seeds: Vec<String>) -> Option<InputClosure> {
+    fn finish(mut self, seeds: Vec<String>, pin: &str) -> Option<InputClosure> {
         let settled = self
             .witnesses
             .iter()
             .all(|w| ReadWitness::observe(&w.path).as_ref() == Some(w));
         if !settled {
             return None;
+        }
+        if self.reads_unicode {
+            fold_unicode_pin(&mut self.entries, pin);
         }
         fold_limits(&mut self.entries);
         Some(InputClosure {
@@ -1790,6 +1838,78 @@ mod tests {
         );
         let set = SourceSet::collect(dir.path(), None).unwrap();
         assert_eq!(set.len(), 1);
+    }
+
+    /// The closure of a catalog holds the pin of the data its language's rules are
+    /// read from, and so does the closure of a document that only imports one; a
+    /// document of neither holds none (docs/adr/0158, D6). The key of the action
+    /// that generates them names the generator by the digest of what it is built
+    /// from ([`crate::generator_witness::digest_hex`], over
+    /// [`Scope::Generation`](crate::generator_witness::Scope::Generation)), the
+    /// pin file among it.
+    #[test]
+    fn a_catalog_units_source_hash_moves_with_the_unicode_pin() {
+        use crate::generator_witness::{digest_hex, tests::fake_workspace, Scope};
+        const SCXML: &str = r#"<scxml xmlns:sce="http://sce.dev/ext""#;
+        let dir = TempDir::new().unwrap();
+        let catalog = write_file(
+            dir.path(),
+            "shop_en.scxml",
+            format!(r#"{SCXML} sce:kind="message-catalog" xml:lang="en"/>"#).as_bytes(),
+        );
+        let importing = write_file(
+            dir.path(),
+            "shop_en_gb.scxml",
+            format!(
+                r#"{SCXML}><sce:import kind="message-catalog" src="shop_en.scxml" as="En"/></scxml>"#
+            )
+            .as_bytes(),
+        );
+        let machine = write_file(dir.path(), "machine.scxml", format!("{SCXML}/>").as_bytes());
+        let later = unicode_data::PIN.replace("48.2.0", "49.0.0");
+        assert_ne!(later, unicode_data::PIN);
+        for (document, moves) in [(&catalog, true), (&importing, true), (&machine, false)] {
+            let closure = |pin: &str| {
+                InputClosure::of_pinned(&[document.as_path()], ClosureOptions::default(), pin)
+                    .unwrap()
+            };
+            let now = closure(unicode_data::PIN);
+            assert_eq!(
+                now.digest() != closure(&later).digest(),
+                moves,
+                "{document:?}"
+            );
+            assert_eq!(
+                now.members()
+                    .any(|(key, _)| key == Path::new(UNICODE_PIN_ENTRY)),
+                moves,
+                "{document:?}"
+            );
+            assert!(!now
+                .contributing_paths()
+                .iter()
+                .any(|path| path.ends_with(UNICODE_PIN_ENTRY)));
+        }
+        // The set form, of a directory and of a part of the library.
+        for (root, reads) in [
+            (dir.path(), true),
+            (Path::new("sce:std/auth"), true),
+            (Path::new("sce:std/time"), false),
+        ] {
+            let set = SourceSet::collect(root, None).unwrap();
+            assert_eq!(
+                set.entries.contains_key(Path::new(UNICODE_PIN_ENTRY)),
+                reads,
+                "{root:?}"
+            );
+        }
+
+        let checkout = TempDir::new().unwrap();
+        fake_workspace(checkout.path());
+        let generator = || digest_hex(checkout.path(), Scope::Generation).unwrap();
+        let before = generator();
+        write_file(checkout.path(), "unicode/pin.toml", later.as_bytes());
+        assert_ne!(before, generator());
     }
 
     /// Coverage is keyed on file identity, so a sandbox link name resolves

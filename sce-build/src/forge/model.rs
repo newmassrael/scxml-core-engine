@@ -287,9 +287,9 @@ pub enum ForgeKind {
     /// The texts of one message set in one language — docs/adr/0158, D2: a
     /// message in MessageFormat 2 for each case of a union, or each variant of a
     /// closed enum, held to the grammar and to the arguments of its case when
-    /// the document is read. Read and checked on every backend; no backend
-    /// generates one yet, so generation refuses it by name
-    /// (`generate/unsupported-feature`).
+    /// the document is read. Read and checked on every backend; Rust generates
+    /// the catalogs of a deployment that states its languages, and every other
+    /// backend refuses one by name (`generate/unsupported-feature`).
     MessageCatalog,
 }
 

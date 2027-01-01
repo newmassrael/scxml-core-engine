@@ -12663,6 +12663,31 @@ impl BuiltIn {
     pub(crate) fn named(name: &str) -> Option<Self> {
         Self::ALL.into_iter().find(|built| built.name() == name)
     }
+
+    /// Whether the pinned Unicode data answers it, or is read to compile what it is called with.
+    fn reads_unicode(self) -> bool {
+        match self {
+            BuiltIn::Test(Test::Matches | Test::Search)
+            | BuiltIn::Form(
+                NormalForm::Nfc
+                | NormalForm::IsNfc
+                | NormalForm::Nfkc
+                | NormalForm::IsNfkc
+                | NormalForm::IsStabilized,
+            )
+            | BuiltIn::RegexpMade => true,
+            BuiltIn::Len | BuiltIn::Eq | BuiltIn::Round | BuiltIn::Floor | BuiltIn::Member => false,
+        }
+    }
+}
+
+/// The builtins whose callers are generated from the pinned Unicode data
+/// ([`crate::forge::unicode_data`]).
+pub(crate) fn unicode_vocabulary() -> impl Iterator<Item = &'static str> {
+    BuiltIn::ALL
+        .into_iter()
+        .filter(|built| built.reads_unicode())
+        .map(BuiltIn::name)
 }
 
 /// Every name the forge expression vocabulary provides without the document

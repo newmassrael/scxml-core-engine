@@ -298,6 +298,7 @@ modules = [
     "forge::turn_sample",
     "forge::type_ctx",
     "forge::typed_invoke",
+    "forge::unicode_data",
     "forge::union_check",
     "forge::validate",
     "forge::value_path",

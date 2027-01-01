@@ -97,6 +97,7 @@ on:
       - 'sce/include/scripting/**'
       - 'sce/include/static/StaticExecutionEngine.h'
       - 'sce/src/parsing/scxml_content_model.json'
+      - 'unicode/pin.toml'
       # The documents the trees are generated from, beside the standard library's:
       - 'backends/kotlin/method-size/fixtures/**'
       - 'backends/kotlin/tests/fixtures/jvm_long_text/**'

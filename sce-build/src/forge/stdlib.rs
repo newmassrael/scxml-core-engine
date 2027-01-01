@@ -125,7 +125,7 @@ pub fn documents() -> impl Iterator<Item = (String, &'static str)> {
 }
 
 /// The namespace SCE's own elements are in (`sce:import` among them).
-const SCE_NAMESPACE: &str = "http://sce.dev/ext";
+pub(crate) const SCE_NAMESPACE: &str = "http://sce.dev/ext";
 
 /// The namespace of the SCXML elements a document is written in (`<invoke>` among them).
 const SCXML_NAMESPACE: &str = "http://www.w3.org/2005/07/scxml";
