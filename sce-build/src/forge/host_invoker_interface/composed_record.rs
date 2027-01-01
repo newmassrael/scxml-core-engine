@@ -6,7 +6,7 @@
 //! page (docs/adr/0243, D2), where the change holds a JSON object of no schema,
 //! present or one that may be absent (docs/adr/0163, "Amendment (2026-12-25)",
 //! A1), and the record a host completes an `<invoke>` with, where it holds a
-//! decimal (docs/adr/0162, D9).
+//! decimal (docs/adr/0162, D9) or a reference to a blob (docs/adr/0153, D3).
 //!
 //! A record each of whose fields is one entry is written as every host-run
 //! record of a machine is ([`super::rust_record`], [`super::record_wire`]). One
@@ -14,7 +14,8 @@
 //! and writes the composed value by the walks every composed payload is written
 //! by ([`crate::forge::composed_lowering`]), so the canonical text of an object or
 //! of a decimal goes into the record as it stands and nothing here writes JSON of
-//! its own.
+//! its own. A reference to a blob is the runtime's own type on every machine
+//! ([`super::RUST_BLOB_REF`]), which writes its own JSON.
 
 use std::collections::BTreeMap;
 
@@ -60,6 +61,8 @@ pub(super) fn rust(
     let held = records
         .record(None, record)
         .unwrap_or_else(|why| panic!("{}", unspelled(alias, &why)));
+    let references = crate::forge::blob_ref::reference_fields(&model.imported_type_scope, record);
+    let is_reference = |id: &str| references.contains(&id);
     let members = spelled(composed::record_members(
         record, &records, &enums, &spelling,
     ))
@@ -67,14 +70,25 @@ pub(super) fn rust(
     .zip(&held.schema.fields)
     .map(|((id, composed_type), field)| match field.entry_field() {
         Ok(entry) => (id, super::rust_field_type(&entry, static_enums)),
+        Err(_) if is_reference(&id) => (id, super::RUST_BLOB_REF.to_string()),
         Err(_) => (id, composed_type),
     })
     .collect();
-    let writers = spelled(composed::field_writers(
+    let writers: Vec<(String, String)> = spelled(composed::field_writers(
         held,
         &records,
         &spelling,
         &composed::Held::place("self"),
-    ));
+    ))
+    .into_iter()
+    .map(|(id, written)| {
+        let written = if is_reference(&id) {
+            format!("self.{id}.wire()")
+        } else {
+            written
+        };
+        (id, written)
+    })
+    .collect();
     (members, spelling.write_record(&writers))
 }

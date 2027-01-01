@@ -168,25 +168,48 @@ pub struct TypedHostInvoke<'m> {
     pub field_suffix: &'m str,
     pub request: Option<&'m EntrySchema>,
     pub result: Option<&'m EntrySchema>,
-    /// The alias of the result record where it holds a decimal, which is no
-    /// entry (docs/adr/0162, D9): [`Self::result`] is `None` for it. Only the
-    /// lanes that serve a decimal write one, and every other refuses the machine
-    /// ([`crate::forge::standard_host::refuse_decimal_results`]).
-    pub decimal_result: Option<&'m str>,
+    /// Every field of the request by its id, in the document's order, with
+    /// whether it is a reference to a blob, which is no entry
+    /// (docs/adr/0153, D3) and no field of [`Self::request`]. Only the lanes that
+    /// hold a reference write one, and every other refuses the document
+    /// ([`crate::forge::blob_ref::refuse_unserved`]).
+    pub request_fields: Vec<(&'m str, bool)>,
+    /// The alias of the result record where it holds a decimal (docs/adr/0162,
+    /// D9) or a reference to a blob, neither an entry: [`Self::result`] is `None`
+    /// for it. Only the lanes that serve either write one, and every other refuses
+    /// the machine ([`crate::forge::standard_host::refuse_decimal_results`],
+    /// [`crate::forge::blob_ref::refuse_unserved`]).
+    pub composed_result: Option<&'m str>,
 }
 
 impl TypedHostInvoke<'_> {
     /// Whether the host completes the invocation with a record.
     fn has_result(&self) -> bool {
-        self.result.is_some() || self.decimal_result.is_some()
+        self.result.is_some() || self.composed_result.is_some()
     }
 }
 
+/// The records the host-run invokes of `model` name, by alias, each read one entry per
+/// field: [`SCXMLModel::entry_records`], and the fields of one entry of a request
+/// that holds a reference to a blob too.
+pub fn host_records(model: &SCXMLModel) -> BTreeMap<String, EntrySchema> {
+    let mut records = model.entry_records();
+    for info in host_invokes(model) {
+        if !records.contains_key(info.request_record()) {
+            records.extend(
+                crate::forge::typed_invoke::request_entries(&model.imported_records, info)
+                    .map(|entries| (info.request_record().to_string(), entries)),
+            );
+        }
+    }
+    records
+}
+
 /// The typed host-run invokes of `model`, in document order, each record read one
-/// entry per field from `records` ([`SCXMLModel::entry_records`]), but a result
-/// that holds a decimal, which is named: a host-run record that holds any other
-/// composition is refused where the invoke is judged
-/// ([`crate::forge::typed_invoke::validate`]).
+/// entry per field from `records` ([`host_records`]), but a result that holds a
+/// decimal or a reference to a blob, which is named, and the references of a
+/// request: a host-run record that holds any other composition is refused where the
+/// invoke is judged ([`crate::forge::typed_invoke::validate`]).
 pub fn typed_host_invokes<'m>(
     model: &'m SCXMLModel,
     records: &'m BTreeMap<String, EntrySchema>,
@@ -194,17 +217,30 @@ pub fn typed_host_invokes<'m>(
     host_invokes(model)
         .filter_map(|info| {
             let request = records.get(info.request_record());
-            let result = records.get(info.result_record());
+            let composed_result = crate::forge::typed_invoke::composed_result(model, info);
+            let result = match composed_result {
+                Some(_) => None,
+                None => records.get(info.result_record()),
+            };
+            let references = crate::forge::blob_ref::reference_fields(
+                &model.imported_type_scope,
+                info.request_record(),
+            );
+            let request_fields = model
+                .imported_records
+                .get(info.request_record())
+                .into_iter()
+                .flat_map(|schema| schema.fields.iter())
+                .map(|field| (field.id.as_str(), references.contains(&field.id.as_str())))
+                .collect();
             let typed = TypedHostInvoke {
                 invoke_type: &info.invoke_type,
                 invoke_id: &info.base.invoke_id,
                 field_suffix: &info.base.field_suffix,
                 request,
                 result,
-                decimal_result: result
-                    .is_none()
-                    .then(|| crate::forge::typed_invoke::decimal_result(model, info))
-                    .flatten(),
+                request_fields,
+                composed_result,
             };
             (typed.request.is_some() || typed.has_result()).then_some(typed)
         })
@@ -330,7 +366,7 @@ fn holds_an_enum(schema: &EntrySchema) -> bool {
 /// holds an enum field: the one whose host interface needs the machine's own
 /// enum types ([`render_rust`], [`render_cpp`]).
 pub fn requests_hold_an_enum(model: &SCXMLModel) -> bool {
-    let entry_records = model.entry_records();
+    let entry_records = host_records(model);
     typed_host_invokes(model, &entry_records)
         .iter()
         .any(|typed| typed.request.is_some_and(holds_an_enum))
@@ -368,15 +404,21 @@ pub fn request_checks(
     model: &SCXMLModel,
     spell: impl Fn(RequestFieldSpelling) -> String,
 ) -> BTreeMap<String, BTreeMap<String, String>> {
-    let entry_records = model.entry_records();
+    let entry_records = host_records(model);
     typed_host_invokes(model, &entry_records)
         .into_iter()
         .filter_map(|typed| {
             let request = typed.request?;
+            // A reference crosses as the JSON of its record, a text.
+            let references = typed.request_fields.iter().filter(|(_, held)| *held);
             let fields = request
                 .fields
                 .iter()
                 .map(|f| (f.id.clone(), spell(request_field_spelling(f))))
+                .chain(references.map(|(id, _)| {
+                    let text = RequestFieldSpelling::Scalar("String");
+                    ((*id).to_string(), spell(text))
+                }))
                 .collect();
             Some((typed.invoke_id.to_string(), fields))
         })
@@ -416,7 +458,7 @@ pub fn render_rust(
     no_std: bool,
     static_enums: &[StaticEnumType],
 ) -> String {
-    let entry_records = model.entry_records();
+    let entry_records = host_records(model);
     let typed = typed_host_invokes(model, &entry_records);
     if typed.is_empty() || no_std {
         return String::new();
@@ -425,6 +467,10 @@ pub fn render_rust(
     for invoke in &typed {
         for (record, what, role) in records_of(invoke) {
             if let Some(schema) = record {
+                let references: &[(&str, bool)] = match what {
+                    "Request" => &invoke.request_fields,
+                    _ => &[],
+                };
                 records.push_str(&rust_record(
                     &rust_record_type(machine_name, invoke.field_suffix, what),
                     &format!(
@@ -432,13 +478,15 @@ pub fn render_rust(
                         invoke.invoke_id
                     ),
                     schema,
+                    references,
                     static_enums,
                 ));
             }
         }
-        // A result that holds a decimal is no schema of entries, and is
-        // written by the walks of a composed payload (docs/adr/0162, D9).
-        if let Some(alias) = invoke.decimal_result {
+        // A result that holds a decimal or a reference to a blob is no schema of
+        // entries, and is written by the walks of a composed payload
+        // (docs/adr/0162, D9; docs/adr/0153, D3).
+        if let Some(alias) = invoke.composed_result {
             let name = rust_record_type(machine_name, invoke.field_suffix, "Result");
             let (members, written) =
                 composed_record::rust(model, machine_name, alias, alias, static_enums);
@@ -498,7 +546,7 @@ pub fn render_rust(
                 records.push_str(&wire_impl(&name, &carrier, &written));
                 continue;
             };
-            records.push_str(&rust_record(&name, &doc, schema, static_enums));
+            records.push_str(&rust_record(&name, &doc, schema, &[], static_enums));
             records.push_str(&record_wire(&name, &carrier, schema, static_enums));
         }
     }
@@ -547,18 +595,22 @@ fn cancel_{snake}(&mut self, token: u64);\n"
             ));
             let read_request = match invoke.request {
                 Some(schema) => {
-                    let fields: String = schema
-                        .fields
+                    let fields: String = invoke
+                        .request_fields
                         .iter()
-                        .map(|f| {
-                            let reader = if matches!(f.sce_type.present_type(), SceType::Bytes) {
+                        .map(|(id, reference)| {
+                            let bytes = |f: &EntryField| {
+                                f.id == *id && matches!(f.sce_type.present_type(), SceType::Bytes)
+                            };
+                            let reader = if *reference {
+                                "request_blob_field"
+                            } else if schema.fields.iter().any(bytes) {
                                 "request_bytes_field"
                             } else {
                                 "request_field"
                             };
                             format!(
-                                "                        {0}: ::sce_rust_runtime::{reader}(&request, \"{0}\"),\n",
-                                f.id
+                                "                        {id}: ::sce_rust_runtime::{reader}(&request, \"{id}\"),\n"
                             )
                         })
                         .collect();
@@ -689,13 +741,20 @@ pub(crate) fn rust_record_type(machine_name: &str, field_suffix: &str, what: &st
     )
 }
 
+/// The Rust type a host-run record holds a reference to a blob in: the runtime's own,
+/// which a host makes and reads apart from any machine.
+const RUST_BLOB_REF: &str = "::sce_rust_runtime::BlobRef";
+
 /// The Rust struct `name` of the record `schema`, documented by `doc`, whole lines
 /// each opened by `///`: each field by its id, an enum field held in the machine's own
-/// type for it (`static_enums`).
+/// type for it (`static_enums`). `fields` is the order of a record that holds a
+/// reference to a blob, and which are ([`TypedHostInvoke::request_fields`]); empty for
+/// one whose fields are the schema's.
 fn rust_record(
     name: &str,
     doc: &str,
     schema: &EntrySchema,
+    fields: &[(&str, bool)],
     static_enums: &[StaticEnumType],
 ) -> String {
     let derives = if holds_an_enum(schema) {
@@ -703,11 +762,14 @@ fn rust_record(
     } else {
         "Clone, Debug, Default, PartialEq"
     };
-    let members: Vec<(String, String)> = schema
+    let mut members: Vec<(String, String)> = schema
         .fields
         .iter()
         .map(|f| (f.id.clone(), rust_field_type(f, static_enums)))
         .collect();
+    for (at, (id, _)) in fields.iter().enumerate().filter(|(_, (_, held))| *held) {
+        members.insert(at, ((*id).to_string(), RUST_BLOB_REF.to_string()));
+    }
     rust_struct(name, doc, derives, &members)
 }
 
@@ -786,7 +848,7 @@ pub fn wire(&self) -> ::sce_rust_runtime::SceString {{\n        {written}\n    }
 /// fields, an invoker interface per declared `type`, and — because `Engine`
 /// is a foreign type — free functions for registration and completion.
 pub fn render_go(model: &SCXMLModel, machine_name: &str) -> String {
-    let entry_records = model.entry_records();
+    let entry_records = host_records(model);
     let typed = typed_host_invokes(model, &entry_records);
     if typed.is_empty() {
         return String::new();
@@ -969,7 +1031,7 @@ func Register{interface}(e {engine}, invoker {interface}{fallback_param}) {{\n\
 /// A request field is read back out of the text the start site wrote it as, with the
 /// runtime's `HostInvokeRequest.request…` reader of its type.
 pub fn render_swift(model: &SCXMLModel, machine_name: &str) -> String {
-    let entry_records = model.entry_records();
+    let entry_records = host_records(model);
     let typed = typed_host_invokes(model, &entry_records);
     if typed.is_empty() {
         return String::new();
@@ -1144,7 +1206,7 @@ pub fn python_request_checks(model: &SCXMLModel) -> BTreeMap<String, BTreeMap<St
 /// it (`dataclass`, `Protocol`, `_json`, `_request_field`,
 /// `_RequestFieldType`) are gated in its header on this being non-empty.
 pub fn render_python(model: &SCXMLModel) -> String {
-    let entry_records = model.entry_records();
+    let entry_records = host_records(model);
     let typed = typed_host_invokes(model, &entry_records);
     if typed.is_empty() {
         return String::new();
@@ -1358,7 +1420,7 @@ pub struct KotlinHostInvokerInterface {
 pub fn render_kotlin(model: &SCXMLModel, machine_name: &str) -> KotlinHostInvokerInterface {
     let mut defs = String::new();
     let mut members = String::new();
-    let entry_records = model.entry_records();
+    let entry_records = host_records(model);
     let typed = typed_host_invokes(model, &entry_records);
     if typed.is_empty() {
         return KotlinHostInvokerInterface { defs, members };
@@ -1600,7 +1662,7 @@ pub struct CppHostInvokerInterface {
 pub fn render_cpp(model: &SCXMLModel, static_enums: &[StaticEnumType]) -> CppHostInvokerInterface {
     let mut defs = String::new();
     let mut members = String::new();
-    let entry_records = model.entry_records();
+    let entry_records = host_records(model);
     let typed = typed_host_invokes(model, &entry_records);
     if typed.is_empty() {
         return CppHostInvokerInterface { defs, members };
@@ -1977,7 +2039,7 @@ pub fn render_c11(
     let mut source_includes: Vec<String> = Vec::new();
     let mut seam_results = String::new();
     let mut seam_result_includes: Vec<String> = Vec::new();
-    let entry_records = model.entry_records();
+    let entry_records = host_records(model);
     let typed = typed_host_invokes(model, &entry_records);
     if typed.is_empty() {
         return Ok(C11HostInvokerInterface {

@@ -7941,6 +7941,63 @@ impl<'a> Judge<'a> {
         ))
     }
 
+    /// A `<param>` of a host-run `<invoke>` whose field of the request is a reference
+    /// to a blob (docs/adr/0150, D2): a place of the machine that holds one, whose
+    /// blob is no larger than the field's may be (docs/adr/0153, D7). The host is
+    /// handed the blob in transit, so nothing else can stand for one: no text, and
+    /// no reference that may be absent, which a test proves present first.
+    fn reference_param_value(
+        &self,
+        ctx: &TypeCtx<'_>,
+        info: &crate::model::UnsupportedInvokeInfo,
+        param: &Param,
+        element: &str,
+        state: &str,
+    ) -> Result<(), Located<ForgeError>> {
+        use crate::forge::blob_ref::{is_reference, Narrowing};
+        use crate::forge::value_path::{scope_at, walk, Place, Step};
+        use crate::forge::value_type::ValueType;
+        let wire = WireParam::of_param(param);
+        let written = wire.written;
+        let held = self.whole_place(ctx, written).filter(|place| {
+            scope_at(&self.type_scope, &place.scope)
+                .is_some_and(|scope| is_reference(scope, &place.ty))
+        });
+        let request = Place::of(ValueType::Record {
+            alias: info.request_record().to_string(),
+        });
+        let field = walk(
+            Some(&self.type_scope),
+            &request,
+            &[Step::Field(&param.name)],
+        );
+        let why = match (held, field) {
+            (Some(from), Some(to)) => match Narrowing::of(&from, &to) {
+                None => {
+                    let construct = || format!("<param name=\"{}\"> of {element}", param.name);
+                    return self.carried_through_an_index(&wire, construct, state);
+                }
+                Some(narrowing) => narrowing.sentence(written.trim()),
+            },
+            _ => format!(
+                "the field is a reference to a blob (`record:BlobRef`), and `{}` is no place \
+                 of the machine that holds one: give a variable of that record, or a field of it \
+                 in a record variable; one that may be absent is assigned to such a variable \
+                 first, where a test proves it present",
+                written.trim()
+            ),
+        };
+        let at = wire.source_location;
+        Err(self.rule_at(
+            format!("<param name=\"{}\"> of {element}", param.name),
+            &why,
+            at.and_then(|l| l.line),
+            at.and_then(|l| l.col),
+            state,
+            written,
+        ))
+    }
+
     /// A send over a link (`<send type="sce:link">`, docs/adr/0111, D3): the
     /// value of each `<param>`, held to the field of the value its row encodes
     /// that it names, as a field of a typed request is held
@@ -10137,14 +10194,21 @@ impl<'a> Judge<'a> {
             // CBOR (docs/adr/0109, D9). A secret of the request is judged first
             // by where it is read from (docs/adr/0193, D6): a value that may not
             // reach the host at all is refused before its type is.
-            if let Some(request) = self.schemas.get(info.request_record()) {
+            let request = crate::forge::typed_invoke::request_entries(self.lift_schemas, info);
+            if let Some(request) = &request {
                 for param in &base.params {
                     self.secret_request_field(ctx, info, param, request)?;
                 }
             }
+            let references =
+                crate::forge::blob_ref::reference_fields(&self.type_scope, info.request_record());
             for param in &base.params {
                 if let Some(named) = record_param_of(info, param) {
                     self.record_param_value(ctx, param, &named, &element, state)?;
+                    continue;
+                }
+                if references.contains(&param.name.as_str()) {
+                    self.reference_param_value(ctx, info, param, &element, state)?;
                     continue;
                 }
                 // A parameter the site of a call of a seam hands the operation
@@ -10169,7 +10233,7 @@ impl<'a> Judge<'a> {
                 let pair = WireParam::of_namelist_name(name, None, at);
                 self.wire_param(ctx, &pair, &element, Carrier::Text, state)?;
             }
-            if let Some(request) = self.schemas.get(info.request_record()) {
+            if let Some(request) = &request {
                 let text_for_bytes =
                     if info.invoke_type == crate::forge::seam_call::SEAM_INVOKE_TYPE {
                         TextForBytes::Refused

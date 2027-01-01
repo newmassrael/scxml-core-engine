@@ -20,6 +20,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use crate::forge::blob_ref::reference_fields;
 use crate::forge::error::{ForgeError, GenerateError, Located, SourceLocation, ValidationError};
 use crate::forge::model::{EntrySchema, EventSchemaModel, SceType};
 use crate::host_processor_analyzer::HOST_INVOKE_DEADLINE_PARAM;
@@ -30,8 +31,10 @@ use crate::model::{Datamodel, Invoke, SCXMLModel, UnsupportedInvokeInfo};
 ///
 /// A host-run record crosses as one entry per field, so a schema whose field is
 /// a list, a record or an optional over either is refused by name where the
-/// invoke names it (docs/adr/0086, section 7.3). A result may hold a decimal
-/// too, which crosses as one text (docs/adr/0162, D9); a request holds none.
+/// invoke names it (docs/adr/0086, section 7.3). A field of either record may be
+/// a reference to a blob, `record:BlobRef`, which crosses as its JSON and names
+/// its blob in transit (docs/adr/0153, D3). A result may hold a decimal too,
+/// which crosses as one text (docs/adr/0162, D9); a request holds none.
 pub fn validate(
     model: &SCXMLModel,
     imported_records: &BTreeMap<String, EventSchemaModel>,
@@ -71,10 +74,12 @@ pub fn validate(
                      <sce:import kind=\"event-schema\" as=\"{alias}\" src=\"…\"/>"
                 )));
             };
+            let references = reference_fields(&model.imported_type_scope, alias);
             if let Some(composed) = whole
                 .fields
                 .iter()
                 .filter(|field| field.sce_type.present_decimal().is_none())
+                .filter(|field| !references.contains(&field.id.as_str()))
                 .find_map(|field| field.entry_field().err())
             {
                 return Err(Located::new(
@@ -116,7 +121,8 @@ pub fn validate(
                     )));
                 }
             }
-            // The fields of one entry: every field but the decimals judged above.
+            // The fields of one entry: every field but the decimals judged above
+            // and the references.
             let schema = whole.given_fields();
             // A schema with no field names an event that carries no data,
             // and no backend emits a payload struct for it: a request or a
@@ -187,30 +193,62 @@ pub fn validate(
                 }
             }
         }
-        // A request's schema was taken one entry per field above.
-        if let Some(Ok(schema)) = imported_records
-            .get(&info.request_schema)
-            .map(|schema| schema.entry_schema())
-        {
-            check_request(info, &schema, model.datamodel, diag_label)?;
+        // A request's schema was taken above, one entry per field but the
+        // references. The request of a call of a seam is the record the build
+        // derives, whose `<param>`s are judged where it is derived.
+        let named = request_entries(imported_records, info).filter(|_| info.seam_call.is_none());
+        if let Some(schema) = named {
+            let references = reference_fields(&model.imported_type_scope, &info.request_schema);
+            check_request(info, &schema, &references, model.datamodel, diag_label)?;
         }
     }
     Ok(())
 }
 
+/// The fields of one entry of the record `sce:request` of `info` names, in
+/// `imported_records`: all of them but its references to a blob
+/// ([`reference_fields`]), the one composed value [`validate`] admits in a
+/// request. `None` for an invoke that names none.
+pub fn request_entries(
+    imported_records: &BTreeMap<String, EventSchemaModel>,
+    info: &UnsupportedInvokeInfo,
+) -> Option<EntrySchema> {
+    Some(imported_records.get(info.request_record())?.given_fields())
+}
+
+/// The fields of one entry of each record of a host-run `<invoke>` of `model` that
+/// holds a composed value too, which [`SCXMLModel::entry_records`] leaves out: a
+/// request or a result whose field is a reference to a blob, a result whose field
+/// is a decimal.
+pub fn composed_records_entries(model: &SCXMLModel) -> Vec<EntrySchema> {
+    let named: BTreeSet<&str> = crate::forge::standard_host::host_invokes(model)
+        .filter(|info| info.seam_call.is_none())
+        .flat_map(|info| [&info.request_schema, &info.result_schema])
+        .map(String::as_str)
+        .collect();
+    named
+        .into_iter()
+        .filter_map(|alias| model.imported_records.get(alias))
+        .filter(|schema| schema.entry_schema().is_err())
+        .map(EventSchemaModel::given_fields)
+        .collect()
+}
+
 /// The alias of the record `info` completes with, where `sce:result` names it
-/// and it holds a decimal: the one composed value [`validate`] admits in a
-/// result. `None` for a call of a seam, whose completion the build derives.
-pub fn decimal_result<'m>(model: &SCXMLModel, info: &'m UnsupportedInvokeInfo) -> Option<&'m str> {
+/// and it holds a composed value [`validate`] admits in a result: a decimal, or a
+/// reference to a blob. `None` for a call of a seam, whose completion the build
+/// derives.
+pub fn composed_result<'m>(model: &SCXMLModel, info: &'m UnsupportedInvokeInfo) -> Option<&'m str> {
     if info.seam_call.is_some() {
         return None;
     }
     let schema = model.imported_records.get(&info.result_schema)?;
-    schema
+    (schema
         .fields
         .iter()
         .any(|field| field.sce_type.present_decimal().is_some())
-        .then_some(info.result_schema.as_str())
+        || !reference_fields(&model.imported_type_scope, &info.result_schema).is_empty())
+    .then_some(info.result_schema.as_str())
 }
 
 /// The first field of the result of `info` that holds a decimal, with its type.
@@ -218,7 +256,7 @@ pub fn first_decimal_of_result(
     model: &SCXMLModel,
     info: &UnsupportedInvokeInfo,
 ) -> Option<(String, crate::forge::value_type::DecimalType)> {
-    let schema = model.imported_records.get(decimal_result(model, info)?)?;
+    let schema = model.imported_records.get(composed_result(model, info)?)?;
     schema
         .fields
         .iter()
@@ -287,11 +325,14 @@ pub fn is_completion_binding(event: &str) -> bool {
     event.starts_with(DONE_INVOKE_PREFIX)
 }
 
-/// The invoke's `<param>`s against the fields of `schema`, one each, under
-/// the data model `datamodel` the document declares.
+/// The invoke's `<param>`s against the fields of its request, one each, under the
+/// data model `datamodel` the document declares: `schema`, those of one entry, and
+/// `references`, those that are a reference to a blob. One of `references` no
+/// `<param>` supplies names nothing, which the record spells as an empty handle.
 fn check_request(
     info: &UnsupportedInvokeInfo,
     schema: &EntrySchema,
+    references: &[&str],
     datamodel: Datamodel,
     diag_label: &str,
 ) -> Result<(), Located<ForgeError>> {
@@ -327,7 +368,12 @@ fn check_request(
             ));
         }
     }
-    let fields: BTreeSet<&str> = schema.fields.iter().map(|f| f.id.as_str()).collect();
+    let fields: BTreeSet<&str> = schema
+        .fields
+        .iter()
+        .map(|f| f.id.as_str())
+        .chain(references.iter().copied())
+        .collect();
     // A field the build writes (the answer schema of a model's generation,
     // docs/adr/0087, section 4.1) is supplied by the build, never by a
     // `<param>`: the schema the model is asked for is then the one the machine
@@ -383,12 +429,16 @@ fn check_request(
         // site checks evaluated values and passes a literal through as
         // written, which is only sound for a field that holds text.
         if param.is_static_literal {
-            let field = schema
-                .fields
-                .iter()
-                .find(|f| f.id == param.name)
-                .expect("the field set was built from these fields");
-            if let Some(detail) = literal_misfit(&param.static_value, field, datamodel) {
+            let entry = schema.fields.iter().find(|f| f.id == param.name);
+            let misfit = match entry {
+                Some(field) => literal_misfit(&param.static_value, field, datamodel),
+                None => Some(format!(
+                    "is a text literal, and '{}' is a reference to a blob: a place of the machine \
+                     that holds one (docs/adr/0153, D1)",
+                    param.name
+                )),
+            };
+            if let Some(detail) = misfit {
                 return Err(refuse(
                     &param.source_location,
                     format!("<param name=\"{}\"> {detail}", param.name),
@@ -397,6 +447,7 @@ fn check_request(
             }
         }
     }
+    supplied.extend(references);
     let missing: Vec<&str> = fields.difference(&supplied).copied().collect();
     if !missing.is_empty() {
         return Err(refuse(

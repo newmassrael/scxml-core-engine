@@ -24,4 +24,6 @@ checks! {
     a_waiting_send_names_the_blob_and_no_handle,
     a_reference_of_no_grant_is_not_sent,
     a_delivery_names_no_blob_its_session_was_not_given,
+    a_host_is_asked_with_a_blob_in_transit_and_answers_with_one,
+    a_host_is_not_asked_with_a_blob_the_session_does_not_hold,
 }

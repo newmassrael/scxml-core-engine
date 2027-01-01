@@ -1,0 +1,63 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  datamodel="sce-static" (docs/adr/0153, D3; docs/adr/0150, D2): a machine whose
+  host is asked with a reference to a blob and answers with one.
+
+  `photo.put` gives it a photo, and `print.start` asks the host to print it: the
+  request names the blob in transit, so what the host is handed says which blob it
+  is and no handle of the session's. Its other photo, `back`, has no <param> and
+  names nothing. The host completes the invocation `print` with a reference to
+  what it made, which the machine keeps under a handle of its own; `errors`
+  counts what was refused, a photo the session holds no grant of among it.
+
+  A machine of the Rust lane alone, the lane that serves a reference to a blob:
+  tools/codegen/trees/rust-static-datamodel.toml generates it for a host that
+  runs `x-sce-host`, and backends/rust/scenarios/tests/blob.rs drives it.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" initial="idle" datamodel="sce-static" name="blob_print">
+  <sce:import kind="event-schema" src="sce:std/host/blob_ref.scxml" as="Photo"/>
+  <sce:import kind="event-schema" src="blob_print_put.scxml" as="Put"/>
+  <sce:import kind="event-schema" src="blob_print_asked.scxml" as="Asked"/>
+  <sce:import kind="event-schema" src="blob_print_answered.scxml" as="Answered"/>
+  <datamodel>
+    <data id="photo" sce:type="record:Photo" sce:max-size="photo_bytes=1000">
+      <sce:set name="handle" expr="''"/>
+      <sce:set name="size" expr="0"/>
+      <sce:set name="sha256" expr="''"/>
+      <sce:set name="media_type" expr="''"/>
+      <sce:set name="name" expr="''"/>
+    </data>
+    <data id="print" sce:type="record:Photo" sce:max-size="print_bytes=100">
+      <sce:set name="handle" expr="''"/>
+      <sce:set name="size" expr="0"/>
+      <sce:set name="sha256" expr="''"/>
+      <sce:set name="media_type" expr="''"/>
+      <sce:set name="name" expr="''"/>
+    </data>
+    <data id="pages" sce:type="uint32" expr="0"/>
+    <data id="errors" sce:type="uint32" expr="0"/>
+  </datamodel>
+  <state id="idle">
+    <transition event="photo.put" type="internal">
+      <assign location="photo" expr="_event.data.photo"/>
+    </transition>
+    <transition event="print.start" target="printing"/>
+  </state>
+  <state id="printing">
+    <invoke type="x-sce-host" id="print" sce:request="Asked" sce:result="Answered">
+      <param name="title" expr="'the sea'"/>
+      <param name="photo" expr="photo"/>
+      <param name="copies" expr="2"/>
+    </invoke>
+    <transition event="done.invoke.print" target="idle">
+      <assign location="print" expr="_event.data.print"/>
+      <assign location="pages" expr="_event.data.pages"/>
+    </transition>
+    <transition event="error.execution" target="idle">
+      <assign location="errors" expr="saturatingAdd(errors, 1)"/>
+    </transition>
+  </state>
+</scxml>

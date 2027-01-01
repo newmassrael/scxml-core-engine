@@ -669,7 +669,7 @@ pub mod transition_observer;
 /// root because every generated host interface that states a duty spells it.
 pub use action_realization::ActionRealization;
 #[cfg(feature = "std")]
-pub use blob_door::{BlobDoor, BlobInTransit, SessionBlobs};
+pub use blob_door::{BlobDoor, BlobInTransit, BlobRef, SessionBlobs};
 pub use clock::SceClock;
 /// docs/adr/0168, stage 2, step 5: what the run of a compiled machine whose
 /// document invokes keeps of its invocations. `std` only, as `<invoke>` is.
@@ -733,13 +733,14 @@ pub use helpers::tables::{
 };
 #[cfg(feature = "std")]
 pub use host_processor::{
-    is_reserved_type, mesh_event_metadata, parse_host_invoke_deadline_ms, request_bytes_field,
-    request_field, request_field_wire, request_text_field, AnswerSchema, ChildMeshRouter,
-    ChildMeshRouters, HostInvokeCancel, HostInvokeEndRefusal, HostInvokeEnding, HostInvokeEvent,
-    HostInvokeRequest, HostInvokeResponse, HostSendRequest, HostSendResponse, MeshCall,
-    RequestFieldType, RevokedPerson, SeamBreach, TreeInvokers, HOST_INVOKE_DEADLINE_PARAM,
-    MESH_ORIGIN_SCHEME, MESH_PROCESSOR_TYPE, MESH_RPC_INVOKE_TYPE, RESERVED_TYPE_PREFIX,
-    REVOCATION_PROCESSOR_TYPE, SEAM_CONTRACT_EVENT, SEAM_INVOKE_TYPE, SEAM_TIMEOUT_EVENT,
+    is_reserved_type, mesh_event_metadata, parse_host_invoke_deadline_ms, request_blob_field,
+    request_bytes_field, request_field, request_field_wire, request_text_field, AnswerSchema,
+    ChildMeshRouter, ChildMeshRouters, HostInvokeCancel, HostInvokeEndRefusal, HostInvokeEnding,
+    HostInvokeEvent, HostInvokeRequest, HostInvokeResponse, HostSendRequest, HostSendResponse,
+    MeshCall, RequestFieldType, RevokedPerson, SeamBreach, TreeInvokers,
+    HOST_INVOKE_DEADLINE_PARAM, MESH_ORIGIN_SCHEME, MESH_PROCESSOR_TYPE, MESH_RPC_INVOKE_TYPE,
+    RESERVED_TYPE_PREFIX, REVOCATION_PROCESSOR_TYPE, SEAM_CONTRACT_EVENT, SEAM_INVOKE_TYPE,
+    SEAM_TIMEOUT_EVENT,
 };
 #[cfg(feature = "http-send")]
 pub use http::{HttpSendFailure, HttpSendOutcome, HttpSendRequest, HttpSendResponse};

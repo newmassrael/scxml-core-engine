@@ -1462,6 +1462,27 @@ pub fn request_bytes_field<const CAP: usize, S: crate::ListStorage>(
     })
 }
 
+/// A field of a typed request that is a reference to a blob, read back from the JSON of
+/// its record: in transit, where the host opened a door
+/// ([`HostInvokeRequest::blobs`]). One the document gives no `<param>` names nothing.
+///
+/// # Panics
+///
+/// As [`request_field`], for the same reason.
+pub fn request_blob_field(request: &HostInvokeRequest, name: &str) -> crate::BlobRef {
+    if !request.params.contains_key(name) {
+        return crate::BlobRef::default();
+    }
+    let text = request_field_text(request, name);
+    crate::BlobRef::read(text).unwrap_or_else(|| {
+        panic!(
+            "typed request '{}' carries '{name}' as '{text}', which is no reference to a blob, \
+             though the start site wrote it",
+            request.invoke_id
+        )
+    })
+}
+
 /// A text field of a typed request, read into the bounded text of `CAP` bytes
 /// a call of a seam passes it in (docs/adr/0170, the amendment for a call that
 /// carries a byte string and a text).

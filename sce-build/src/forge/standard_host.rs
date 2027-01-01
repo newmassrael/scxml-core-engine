@@ -795,7 +795,7 @@ pub fn refuse_enum_request_fields(model: &SCXMLModel, lane: HostLane) -> Result<
     if ENUM_REQUEST_FIELD_LANES.contains(&lane) {
         return Ok(());
     }
-    let records = model.entry_records();
+    let records = model.given_records();
     // The request of a call of a seam is the build's own record of the
     // operation's parameters, which no host reads: the machine makes the call
     // itself, on a lane that calls a seam, and a lane that calls none refuses
@@ -881,7 +881,7 @@ pub fn refuse_decimal_results(model: &SCXMLModel, lane: HostLane) -> Result<(), 
 /// the library's records, which name both. Asked where [`refuse_unserved`] is,
 /// and after it, since a lane that serves no signing has no bound to judge.
 pub fn refuse_broken_bound_relations(model: &SCXMLModel) -> Result<(), GenerateError> {
-    let records = model.entry_records();
+    let records = model.given_records();
     for info in host_invokes(model) {
         for relation in BOUND_RELATIONS {
             let Some(invoke_type) = relation

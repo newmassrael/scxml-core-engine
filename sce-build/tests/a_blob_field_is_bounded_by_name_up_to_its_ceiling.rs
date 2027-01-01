@@ -444,3 +444,66 @@ fn a_page_says_the_bound_of_a_variable() {
     let read = unpseudo::parse(&page).expect("the page reads");
     assert_eq!(pseudo::render(&read).expect("the page again"), page);
 }
+
+/// A reference a host is asked with is a place of the machine that holds one, whose
+/// blob is no larger than the field's may be; one the document gives no `<param>`
+/// names nothing. No text stands for one, and a list of them has no place in a
+/// record of a host. Red if the record's references are judged as its entries are.
+#[test]
+fn a_host_is_asked_with_a_reference_the_machine_holds() {
+    let print = fixture("blob_print.scxml");
+    let [put, asked, answered] =
+        ["put", "asked", "answered"].map(|name| fixture(&format!("blob_print_{name}.scxml")));
+    let with = |asked: &str, doc: &str, lane: &str| {
+        let siblings = [
+            ("blob_print_put.scxml", put.as_str()),
+            ("blob_print_asked.scxml", asked),
+            ("blob_print_answered.scxml", answered.as_str()),
+        ];
+        let args = ["check", "-l", lane, "--host-invoker", "x-sce-host"];
+        run(&args, doc, &siblings)
+    };
+    let (ok, wrote) = with(&asked, &print, "rust");
+    assert!(ok, "{wrote}");
+    let (ok, wrote) = with(&asked, &print, "cpp");
+    assert!(!ok && wrote.contains("blob_ref.scxml"), "{wrote}");
+
+    let param = r#"<param name="photo" expr="photo"/>"#;
+    assert!(print.contains(param));
+    for (given, needle) in [
+        (
+            r#"<param name="photo" expr="photo.name"/>"#,
+            "is no place of the machine",
+        ),
+        (
+            r#"<param name="photo" expr="'sea'"/>"#,
+            "a reference to a blob",
+        ),
+        (
+            r#"<param name="photo" expr="photo"/><param name="foto" expr="photo"/>"#,
+            "foto",
+        ),
+    ] {
+        let (ok, wrote) = with(&asked, &print.replacen(param, given, 1), "rust");
+        assert!(!ok && wrote.contains(needle), "{given}: {wrote}");
+    }
+    let lower = asked.replacen(
+        r#"<data id="photo" sce:type="record:Photo" sce:max-size="photo_bytes=1000""#,
+        r#"<data id="photo" sce:type="record:Photo" sce:max-size="sheet_bytes=10""#,
+        1,
+    );
+    let (ok, wrote) = with(&lower, &print, "rust");
+    assert!(
+        !ok && ["photo_bytes", "sheet_bytes"]
+            .iter()
+            .all(|name| wrote.contains(name)),
+        "{wrote}"
+    );
+    let list = asked.replacen(
+        r#"<data id="back" sce:type="record:Photo""#,
+        r#"<data id="back" sce:type="list&lt;record:Photo&gt;[2]""#,
+        1,
+    );
+    let (ok, wrote) = with(&list, &print, "rust");
+    assert!(!ok && wrote.contains("`back`"), "{wrote}");
+}

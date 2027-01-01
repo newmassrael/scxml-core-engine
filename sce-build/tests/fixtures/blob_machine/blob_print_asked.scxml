@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!-- What blob_print asks its host: a photo, another for the back, which it gives
+     none, and how to print them. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0"
+       sce:kind="event-schema"
+       name="blob_print_asked"
+       sce:event-name="print.asked">
+  <sce:import kind="event-schema" src="sce:std/host/blob_ref.scxml" as="Photo"/>
+  <datamodel>
+    <data id="copies" sce:type="uint8" sce:direction="in"/>
+    <data id="photo" sce:type="record:Photo" sce:max-size="photo_bytes=1000" sce:direction="in"/>
+    <data id="title" sce:type="string[16]" sce:direction="in"/>
+    <data id="back" sce:type="record:Photo" sce:max-size="photo_bytes=1000" sce:direction="in"/>
+  </datamodel>
+</scxml>

@@ -1805,11 +1805,20 @@ impl StaticScope {
                 .iter()
                 .map(String::as_str),
         );
+        let host_entries = crate::forge::typed_invoke::composed_records_entries(model);
         let limits = named_limits(
             variables
                 .iter()
                 .filter_map(|v| Some((v.limit()?, v.capacity()?)))
                 .chain(records.values().flat_map(|schema| {
+                    schema
+                        .fields
+                        .iter()
+                        .filter_map(|f| Some((f.limit.as_deref()?, f.max_size?)))
+                }))
+                // ... and those of a host-run record that holds a reference to a
+                // blob or a decimal beside them (docs/adr/0150, D1).
+                .chain(host_entries.iter().flat_map(|schema| {
                     schema
                         .fields
                         .iter()

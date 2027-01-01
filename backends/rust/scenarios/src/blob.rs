@@ -6,7 +6,7 @@
 //! `sce-build/tests/fixtures/blob_machine/`, and how the references a saved
 //! state reaches are listed, each under what holds it (D4), and pass the door its
 //! host opened where they cross from one session to another (D3), `blob_shelf` of
-//! the same directory. They are fixtures of the Rust lane alone, the lane that serves
+//! the same directory, and to a host and back from it, `blob_print`. They are fixtures of the Rust lane alone, the lane that serves
 //! a reference ([`crate::checks`] says how such a machine is held to what it
 //! does): `tests/blob.rs` runs each check as a test of its name, and the wasm32
 //! module runs each by its name.
@@ -16,13 +16,17 @@ use std::mem::MaybeUninit;
 use std::sync::{Arc, Mutex};
 
 use sce_rust_runtime::saved_state::{
-    blobs_reached, BlobHolder, BlobName, BlobPaths, NamedBlob, StateRefusal,
+    blobs_reached, BlobHolder, BlobName, BlobPaths, NamedBlob, PersistentPolicy, StateRefusal,
 };
-use sce_rust_runtime::{BlobDoor, BlobInTransit, Engine, StatePolicy};
+use sce_rust_runtime::{BlobDoor, BlobInTransit, BlobRef, Engine, StatePolicy};
 use serde_json::{json, Value};
 
 use crate::checks::{ask, held, save, send, Checks, INCARNATION, SESSION_ID};
 use crate::integration::static_datamodel::blob_album_sm::BlobAlbumPolicy as Policy;
+use crate::integration::static_datamodel::blob_print_sm::{
+    BlobPrintHostInvokers, BlobPrintPolicy as Print, BlobPrintPrintRequest as Asked,
+    BlobPrintPrintResult as Answered, BlobPrintXSceHostInvoker,
+};
 use crate::integration::static_datamodel::blob_shelf_sm::BlobShelfPolicy as Shelf;
 
 /// The policy written into `slot`, as a host builds it.
@@ -153,9 +157,9 @@ fn named(name: BlobName<'_>) -> String {
 
 /// What the state of `engine` reaches, in its order: each name behind what
 /// holds it, the session's id, and the place of a send it keeps waiting.
-fn reached(engine: &Engine<Shelf>) -> Vec<String> {
+fn reached<P: PersistentPolicy>(engine: &Engine<P>) -> Vec<String> {
     let mut found = Vec::new();
-    blobs_reached(Shelf::BLOBS, &save(engine), &mut |holder, name| {
+    blobs_reached(P::BLOBS, &save(engine), &mut |holder, name| {
         let name = named(name);
         found.push(match holder {
             BlobHolder::Session(session) => format!("{session}: {name}"),
@@ -461,6 +465,108 @@ pub fn a_delivery_names_no_blob_its_session_was_not_given() {
     );
 }
 
+/// What a host was asked, in order: each start's token and its request.
+type Starts = Arc<Mutex<Vec<(u64, Asked)>>>;
+
+/// A host that prints later: it keeps what it was asked.
+struct Press(Starts);
+
+impl BlobPrintXSceHostInvoker for Press {
+    fn start_print(&mut self, request: Asked, token: u64) -> Option<Answered> {
+        self.0.lock().expect("the starts").push((token, request));
+        None
+    }
+
+    fn cancel_print(&mut self, _token: u64) {}
+}
+
+/// The policy of a machine that has a photo printed written into `slot`, as a host
+/// builds it.
+fn built_print(slot: &mut MaybeUninit<Print>) -> Result<&mut Print, StateRefusal> {
+    Ok(
+        Print::new_with_identity_in_place(slot, SESSION_ID, INCARNATION)
+            .expect("the session id is an Nmtoken"),
+    )
+}
+
+/// A started machine that holds the photo `sea` by `blob:sea`, its references through
+/// the door of the ledger, and what its host is asked.
+fn print_with_a_door() -> (Box<Engine<Print>>, Arc<Ledger>, Starts) {
+    let (ledger, starts) = (Arc::new(Ledger::default()), Starts::default());
+    ledger.give(SESSION_ID, "blob:sea", "sea");
+    let mut engine = Engine::new_boxed_with(built_print)
+        .unwrap_or_else(|refusal| panic!("the machine is built: {refusal}"));
+    engine.register_invoker_of_x_sce_host(Press(Arc::clone(&starts)));
+    engine.open_blob_door(ledger.clone());
+    assert!(engine.initialize().is_ok(), "the machine starts");
+    let photo = json!({ "photo": {
+        "handle": "blob:sea", "size": "7", "sha256": "", "media_type": "image/png",
+        "name": "sea.png",
+    } });
+    send(&mut engine, "photo.put", &photo.to_string());
+    (engine, ledger, starts)
+}
+
+/// The blob `sha256`, of 7 bytes.
+fn seven_bytes_of(sha256: &str) -> BlobInTransit {
+    BlobInTransit {
+        size: 7,
+        sha256: sha256.to_string(),
+    }
+}
+
+/// A host is asked with the blob itself and no handle of the session's, and with
+/// nothing for a reference no `<param>` gives; the state holds the blob while the
+/// invocation runs. The reference it answers with is the session's own once it is
+/// taken, under a handle of its own.
+pub fn a_host_is_asked_with_a_blob_in_transit_and_answers_with_one() {
+    let (mut engine, ledger, starts) = print_with_a_door();
+    ask(&mut engine, "print.start");
+    let (token, asked) = starts.lock().expect("the starts").pop().expect("a start");
+    assert_eq!(
+        asked.photo,
+        BlobRef::in_transit(seven_bytes_of("sea"), "image/png", "sea.png")
+    );
+    assert!(asked.back.names_nothing(), "{:?}", asked.back);
+    assert_eq!((asked.copies, asked.title.as_str()), (2, "the sea"));
+    assert_eq!(
+        reached(&engine),
+        [
+            format!("{SESSION_ID}: blob:sea"),
+            format!("{SESSION_ID}: 7 bytes of sea"),
+        ]
+    );
+
+    let made = seven_bytes_of("print");
+    assert!(ledger.take(SESSION_ID, &made).is_none(), "nothing made it");
+    let answer = Answered {
+        print: BlobRef::in_transit(made, "application/pdf", "sea.pdf"),
+        pages: 3,
+    };
+    assert!(engine.complete_invoke_print(token, answer));
+    crate::settle(&mut engine);
+    let now = held(&engine);
+    assert_eq!((&now["pages"], &now["errors"]), (&json!(3), &json!(0)));
+    assert_eq!(now["print"]["name"], json!("sea.pdf"));
+    assert_eq!(
+        reached(&engine),
+        [
+            format!("{SESSION_ID}: blob:sea"),
+            format!("{SESSION_ID}: blob:{SESSION_ID}:print"),
+        ]
+    );
+}
+
+/// A photo the session holds no grant of is asked of no host: `error.execution` is
+/// raised where the invocation would start.
+pub fn a_host_is_not_asked_with_a_blob_the_session_does_not_hold() {
+    let (mut engine, ledger, starts) = print_with_a_door();
+    ledger.end(SESSION_ID, "blob:sea");
+    ask(&mut engine, "print.start");
+    assert!(starts.lock().expect("the starts").is_empty());
+    assert_eq!(held(&engine)["errors"], json!(1));
+}
+
 /// The checks, each by its name.
 pub const CHECKS: Checks = Checks::new(
     "the machines that hold references to blobs",
@@ -508,6 +614,14 @@ pub const CHECKS: Checks = Checks::new(
         (
             "a_delivery_names_no_blob_its_session_was_not_given",
             a_delivery_names_no_blob_its_session_was_not_given as fn(),
+        ),
+        (
+            "a_host_is_asked_with_a_blob_in_transit_and_answers_with_one",
+            a_host_is_asked_with_a_blob_in_transit_and_answers_with_one as fn(),
+        ),
+        (
+            "a_host_is_not_asked_with_a_blob_the_session_does_not_hold",
+            a_host_is_not_asked_with_a_blob_the_session_does_not_hold as fn(),
         ),
     ],
 );

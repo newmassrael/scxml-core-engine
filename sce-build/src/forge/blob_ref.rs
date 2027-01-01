@@ -192,6 +192,27 @@ pub fn names_reference(scope: &TypeScope, ty: &ValueType) -> bool {
     })
 }
 
+/// Whether `ty`, its aliases read in `scope`, is the record of a reference itself,
+/// neither one that may be absent nor a list of them: what a field of the request or
+/// the result of a host-run `<invoke>` holds one as (docs/adr/0150, D2).
+pub fn is_reference(scope: &TypeScope, ty: &ValueType) -> bool {
+    matches!(ty, ValueType::Record { .. }) && names_reference(scope, ty)
+}
+
+/// The fields of the record `alias` of `scope` that are a reference each
+/// ([`is_reference`]), in the document's order.
+pub fn reference_fields<'s>(scope: &'s TypeScope, alias: &str) -> Vec<&'s str> {
+    let Some(record) = scope.records.get(alias) else {
+        return Vec::new();
+    };
+    record
+        .fields
+        .iter()
+        .filter(|(_, ty)| is_reference(&record.scope, ty))
+        .map(|(field, _)| field.as_str())
+        .collect()
+}
+
 /// The bound of the blobs of every field a value of a type of `scope` may reach,
 /// at any depth, each document read once: the names a machine whose types these
 /// are declares (docs/adr/0153, D7), beside its own variables'.

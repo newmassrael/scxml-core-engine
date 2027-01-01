@@ -16108,7 +16108,7 @@ pub fn lower(
             (info.request_record(), "request"),
             (info.result_record(), "completion"),
         ] {
-            let Some(schema) = records.get(record) else {
+            let Some(schema) = held_records.get(record) else {
                 continue;
             };
             for field in &schema.fields {

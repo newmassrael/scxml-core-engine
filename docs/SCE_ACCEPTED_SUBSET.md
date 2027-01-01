@@ -4928,6 +4928,18 @@ field and the lanes that serve one. A `sce:request` schema holds no decimal, sin
 no host-side reader of a request's text reads one, and a list of them is refused in
 either, as every list is.
 
+**A reference to a blob** (docs/adr/0153, D3; docs/adr/0150, D2). Under
+`datamodel="sce-static"`, a field of a `sce:request` or of a `sce:result` schema may
+be `record:BlobRef`, the standard record, on Rust, the lane that serves it; an
+optional one and a list of them are refused, as every composed value is. The record
+of the generated interface holds it as the runtime's `BlobRef`. A `<param>` supplies
+it from a variable of that record, or from such a field of a record variable, whose
+bound is no larger than the field's (`scxml/static-datamodel-rule`); a field no
+`<param>` supplies names nothing. The host is handed the blob in transit, its size and
+digest and no handle, and a start that names a blob its session holds no grant of
+raises `error.execution`. A host that completes the invocation with one gives the
+session a blob, which it holds from then on by a handle of its own.
+
 **An enum field of a request** (docs/adr/0109, step 4 of its order of work). A
 `sce:request` schema's field may be `enum:E`, under `datamodel="sce-static"`. The
 `<param>` that supplies it is held to a value of that enum where it is written

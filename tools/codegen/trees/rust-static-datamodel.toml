@@ -332,6 +332,15 @@ arguments = [
 place = "backends/rust/scenarios/src/integration/static_datamodel"
 keep = ["*.rs"]
 
+[[generation]]
+arguments = [
+    "generate", "--with-imports",
+    "sce-build/tests/fixtures/blob_machine/blob_print.scxml",
+    "-l", "rust", "-o", "{out}", "--host-invoker", "x-sce-host",
+]
+place = "backends/rust/scenarios/src/integration/static_datamodel"
+keep = ["*.rs"]
+
 # docs/adr/0188, D5 and D8: the machines that normalise a text by the pinned
 # Unicode data, a lane only Rust serves (every other lane refuses the five
 # operations by name), so their own directory, apart from the static_datamodel

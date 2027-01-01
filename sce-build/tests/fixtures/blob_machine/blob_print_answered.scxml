@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!-- What the host answers blob_print: the print it made, and how many pages it has. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0"
+       sce:kind="event-schema"
+       name="blob_print_answered"
+       sce:event-name="print.answered">
+  <sce:import kind="event-schema" src="sce:std/host/blob_ref.scxml" as="Photo"/>
+  <datamodel>
+    <data id="print" sce:type="record:Photo" sce:max-size="print_bytes=100" sce:direction="in"/>
+    <data id="pages" sce:type="uint32" sce:direction="in"/>
+  </datamodel>
+</scxml>
