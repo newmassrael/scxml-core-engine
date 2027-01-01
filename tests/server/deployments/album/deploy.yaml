@@ -1,0 +1,71 @@
+# SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial
+# SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael
+#
+# Machines that hand photos on by every way one is carried (docs/adr/0153, D3):
+# albums, which the instances of the open machines `phone` and `viewer` ask,
+# the first over a durable binding and the other over one that is not, and
+# whose covers those of `viewer` subscribe to (docs/adr/0152); and the frames,
+# which are sent photos over the store (docs/adr/0182) and follow the albums'
+# journal (docs/adr/0114). All are kept in one sealed store.
+#
+# A client's lease of a blob outlives every run of the suite, so that a blob is
+# let go of by who holds it and by no clock.
+version: "1.0"
+topology:
+  cloud:
+    machines:
+      albums:
+        source: ../../documents/album.scxml
+        sessions: { key_from: data.album, idle_ms: 300 }
+        journal: true
+        subscribable:
+          - { value: cover, audience: [viewer], tombstones: 16, tombstone_retention_ms: 600000 }
+        bindings:
+          "#phone":
+            transport: https
+            listen: "127.0.0.1:9441"
+            authenticator: install
+            rate: none
+            receipt: durable
+            mailbox: 65536
+            retain_ms: 600000
+            blobs: { grant_ms: 600000 }
+          "#viewer":
+            transport: https
+            listen: "127.0.0.1:9442"
+            authenticator: key
+            sign: album-door
+            fresh_ms: 600000
+            rate: none
+            blobs: { grant_ms: 600000 }
+          "#frames": { transport: store, window: 1024 }
+      frames:
+        source: ../../documents/frame.scxml
+        sessions: { key_from: data.frame, idle_ms: 300 }
+        follows: [albums]
+        bindings:
+          "#albums": { transport: store }
+    servers:
+      album:
+        machines: [albums, frames]
+        lease: { ttl_ms: 600000, renew_every_ms: 300000 }
+        store: sealed
+        stop_within_ms: 20000
+        read_every_ms: 20
+        key_pins: first_use
+  handset:
+    machines:
+      phone:
+        source: ../../documents/client.scxml
+        instances: open
+        members: { lease_ms: 600000, provisional_ms: 600000, max_instances: 4 }
+        persistence: checkpoint
+        bindings:
+          "#albums": { transport: https, url: "http://127.0.0.1:9441", authenticator: install, receipt: durable }
+      viewer:
+        source: ../../documents/client.scxml
+        instances: open
+        members: { lease_ms: 600000, provisional_ms: 600000, max_instances: 4, max_subscriptions: 4 }
+        persistence: checkpoint
+        bindings:
+          "#albums": { transport: https, url: "http://127.0.0.1:9442", authenticator: key, verify: album }

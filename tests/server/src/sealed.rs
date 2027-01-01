@@ -6,6 +6,7 @@
 
 use std::path::Path;
 
+use sce_rust_crypto::blobs::HandleKey;
 use sce_rust_crypto::keyring::Keyring;
 use sce_rust_crypto::random::SystemRandom;
 use sce_rust_crypto::sealed::{Sealed, SealingKeys};
@@ -53,6 +54,17 @@ impl SealedFile {
         let keys = SealingKeys::from_keyring(&ring, wall_ms(), &mut SystemRandom)
             .map_err(|error| error.to_string())?;
         Ok(SealedFile { file, keys })
+    }
+
+    /// What makes the handles of the blobs the store keeps, as a server of it makes them
+    /// (docs/adr/0153, D3), drawn when it holds none.
+    pub fn handles(&self) -> Result<HandleKey, String> {
+        let ring = Keyring::new(
+            Box::new(self.of("")),
+            Box::new(KeyEncryptionKey::new(WRAPPING)),
+        );
+        HandleKey::from_keyring(&ring, wall_ms(), &mut SystemRandom)
+            .map_err(|error| error.to_string())
     }
 
     /// The handle of the machine `machine` on it.

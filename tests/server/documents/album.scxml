@@ -1,0 +1,177 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  An album of photos, each a reference to a blob (docs/adr/0153, D3 and D4): a
+  session per album, which an instance of an open machine asks to do one thing
+  with a photo it uploaded.
+
+  `keep` keeps the photo and `drop` lets it go. Every other act hands the photo
+  on and keeps nothing of it, so what carries it is all that holds it:
+
+  - a look is answered with it;
+  - `hang` sends it to a frame over the store (docs/adr/0182);
+  - `note` says it into the journal the frames follow (docs/adr/0114);
+  - `remind` sends it back to the instance a second later;
+  - `lend` gives it to a child, which gives it back half a second later.
+
+  `show` publishes it (docs/adr/0152), or none. `forge` sends a frame a
+  reference the album made of the text it was given, and `close` ends the album
+  with the photo in its hand.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" initial="served" datamodel="sce-static" name="album">
+  <sce:import kind="event-schema" src="sce:std/host/blob_ref.scxml" as="Photo"/>
+  <sce:import kind="event-schema" src="album_act.scxml" as="Act"/>
+  <sce:import kind="event-schema" src="album_acted.scxml" as="Acted"/>
+  <sce:import kind="event-schema" src="album_look.scxml" as="Look"/>
+  <sce:import kind="event-schema" src="album_looked.scxml" as="Looked"/>
+  <sce:import kind="event-schema" src="album_reminded.scxml" as="Reminded"/>
+  <sce:import kind="event-schema" src="album_noted.scxml" as="Noted"/>
+  <sce:import kind="event-schema" src="album_cover.scxml" as="Cover"/>
+  <sce:import kind="event-schema" src="album_lent.scxml" as="Lent"/>
+  <sce:import kind="event-schema" src="album_returned.scxml" as="Returned"/>
+  <sce:import kind="event-schema" src="frame_hung.scxml" as="Hung"/>
+  <datamodel>
+    <data id="kept" sce:type="optional&lt;record:Photo&gt;" sce:max-size="photo_bytes=1000" expr="null"/>
+    <data id="cover" sce:type="record:Cover" sce:direction="out"/>
+    <!-- What the album lends while its child starts. -->
+    <data id="lending" sce:type="optional&lt;record:Photo&gt;" sce:max-size="photo_bytes=1000" expr="null"/>
+    <data id="forged" sce:type="record:Photo" sce:max-size="photo_bytes=1000">
+      <sce:set name="handle" expr="''"/>
+      <sce:set name="size" expr="0"/>
+      <sce:set name="sha256" expr="''"/>
+      <sce:set name="media_type" expr="''"/>
+      <sce:set name="name" expr="''"/>
+    </data>
+    <data id="errors" sce:type="uint32" expr="0"/>
+  </datamodel>
+
+  <state id="served" initial="open">
+    <transition event="service.request.album" cond="_event.data.act === 'keep'">
+      <assign location="kept" expr="_event.data.photo"/>
+      <send targetexpr="_event.origin" sce:targets="mesh://phone/{instance} mesh://viewer/{instance}" event="service.response.album">
+        <param name="album" expr="_event.data.album"/>
+        <param name="act" expr="_event.data.act"/>
+      </send>
+    </transition>
+    <transition event="service.request.album" cond="_event.data.act === 'drop'">
+      <assign location="kept" expr="null"/>
+      <send targetexpr="_event.origin" sce:targets="mesh://phone/{instance} mesh://viewer/{instance}" event="service.response.album">
+        <param name="album" expr="_event.data.album"/>
+        <param name="act" expr="_event.data.act"/>
+      </send>
+    </transition>
+    <transition event="service.request.album" cond="_event.data.act === 'hang'">
+      <send target="#frames" event="frame.hung">
+        <param name="frame" expr="_event.data.frame"/>
+        <param name="photo" expr="_event.data.photo"/>
+      </send>
+      <send targetexpr="_event.origin" sce:targets="mesh://phone/{instance} mesh://viewer/{instance}" event="service.response.album">
+        <param name="album" expr="_event.data.album"/>
+        <param name="act" expr="_event.data.act"/>
+      </send>
+    </transition>
+    <transition event="service.request.album" cond="_event.data.act === 'note'">
+      <send type="sce:journal" event="album.noted">
+        <param name="album" expr="_event.data.album"/>
+        <param name="frame" expr="_event.data.frame"/>
+        <param name="photo" expr="_event.data.photo"/>
+      </send>
+      <send targetexpr="_event.origin" sce:targets="mesh://phone/{instance} mesh://viewer/{instance}" event="service.response.album">
+        <param name="album" expr="_event.data.album"/>
+        <param name="act" expr="_event.data.act"/>
+      </send>
+    </transition>
+    <transition event="service.request.album" cond="_event.data.act === 'remind'">
+      <send targetexpr="_event.origin" sce:targets="mesh://phone/{instance} mesh://viewer/{instance}" event="reminded.photo" delay="1s">
+        <param name="album" expr="_event.data.album"/>
+        <param name="photo" expr="_event.data.photo"/>
+      </send>
+      <send targetexpr="_event.origin" sce:targets="mesh://phone/{instance} mesh://viewer/{instance}" event="service.response.album">
+        <param name="album" expr="_event.data.album"/>
+        <param name="act" expr="_event.data.act"/>
+      </send>
+    </transition>
+    <transition event="service.request.album" cond="_event.data.act === 'show'">
+      <assign location="cover.photo" expr="_event.data.photo"/>
+      <send targetexpr="_event.origin" sce:targets="mesh://phone/{instance} mesh://viewer/{instance}" event="service.response.album">
+        <param name="album" expr="_event.data.album"/>
+        <param name="act" expr="_event.data.act"/>
+      </send>
+    </transition>
+    <transition event="service.request.album" cond="_event.data.act === 'forge'">
+      <assign location="forged.handle" expr="_event.data.handle"/>
+      <send targetexpr="_event.origin" sce:targets="mesh://phone/{instance} mesh://viewer/{instance}" event="service.response.album">
+        <param name="album" expr="_event.data.album"/>
+        <param name="act" expr="_event.data.act"/>
+      </send>
+      <!-- Last: a send that fails ends the block. -->
+      <send target="#frames" event="frame.hung">
+        <param name="frame" expr="_event.data.frame"/>
+        <param name="photo" expr="forged"/>
+      </send>
+      <assign location="forged.handle" expr="''"/>
+    </transition>
+    <transition event="service.request.album" cond="_event.data.act === 'lend'" target="lent">
+      <assign location="lending" expr="_event.data.photo"/>
+      <send targetexpr="_event.origin" sce:targets="mesh://phone/{instance} mesh://viewer/{instance}" event="service.response.album">
+        <param name="album" expr="_event.data.album"/>
+        <param name="act" expr="_event.data.act"/>
+      </send>
+    </transition>
+    <transition event="service.request.album" cond="_event.data.act === 'close'" target="closed">
+      <assign location="kept" expr="_event.data.photo"/>
+      <send targetexpr="_event.origin" sce:targets="mesh://phone/{instance} mesh://viewer/{instance}" event="service.response.album">
+        <param name="album" expr="_event.data.album"/>
+        <param name="act" expr="_event.data.act"/>
+      </send>
+    </transition>
+    <transition event="service.request.look">
+      <send targetexpr="_event.origin" sce:targets="mesh://phone/{instance} mesh://viewer/{instance}" event="service.response.look">
+        <param name="album" expr="_event.data.album"/>
+        <param name="photo" expr="_event.data.photo"/>
+      </send>
+    </transition>
+    <transition event="error.execution">
+      <assign location="forged.handle" expr="''"/>
+      <assign location="errors" expr="saturatingAdd(errors, 1)"/>
+    </transition>
+
+    <state id="open"/>
+
+    <state id="lent">
+      <invoke type="scxml" id="loan">
+        <content>
+          <scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+                 version="1.0" initial="asking" datamodel="sce-static">
+            <sce:import kind="event-schema" src="sce:std/host/blob_ref.scxml" as="Photo"/>
+            <sce:import kind="event-schema" src="album_lent.scxml" as="Lent"/>
+            <sce:import kind="event-schema" src="album_returned.scxml" as="Returned"/>
+            <state id="asking">
+              <onentry>
+                <send target="#_parent" event="loan.asked"/>
+              </onentry>
+              <transition event="loan.given">
+                <send target="#_parent" event="loan.returned" delay="500ms">
+                  <param name="photo" expr="_event.data.photo"/>
+                </send>
+              </transition>
+            </state>
+          </scxml>
+        </content>
+      </invoke>
+      <transition event="loan.asked">
+        <send target="#_loan" event="loan.given">
+          <param name="photo" expr="lending"/>
+        </send>
+        <assign location="lending" expr="null"/>
+      </transition>
+      <transition event="loan.returned" target="open">
+        <assign location="kept" expr="_event.data.photo"/>
+      </transition>
+    </state>
+  </state>
+
+  <final id="closed"/>
+</scxml>

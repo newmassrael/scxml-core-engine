@@ -151,6 +151,7 @@
 //! * [`saga`]: two machines bound to each other over the store (docs/adr/0182), the orders and
 //!   the stock they reserve, and what reads both back; [`desk`] is the client of the servers
 //!   that serve them, driven a step at a time.
+//! * [`album`]: the machines that hand photos on, and the blobs of their sealed store.
 //! * [`joined`]: the machine that is bound every way a sealed store keeps, as an instance asks it,
 //!   and what reads it back; [`sealed`]: the key of a sealed store and what opens it.
 //! * [`journal`]: the view that follows the ledger's journal, and what reads both back.
@@ -173,6 +174,7 @@
 // no module could lift.
 #![deny(unsafe_code)]
 
+pub mod album;
 pub mod api;
 pub mod campaign;
 pub mod client;
