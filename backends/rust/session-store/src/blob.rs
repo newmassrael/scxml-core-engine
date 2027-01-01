@@ -36,8 +36,8 @@
 //! stop between two of them leaves is chunks no row names, which the sweep deletes, and never a
 //! grant of bytes that are gone.
 //!
-//! [`MemoryStore`](crate::MemoryStore) keeps blobs in memory; [`crate::blob_conformance`] is what
-//! every implementation is held to.
+//! [`MemoryStore`](crate::MemoryStore) keeps blobs in memory, and `SqliteStore` (from layout 30) in
+//! the file of the sessions; [`crate::blob_conformance`] is what every implementation is held to.
 
 use crate::journal::{Actor, ActorName};
 use crate::values::Address;

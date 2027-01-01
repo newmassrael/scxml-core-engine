@@ -133,8 +133,8 @@
 //!
 //! Blobs (ADR 0153; module [`blob`]), bytes of at most a gibibyte named by their digest and held
 //! by grants, are kept behind [`BlobStore`] a chunk at a time: staged where nobody reads them, made
-//! a blob by one write, and collected once no grant names them. [`MemoryStore`] keeps them in
-//! memory, held to [`blob_conformance`].
+//! a blob by one write, and collected once no grant names them. [`MemoryStore`] in memory, and
+//! `SqliteStore` in the same file (from layout 30), held to [`blob_conformance`].
 //!
 //! # Building the SQLite store
 //!

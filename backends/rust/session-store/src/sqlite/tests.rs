@@ -944,3 +944,33 @@ fn a_database_whose_name_is_no_text_has_its_file_of_turns() {
         .join(OsStr::from_bytes(b"\xff.db-turns"))
         .is_file());
 }
+
+/// Every host asks again and again whether there is a blob's row to sweep, so that is found by an
+/// index in each of the three tables and never by a look at every blob. Red if a condition is not
+/// said in the words of its index.
+#[test]
+fn the_rows_of_blobs_to_sweep_are_found_by_an_index() {
+    let scratch = Scratch::new("unheld-plan");
+    let (store, ..) = holding_one(&scratch);
+    let connection = store.reading().expect("a read");
+    let mut statement = connection
+        .prepare(&format!("EXPLAIN QUERY PLAN {}", super::blobs::UNHELD))
+        .expect("the statement");
+    let steps: Vec<String> = statement
+        .query_map((0_u64,), |row| row.get(3))
+        .expect("the plan")
+        .collect::<rusqlite::Result<_>>()
+        .expect("its steps");
+    for index in [
+        "blob_grants_by_end",
+        "blob_uploads_by_end",
+        "blobs_collecting",
+    ] {
+        assert!(
+            steps.iter().any(|step| step.contains(index)),
+            "{index} in {steps:?}"
+        );
+    }
+    let looks = steps.iter().filter(|step| step.contains("blob"));
+    assert_eq!(looks.count(), 3, "{steps:?}");
+}

@@ -45,12 +45,18 @@ const LAYOUT_1_WITH_A_SESSION: &str = "
 ";
 
 /// The layout this build writes, which a file of an earlier one is brought to when it is opened.
-const LAYOUT: i64 = 29;
+const LAYOUT: i64 = 30;
 
 /// What each layout brought a file to, undone in a file this build made, the latest layout first:
 /// undoing every one after a layout leaves the file as a build of that layout left it
 /// ([`left_by_layout`]). A layout that is not here is undone with the one before it.
-const UNDONE: [(i64, &str); 23] = [
+const UNDONE: [(i64, &str); 24] = [
+    // The blobs (ADR 0153, D2 to D4).
+    (
+        30,
+        "DROP TABLE blob_grants; DROP TABLE blob_chunks; DROP TABLE blob_uploads; DROP TABLE \
+         blobs;",
+    ),
     // How an address names a person, and the secret it is made under (docs/adr/0116, the amendment of
     // 2026-12-28).
     (
@@ -3229,5 +3235,105 @@ mod tables {
                 rows: vec![row(b"b", 1, b"first"), row(b"a", 2, b"second")],
             }]
         );
+    }
+}
+
+/// The blobs (ADR 0153), which only this build's SQLite store keeps.
+mod blobs {
+    use rusqlite::Connection;
+    use sce_rust_session_store::blob::{Chunk, ChunkPlace, Finishing, Grant, Holder, HolderKind};
+    use sce_rust_session_store::{BlobForm, BlobStore, SessionStore, SqliteStore};
+
+    use super::{left_by_layout, LAYOUT};
+    use crate::common::Scratch;
+
+    /// ADR 0153: a file of layout 29 is brought to this build's layout when it is opened, its
+    /// sessions kept and no blob in it; one made then is there when the file is opened again, and
+    /// what was staged and never finished is there until the sweep. Red if the upgrade makes no
+    /// table, or if a finish answers before its chunks are in the file.
+    #[test]
+    fn a_file_of_layout_29_is_brought_to_this_layout_and_keeps_the_blobs_made_since() {
+        let scratch = Scratch::new("blobs-layout-29");
+        {
+            let store = SqliteStore::open(scratch.database()).expect("making the store");
+            let lease = store.acquire("k", "a", 1_000, 0).expect("a lease");
+            store
+                .put("k", b"kept", None, 0, lease.fence)
+                .expect("a session of a build of layout 29");
+        }
+        left_by_layout(&scratch, 29);
+        let holder = Holder {
+            kind: HolderKind::Session,
+            id: "s-1",
+        };
+        let form = BlobForm::Clear {
+            chunk_bytes: 4,
+            root: [2; 32],
+        };
+        let chunk = Chunk {
+            last: true,
+            digest: vec![1],
+            bytes: b"blob".to_vec(),
+        };
+        let (upload, torn) = {
+            let store = SqliteStore::open(scratch.database()).expect("opening a file of layout 29");
+            let layout: i64 = Connection::open(scratch.database())
+                .expect("a second connection")
+                .pragma_query_value(None, "user_version", |row| row.get(0))
+                .expect("its layout");
+            assert_eq!(
+                layout, LAYOUT,
+                "the file was brought to this build's layout"
+            );
+            assert!(store.get("k").expect("a read").is_some());
+            assert_eq!(store.blobs_after(None, 1).expect("the blobs"), []);
+            let [upload, torn] = [(); 2].map(|()| {
+                let upload = store.stage_blob(holder, 4, 100).expect("an upload");
+                let place = ChunkPlace {
+                    chunks: upload,
+                    index: 0,
+                };
+                assert!(store.keep_chunk(place, &chunk, 0, 100).expect("a chunk"));
+                upload
+            });
+            assert!(store
+                .finish_blob(&Finishing {
+                    upload,
+                    address: &[1; 32],
+                    size: 4,
+                    form: &form,
+                    grant: Grant {
+                        holder,
+                        handle: "h",
+                        until_ms: None,
+                        by: None,
+                        sealed: &[],
+                    },
+                    now_ms: 0,
+                })
+                .expect("the finish"));
+            (upload, torn)
+        };
+        let reopened = SqliteStore::open(scratch.database()).expect("opening the file again");
+        let held = reopened
+            .held_blob(holder, "h", 0)
+            .expect("a read")
+            .expect("the blob");
+        assert_eq!((held.chunks, &held.form), (upload, &form));
+        let places = |store: &SqliteStore| {
+            let places = store.chunks_after(None, 9).expect("the chunks");
+            places
+                .iter()
+                .map(|place| place.chunks)
+                .collect::<Vec<u64>>()
+        };
+        assert_eq!(places(&reopened), [upload, torn]);
+        while reopened.sweep_blobs(100, 9).expect("a sweep") {}
+        assert_eq!(places(&reopened), [upload], "the torn upload is gone");
+        let place = ChunkPlace {
+            chunks: upload,
+            index: 0,
+        };
+        assert_eq!(reopened.chunk(place).expect("a read"), Some(chunk));
     }
 }

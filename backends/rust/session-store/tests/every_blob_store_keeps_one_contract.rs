@@ -58,3 +58,130 @@ mod memory_kit {
 
     kit!(in_memory);
 }
+
+#[cfg(feature = "sqlite")]
+mod common;
+
+#[cfg(feature = "sqlite")]
+mod sqlite_kit {
+    use rusqlite::Connection;
+    use sce_rust_session_store::blob::{Chunk, ChunkPlace, Finishing, Grant, Holder, HolderKind};
+    use sce_rust_session_store::blob_conformance::{self, BlobHarness};
+    use sce_rust_session_store::{BlobForm, BlobStore, SqliteStore};
+
+    use crate::common::Scratch;
+
+    /// A database file of its own; every handle opens a connection to it.
+    struct OnSqlite(Scratch);
+
+    impl BlobHarness for OnSqlite {
+        type Store = SqliteStore;
+
+        fn handle(&self) -> SqliteStore {
+            SqliteStore::open(self.0.database()).expect("opening the store")
+        }
+    }
+
+    fn on_sqlite(name: &str) -> OnSqlite {
+        OnSqlite(Scratch::new(&format!("blobs-{name}")))
+    }
+
+    kit!(on_sqlite);
+
+    const ALICE: Holder<'static> = Holder {
+        kind: HolderKind::Client,
+        id: "phone/alice",
+    };
+
+    /// ADR 0153, D2: the finish is one write. Whichever of its statements the medium refuses, over no
+    /// blob of the address and over a corrupt one, nobody has the blob by it, the upload stands, and
+    /// the finish made again is kept. Red if the finish is more than one transaction.
+    #[test]
+    fn a_finish_refused_at_any_of_its_writes_leaves_the_upload_as_it_was() {
+        let scratch = Scratch::new("blobs-finish-refused");
+        let store = SqliteStore::open(scratch.database()).expect("making the store");
+        let beside = |statements: &str| {
+            Connection::open(scratch.database())
+                .expect("a connection of another program")
+                .execute_batch(statements)
+                .expect("its statements");
+        };
+        let staged = |fill: u8| {
+            let upload = store.stage_blob(ALICE, 4, 100).expect("an upload");
+            let chunk = Chunk {
+                last: true,
+                digest: vec![fill],
+                bytes: vec![fill; 4],
+            };
+            let place = ChunkPlace {
+                chunks: upload,
+                index: 0,
+            };
+            assert!(store.keep_chunk(place, &chunk, 0, 100).expect("a chunk"));
+            upload
+        };
+        let finish = |upload, handle| {
+            store.finish_blob(&Finishing {
+                upload,
+                address: &[1; 32],
+                size: 4,
+                form: &BlobForm::Clear {
+                    chunk_bytes: 4,
+                    root: [2; 32],
+                },
+                grant: Grant {
+                    holder: ALICE,
+                    handle,
+                    until_ms: None,
+                    by: None,
+                    sealed: &[],
+                },
+                now_ms: 0,
+            })
+        };
+        let chunks = |handle| {
+            store
+                .held_blob(ALICE, handle, 0)
+                .expect("reading a grant")
+                .map(|blob| blob.chunks)
+        };
+        let first = staged(7);
+        for refused in [
+            "AFTER DELETE ON blob_uploads",
+            "AFTER INSERT ON blobs",
+            "AFTER INSERT ON blob_grants",
+            "AFTER UPDATE OF grants ON blobs",
+        ] {
+            beside(&format!(
+                "CREATE TRIGGER refused_by_the_test {refused} \
+                 BEGIN SELECT RAISE(ABORT, 'refused by the test'); END;"
+            ));
+            finish(first, "first").expect_err("a finish the medium refuses a part of");
+            beside("DROP TRIGGER refused_by_the_test;");
+            assert_eq!(chunks("first"), None, "{refused}");
+        }
+        assert!(finish(first, "first").expect("the finish made again"));
+        assert_eq!(chunks("first"), Some(first));
+        assert!(store.mark_corrupt(first).expect("a mark"));
+        let second = staged(8);
+        for refused in [
+            "AFTER UPDATE OF chunks ON blobs",
+            "AFTER UPDATE OF until_ms ON blob_uploads",
+            "AFTER INSERT ON blob_grants",
+            "AFTER UPDATE OF grants ON blobs",
+        ] {
+            beside(&format!(
+                "CREATE TRIGGER refused_by_the_test {refused} \
+                 BEGIN SELECT RAISE(ABORT, 'refused by the test'); END;"
+            ));
+            finish(second, "second").expect_err("a repair the medium refuses a part of");
+            beside("DROP TRIGGER refused_by_the_test;");
+            assert_eq!((chunks("first"), chunks("second")), (Some(first), None));
+        }
+        assert!(finish(second, "second").expect("the finish made again"));
+        assert_eq!(
+            (chunks("first"), chunks("second")),
+            (Some(second), Some(second))
+        );
+    }
+}

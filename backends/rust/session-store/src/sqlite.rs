@@ -58,19 +58,21 @@ use crate::{
     Stored, WriteError,
 };
 
+mod blobs;
 mod processes;
 mod turns;
 
 #[cfg(test)]
 mod tests;
 
+use blobs::LAYOUT_30;
 use processes::{reading_only, SharedFile, WriteTransaction};
 use turns::{Asks, Turn, Turns};
 
 /// The layout this store writes, kept in the database's `user_version`; a database of a layout a
 /// later build wrote is refused rather than read as this one, and one of an earlier layout is
 /// brought to this one when it is opened, in one transaction.
-const LAYOUT_VERSION: i64 = 29;
+const LAYOUT_VERSION: i64 = 30;
 
 /// The tables of layout 1. A session's state, version and earliest due are one row, so
 /// that the index of dues, which SQLite keeps in the transaction that writes the row, cannot
@@ -974,11 +976,11 @@ fn end_read(connection: &Connection) -> rusqlite::Result<()> {
 /// the database is waited for `within` at most.
 fn lay_out(file: &mut SharedFile, within: Duration) -> Result<(), Failure> {
     // Each layout's additions, in order: layout `n` is the first `n` of them.
-    const ADDITIONS: [&str; 29] = [
+    const ADDITIONS: [&str; 30] = [
         LAYOUT_1, LAYOUT_2, LAYOUT_3, LAYOUT_4, LAYOUT_5, LAYOUT_6, LAYOUT_7, LAYOUT_8, LAYOUT_9,
         LAYOUT_10, LAYOUT_11, LAYOUT_12, LAYOUT_13, LAYOUT_14, LAYOUT_15, LAYOUT_16, LAYOUT_17,
         LAYOUT_18, LAYOUT_19, LAYOUT_20, LAYOUT_21, LAYOUT_22, LAYOUT_23, LAYOUT_24, LAYOUT_25,
-        LAYOUT_26, LAYOUT_27, LAYOUT_28, LAYOUT_29,
+        LAYOUT_26, LAYOUT_27, LAYOUT_28, LAYOUT_29, LAYOUT_30,
     ];
     let transaction = file.begin(within)?;
     let layout: i64 = transaction.pragma_query_value(None, "user_version", |row| row.get(0))?;
