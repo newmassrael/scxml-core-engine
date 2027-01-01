@@ -115,6 +115,7 @@ static BLOBS: BlobPlaces = BlobPlaces {
             path: &[HeldStep::Field("blob")],
         },
     ],
+    requests: &[],
     children: &[],
 };
 

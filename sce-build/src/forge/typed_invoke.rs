@@ -228,6 +228,11 @@ pub fn first_decimal_of_result(
 /// What every host-run completion's name begins with (§scxml-6.3.1).
 const DONE_INVOKE_PREFIX: &str = "done.invoke.";
 
+/// The event the host's completion of the invocation `invoke_id` raises.
+pub(crate) fn completion_of(invoke_id: &str) -> String {
+    format!("{DONE_INVOKE_PREFIX}{invoke_id}")
+}
+
 /// Bind each typed invoke's completion, `done.invoke.<id>`, to the schema
 /// its `sce:result` names, in `model.imported_event_schemas` — the map every
 /// typed-payload consumer reads, so a guard on the completion is checked
@@ -261,7 +266,7 @@ pub fn bind_results(model: &mut SCXMLModel) {
                 info.result_record()
             };
             if let Some(schema) = model.imported_records.get(bound_to) {
-                let event = format!("{DONE_INVOKE_PREFIX}{}", info.base.invoke_id);
+                let event = completion_of(&info.base.invoke_id);
                 let mut bound = schema.clone();
                 bound.event_name = event.clone();
                 bindings.push((event, bound));

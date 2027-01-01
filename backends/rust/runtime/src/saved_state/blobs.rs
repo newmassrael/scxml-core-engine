@@ -12,6 +12,7 @@
 
 use super::{HeldStep, SavedAct, SavedInvokes, SavedSend, SavedState};
 use crate::blob_door::{BlobDoor, BlobInTransit, NO_GRANT};
+use crate::host_processor::HostInvokeRequest;
 use crate::json::{self, Value};
 
 /// Where the saved state of a machine holds a reference to a blob.
@@ -21,8 +22,13 @@ pub struct BlobPlaces {
     pub variables: &'static [BlobPlace],
     /// Each place below the data of an event its document has a schema for: one it
     /// is sent, which a state saved before it was taken keeps queued, and one it
-    /// sends, which the state keeps waiting where the send is delayed.
+    /// sends, which the state keeps waiting where the send is delayed. What a host
+    /// completes an invocation with is the event `done.invoke.<id>`'s.
     pub events: &'static [BlobPlace],
+    /// Each place below the request of an invocation it has a host run, by the
+    /// `type` of the `<invoke>`: the first step is the `<param>`'s name. The state
+    /// keeps the request while the invocation runs, in transit.
+    pub requests: &'static [BlobPlace],
     /// The places of each child its state holds the state of.
     pub children: &'static [ChildBlobPlaces],
 }
@@ -32,13 +38,17 @@ impl BlobPlaces {
     pub const NONE: BlobPlaces = BlobPlaces {
         variables: &[],
         events: &[],
+        requests: &[],
         children: &[],
     };
 
     /// Whether a state of the machine may reach a blob: whether the write that
     /// keeps one names any.
     pub fn any(&self) -> bool {
-        !self.variables.is_empty() || !self.events.is_empty() || !self.children.is_empty()
+        !self.variables.is_empty()
+            || !self.events.is_empty()
+            || !self.requests.is_empty()
+            || !self.children.is_empty()
     }
 }
 
@@ -46,7 +56,8 @@ impl BlobPlaces {
 /// it is absent or another case of its union.
 #[derive(Debug)]
 pub struct BlobPlace {
-    /// The document id of the variable, or the name of the event.
+    /// The document id of the variable, the name of the event, or the type of the
+    /// invocation.
     pub of: &'static str,
     /// The steps from its value to the reference.
     pub path: &'static [HeldStep],
@@ -67,7 +78,8 @@ pub struct ChildBlobPlaces {
 /// (docs/adr/0153, D3).
 #[derive(Clone, Copy, Debug)]
 pub enum BlobHolder<'s> {
-    /// The session of this id: a variable of it, or an event it has not taken yet.
+    /// The session of this id: a variable of it, an event it has not taken yet, or
+    /// what it asked a host that has not answered.
     Session(&'s str),
     /// A delayed `<send>` the session keeps waiting.
     Waiting {
@@ -245,6 +257,44 @@ pub(crate) fn taken(
     })
 }
 
+/// Write every reference `places` lists of `request`, which `session` asks a host, in
+/// transit, in the texts of its params and in its data. `Err`, as [`sent`] answers it,
+/// where one names a blob `door` knows no grant of `session` for.
+pub(crate) fn requested(
+    door: &dyn BlobDoor,
+    places: &'static [BlobPlace],
+    session: &str,
+    request: &mut HostInvokeRequest,
+) -> Result<(), &'static str> {
+    let asked = || {
+        places
+            .iter()
+            .filter(|place| place.of == request.processor_type)
+    };
+    let mut pass = |reference: &mut Value| leave(door, session, reference);
+    if let Some(data) = crossing(asked(), &request.event_data, &mut pass)? {
+        request.event_data = data;
+    }
+    for (name, values) in &mut request.params {
+        let of_param: Vec<BlobPlace> = places
+            .iter()
+            .filter(|place| place.of == request.processor_type)
+            .filter_map(|place| match place.path.split_first() {
+                Some((HeldStep::Field(param), path)) if param == name => {
+                    Some(BlobPlace { of: place.of, path })
+                }
+                _ => None,
+            })
+            .collect();
+        for value in values {
+            if let Some(text) = crossing(of_param.iter(), value, &mut pass)? {
+                *value = text;
+            }
+        }
+    }
+    Ok(())
+}
+
 /// The blobs `data` of an event `event` names in transit, each where `places` lists
 /// it.
 pub(crate) fn in_transit(places: &[BlobPlace], event: &str, data: &str) -> Vec<BlobInTransit> {
@@ -401,6 +451,12 @@ fn of_session(
             each(BlobHolder::Waiting { session, at, send }, name)
         });
     }
+    for running in &saved.host_invokes {
+        let asked = of(places.requests, &running.processor_type);
+        below(asked, &running.data, &mut |name| {
+            each(BlobHolder::Session(session), name)
+        });
+    }
     match &saved.invokes {
         // A state of the first format holds nothing of a child but its id.
         SavedInvokes::Restarted(_) => {}
@@ -510,7 +566,7 @@ fn references_mut(value: &mut Value, steps: &[HeldStep], each: &mut dyn FnMut(&m
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::saved_state::{SavedChild, SavedEvent};
+    use crate::saved_state::{SavedChild, SavedEvent, SavedHostInvoke};
 
     const PHOTO: BlobPlaces = BlobPlaces {
         variables: &[BlobPlace {
@@ -519,6 +575,10 @@ mod tests {
         }],
         events: &[BlobPlace {
             of: "photo.added",
+            path: &[HeldStep::Field("photo")],
+        }],
+        requests: &[BlobPlace {
+            of: "x-print",
             path: &[HeldStep::Field("photo")],
         }],
         children: &[ChildBlobPlaces {
@@ -585,6 +645,57 @@ mod tests {
         fn take(&self, session: &str, blob: &BlobInTransit) -> Option<String> {
             (blob.sha256 == "ab").then(|| format!("blob:{session}"))
         }
+
+        fn brought(&self, _: &str, _: &BlobInTransit) {}
+
+        fn usage(&self, _: &str, more: Option<&BlobInTransit>) -> u64 {
+            more.map_or(7, |more| 7 + more.size)
+        }
+
+        fn release(&self, _: &str, _: &BlobInTransit) -> bool {
+            false
+        }
+    }
+
+    /// docs/adr/0153, D3 and D4: what a session asks a host names a blob in transit,
+    /// in the text of its param and in its data, and the state keeps it while the
+    /// invocation runs. Red if either is left under the handle, or the walk passes the
+    /// request over.
+    #[test]
+    fn a_request_names_its_blobs_in_transit_and_holds_them_while_it_runs() {
+        let photo = |handle: &str| {
+            format!(r#"{{"handle":"{handle}","size":"7","sha256":"ab","name":"sea"}}"#)
+        };
+        let asked = |handle: &str| HostInvokeRequest {
+            processor_type: "x-print".to_string(),
+            params: [
+                ("photo".to_string(), vec![photo(handle)]),
+                ("title".to_string(), vec![photo(handle)]),
+            ]
+            .into(),
+            event_data: format!(r#"{{"photo":{0},"title":{0}}}"#, photo(handle)),
+            ..HostInvokeRequest::default()
+        };
+        let mut request = asked("blob:s");
+        assert_eq!(requested(&Two, PHOTO.requests, "s", &mut request), Ok(()));
+        assert_eq!(request.params["photo"], [photo("")]);
+        assert_eq!(request.params["title"], [photo("blob:s")], "no reference");
+        assert_eq!(
+            request.event_data,
+            format!(r#"{{"photo":{},"title":{}}}"#, photo(""), photo("blob:s"))
+        );
+        let refused = requested(&Two, PHOTO.requests, "t", &mut asked("blob:s"));
+        assert_eq!(refused, Err(NO_GRANT));
+
+        let mut saved = session("s", "", SavedInvokes::Resumed(Vec::new()));
+        for processor_type in ["x-print", "x-other"] {
+            saved.host_invokes.push(SavedHostInvoke {
+                processor_type: processor_type.to_string(),
+                data: request.event_data.clone(),
+                ..SavedHostInvoke::default()
+            });
+        }
+        assert_eq!(reached(&saved), ["s: 7 bytes of ab"]);
     }
 
     /// docs/adr/0153, D3: what leaves a session names the blob as its store does, whatever
@@ -747,6 +858,7 @@ mod tests {
                     path: &[HeldStep::Items],
                 },
             ],
+            requests: &[],
             children: PHOTO.children,
         };
         let events = BlobPaths::of_events(&LENDER);

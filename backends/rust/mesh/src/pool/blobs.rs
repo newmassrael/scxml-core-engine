@@ -24,6 +24,9 @@
 //!   given, which the store is asked for before the envelope is taken in ([`Ledger::arriving`]), and
 //!   what it is sent names one the same way ([`BlobCrossing`]). Each blob it names or is told of is
 //!   leased to it again by the session's next write.
+//! * **A host answers in transit.** What an invocation made is held for it where its result is kept
+//!   (`ExchangeStore::keep_result`), and the write that keeps the session past the invocation gives
+//!   the session its own grant as that one ends ([`BlobDoor::brought`]).
 //! * **A published value is a carrier.** Its row in the changelog names its blobs in transit and holds
 //!   a grant of each ([`Ledger::published`]); a subscriber is told of them by handles of its own, and
 //!   leased them, as the row leaves the store ([`RowBlobs`]), with no session asked.
@@ -457,6 +460,12 @@ struct Known {
     /// Those of them named by an envelope that waits for the one before it, as the last checkpoint
     /// planned holds them: what the event is taken in by once it is let go.
     waiting: BTreeSet<GrantPlace>,
+    /// How many bytes each blob has that a host completed an invocation of a session with since the
+    /// last write kept and the session has not taken in yet, by the session and the blob.
+    brought: BTreeMap<(String, Address), u64>,
+    /// The grants of sessions that a host was asked to end: nothing the session still says by their
+    /// handles names a blob, and the next write ends each.
+    released: BTreeSet<GrantPlace>,
 }
 
 /// What the sessions of one key's tree hold of blobs while this process serves the key: the door
@@ -706,7 +715,9 @@ impl Ledger {
             let held: BTreeMap<&str, Blob> = known
                 .grants
                 .iter()
-                .filter(|(place, _)| place.kind == HolderKind::Session)
+                .filter(|(place, _)| {
+                    place.kind == HolderKind::Session && !known.released.contains(place)
+                })
                 .map(|(place, held)| (place.handle.as_str(), held.blob))
                 .collect();
             self.side.events.renamed(event, page, &mut |name| {
@@ -743,6 +754,9 @@ impl Ledger {
             }
         }
         known.grants.retain(|_, held| held.in_store != InStore::No);
+        let grants = &known.grants;
+        known.released.retain(|place| grants.contains_key(place));
+        known.brought.clear();
         known.crossed = carried(&known.grants);
         let waiting = &known.waiting;
         known.named.retain(|place, _| waiting.contains(place));
@@ -759,6 +773,9 @@ impl Ledger {
         match name {
             BlobName::Handle { handle, .. } => {
                 let place = place(holder, handle.to_string());
+                if known.released.contains(&place) {
+                    return None;
+                }
                 let held = known.grants.get(&place)?.blob;
                 Some((place, held))
             }
@@ -792,7 +809,11 @@ impl BlobDoor for Ledger {
             kind: HolderKind::Session,
             id: session,
         };
-        let blob = known.grants.get(&place(holder, handle.to_string()))?.blob;
+        let place = place(holder, handle.to_string());
+        if known.released.contains(&place) {
+            return None;
+        }
+        let blob = known.grants.get(&place)?.blob;
         known.crossed.insert(blob.address, blob.size);
         Some(blob.in_transit())
     }
@@ -805,12 +826,62 @@ impl BlobDoor for Ledger {
         };
         let (place, blob) = self.given(&known, holder, &address_named(&blob.sha256)?)?;
         let handle = place.handle.clone();
+        known.brought.remove(&(session.to_string(), blob.address));
+        known.released.remove(&place);
         let in_store = InStore::No;
         known
             .grants
             .entry(place)
             .or_insert(Granted { blob, in_store });
         Some(handle)
+    }
+
+    fn brought(&self, session: &str, blob: &BlobInTransit) {
+        let Some(address) = address_named(&blob.sha256) else {
+            return;
+        };
+        let mut known = lock(&self.known);
+        known.crossed.insert(address, blob.size);
+        known
+            .brought
+            .insert((session.to_string(), address), blob.size);
+    }
+
+    fn usage(&self, session: &str, more: Option<&BlobInTransit>) -> u64 {
+        let known = lock(&self.known);
+        let mut of_session: BTreeMap<Address, u64> = known
+            .grants
+            .iter()
+            .filter(|(place, _)| {
+                place.kind == HolderKind::Session
+                    && place.holder == session
+                    && !known.released.contains(place)
+            })
+            .map(|(_, held)| (held.blob.address, held.blob.size))
+            .collect();
+        let brought = known.brought.iter();
+        of_session.extend(
+            brought
+                .filter(|((holder, _), _)| holder == session)
+                .map(|((_, address), size)| (*address, *size)),
+        );
+        of_session.extend(more.and_then(|more| Some((address_named(&more.sha256)?, more.size))));
+        of_session
+            .values()
+            .fold(0, |sum, size| sum.saturating_add(*size))
+    }
+
+    fn release(&self, session: &str, blob: &BlobInTransit) -> bool {
+        let Some(address) = address_named(&blob.sha256) else {
+            return false;
+        };
+        let holder = Holder {
+            kind: HolderKind::Session,
+            id: session,
+        };
+        let place = place(holder, self.side.handle(holder, &address));
+        let mut known = lock(&self.known);
+        known.grants.contains_key(&place) && known.released.insert(place)
     }
 }
 
@@ -990,7 +1061,7 @@ mod tests {
     use alloc::format;
     use alloc::vec;
     use sce_rust_runtime::json::Value;
-    use sce_rust_runtime::saved_state::{BlobPlace, HeldStep};
+    use sce_rust_runtime::saved_state::{BlobPlace, HeldStep, SavedEvent};
     use sce_rust_session_store::blob_conformance::{holders_of, keep_one};
     use sce_rust_session_store::{MemoryStore, SessionStore, Write, WriteError};
 
@@ -1004,6 +1075,7 @@ mod tests {
             of: "photo.added",
             path: &[HeldStep::Field("photo")],
         }],
+        requests: &[],
         children: &[],
     };
 
@@ -1307,6 +1379,79 @@ mod tests {
 
         let ended = ledger.ended(0);
         assert!(matches!(ended.as_slice(), [Moved::Ended { place }] if place.handle == b));
+    }
+
+    /// What a host made for a session counts as the session's from when it answered, is the
+    /// session's to take in, and is held by the write that keeps what took it in or the answer still
+    /// queued. Red if a blob is counted twice, or is charged to another session; if the answer gives
+    /// no right to take it in; or if the event that carries it is kept and its blob is not.
+    #[test]
+    fn what_a_host_brought_is_the_sessions_to_take_in() {
+        let store = uploaded();
+        let side = side(&store);
+        let ledger = Ledger::load(&side, None, 0).expect("nothing to read");
+        assert_eq!(ledger.usage(ROOM.id, None), 0);
+        assert_eq!(ledger.usage(ROOM.id, Some(&in_transit(&A))), 8);
+        ledger.brought(ROOM.id, &in_transit(&A));
+        assert_eq!(ledger.usage(ROOM.id, None), 8);
+        assert_eq!(ledger.usage(ROOM.id, Some(&in_transit(&A))), 8, "one blob");
+        assert_eq!(ledger.usage(ROOM.id, Some(&in_transit(&B))), 16);
+        assert_eq!(ledger.usage("s2", None), 0, "another session's");
+
+        let mut waits = checkpoint("", None);
+        waits.state.external.push(SavedEvent {
+            name: "photo.added".to_string(),
+            data: photo("", &A),
+            ..SavedEvent::default()
+        });
+        let moved = ledger.plan(&waits, 0);
+        assert!(matches!(moved.as_slice(), [Moved::Given { address, .. }] if *address == A));
+        write(&store, &moved).expect("a write");
+        ledger.settle(&moved);
+        let ledger = Ledger::load(&side, Some(&waits), 0).expect("its grants");
+        assert_eq!(ledger.usage(ROOM.id, None), 8);
+        let handle = ledger
+            .take(ROOM.id, &in_transit(&A))
+            .expect("it is its own");
+        assert_eq!(ledger.usage(ROOM.id, None), 8);
+        assert_eq!(ledger.plan(&checkpoint(&handle, None), 0), []);
+    }
+
+    /// A release ends the grant with the next write, though the state still says the handle, and the
+    /// blob given again is held again. Red if the handle names the blob on, if the released one is
+    /// charged, or if the write keeps the grant because a variable still says it.
+    #[test]
+    fn a_released_blob_is_the_sessions_no_more() {
+        let store = uploaded();
+        let ledger = Ledger::load(&side(&store), None, 0).expect("nothing to read");
+        assert!(!ledger.release(ROOM.id, &in_transit(&A)), "it had none");
+        ledger.cross(&[blob(A)]);
+        let handle = ledger.take(ROOM.id, &in_transit(&A)).expect("it crossed");
+        let held = checkpoint(&handle, None);
+        let moved = ledger.plan(&held, 0);
+        write(&store, &moved).expect("a write");
+        ledger.settle(&moved);
+
+        assert!(!ledger.release("s2", &in_transit(&A)), "another session's");
+        assert!(ledger.release(ROOM.id, &in_transit(&A)));
+        assert!(!ledger.release(ROOM.id, &in_transit(&A)), "once");
+        assert_eq!(ledger.held(ROOM.id, &handle), None);
+        assert_eq!(ledger.usage(ROOM.id, None), 0);
+        let moved = ledger.plan(&held, 0);
+        assert!(matches!(moved.as_slice(), [Moved::Ended { place }] if place.handle == handle));
+
+        ledger.brought(ROOM.id, &in_transit(&A));
+        let again = ledger.take(ROOM.id, &in_transit(&A));
+        assert_eq!(again, Some(handle), "made again before the write");
+        assert_eq!(
+            ledger.plan(&held, 0).len(),
+            1,
+            "the store may hold it or not"
+        );
+        let moved = ledger.plan(&held, 0);
+        write(&store, &moved).expect("a write");
+        ledger.settle(&moved);
+        assert_eq!(holders(&store, &A), [(ROOM.kind, ROOM.id.to_string())]);
     }
 
     /// D3: a digest is no proof that its blob may be had. A session is given a reference in transit

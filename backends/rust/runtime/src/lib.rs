@@ -669,7 +669,7 @@ pub mod transition_observer;
 /// root because every generated host interface that states a duty spells it.
 pub use action_realization::ActionRealization;
 #[cfg(feature = "std")]
-pub use blob_door::{BlobDoor, BlobInTransit};
+pub use blob_door::{BlobDoor, BlobInTransit, SessionBlobs};
 pub use clock::SceClock;
 /// docs/adr/0168, stage 2, step 5: what the run of a compiled machine whose
 /// document invokes keeps of its invocations. `std` only, as `<invoke>` is.

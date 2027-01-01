@@ -1033,6 +1033,9 @@
                     // docs/adr/0243, D6: only a call of a seam is made for the
                     // entry of a journal.
                     carried: None,
+                    // docs/adr/0153, D3: the engine writes the references it
+                    // asks with in transit, and says what it may ask of them.
+                    blobs: None,
                 });
                 if !started {
                     // §scxml-6.4.1: declared but no invoker registered. The

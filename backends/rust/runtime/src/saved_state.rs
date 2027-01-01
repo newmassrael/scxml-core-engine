@@ -63,7 +63,7 @@ pub use blobs::{
     blobs_reached, BlobHolder, BlobName, BlobPaths, BlobPlace, BlobPlaces, ChildBlobPlaces,
     NamedBlob,
 };
-pub(crate) use blobs::{in_transit, sent, taken};
+pub(crate) use blobs::{in_transit, requested, sent, taken};
 pub use tables::{
     map_rows_read_into, map_rows_to_saved, set_rows_read_into, set_rows_to_saved, settled_places,
     table_of_rows, MovedRoom, SavedRow, SavedRows, SavedTable, TablePlaces,
@@ -5073,6 +5073,9 @@ fn rearm_host_invokes<P: StatePolicy>(
                 // docs/adr/0243, D6: named again by the entry the session took
                 // last, which the host keeps beside the saved state.
                 carried: None,
+                // docs/adr/0153, D3: what the state holds of it is in transit,
+                // as the host was handed it.
+                blobs: None,
             },
             deadline,
         );

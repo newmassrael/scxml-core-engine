@@ -13,27 +13,37 @@
 //! variables and events, so its places are its own document's: a parent names the
 //! children that have any.
 
+use std::collections::{BTreeMap, BTreeSet};
+
 use super::{records_held, starts_child, SavedHeldStep};
 use crate::forge::blob_ref::BLOB_REF_DOCUMENT;
+use crate::forge::standard_host::host_invokes;
+use crate::forge::typed_invoke::completion_of;
 use crate::forge::value_path::{statechart_scope, variable_place};
 use crate::forge::value_type::{TypeScope, ValueType};
 use crate::model::{Datamodel, SCXMLModel};
 
-/// The places of a machine's own variables and events, each by name.
+/// The places of a machine's own variables and events and of what it asks a host, each
+/// by name.
 #[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize)]
 pub struct StaticBlobPlaces {
     /// Each place below a variable, by the variable's id, in document order.
     pub variables: Vec<StaticBlobPlace>,
     /// Each place below the data of an event the document has a schema for, by
     /// the event's name, ordered by it: an event the machine is sent, and one it
-    /// sends, which waits in its state where the send is delayed.
+    /// sends, which waits in its state where the send is delayed. What a host
+    /// completes a typed invocation with is the event `done.invoke.<id>`'s.
     pub events: Vec<StaticBlobPlace>,
+    /// Each place below the request of a typed host-run `<invoke>`, by its `type`,
+    /// the first step its `<param>`, ordered by both: what the state keeps while the
+    /// invocation runs.
+    pub requests: Vec<StaticBlobPlace>,
 }
 
 /// A place a reference stands in.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 pub struct StaticBlobPlace {
-    /// The variable or the event.
+    /// The variable, the event, or the type of the invocation.
     pub of: String,
     /// The steps from its value to the reference.
     pub path: Vec<SavedHeldStep>,
@@ -41,7 +51,7 @@ pub struct StaticBlobPlace {
 
 impl StaticBlobPlaces {
     fn is_empty(&self) -> bool {
-        self.variables.is_empty() && self.events.is_empty()
+        self.variables.is_empty() && self.events.is_empty() && self.requests.is_empty()
     }
 }
 
@@ -79,21 +89,46 @@ fn own(model: &SCXMLModel) -> StaticBlobPlaces {
         .flat_map(|(id, ty)| below(id, &ty, &scope))
         .collect();
     // By the event, so that an event two aliases name is listed once.
-    let events: std::collections::BTreeMap<&str, &str> = model
+    let mut events: BTreeMap<String, &str> = model
         .imported_records
         .iter()
-        .map(|(alias, schema)| (schema.event_name.as_str(), alias.as_str()))
+        .map(|(alias, schema)| (schema.event_name.clone(), alias.as_str()))
         .collect();
+    // Two invocations of one type may ask with two records, as one whose schema the
+    // document names does.
+    let mut requests: BTreeSet<(&str, &str)> = BTreeSet::new();
+    for info in host_invokes(model) {
+        if model.imported_records.contains_key(info.request_record()) {
+            requests.insert((&info.invoke_type, info.request_record()));
+        }
+        if model.imported_records.contains_key(info.result_record()) {
+            events.insert(completion_of(&info.base.invoke_id), info.result_record());
+        }
+    }
+    let below_record = |of: &str, alias: &str| {
+        let record = ValueType::Record {
+            alias: alias.to_string(),
+        };
+        below(of, &record, &scope)
+    };
     let events = events
-        .into_iter()
-        .flat_map(|(event, alias)| {
-            let data = ValueType::Record {
-                alias: alias.to_string(),
-            };
-            below(event, &data, &scope)
-        })
+        .iter()
+        .flat_map(|(event, alias)| below_record(event, alias))
         .collect();
-    StaticBlobPlaces { variables, events }
+    let mut asked: Vec<StaticBlobPlace> = Vec::new();
+    for place in requests
+        .into_iter()
+        .flat_map(|(invoke_type, alias)| below_record(invoke_type, alias))
+    {
+        if !asked.contains(&place) {
+            asked.push(place);
+        }
+    }
+    StaticBlobPlaces {
+        variables,
+        events,
+        requests: asked,
+    }
 }
 
 /// Each place a reference stands in below a value of `ty` that `of` names.

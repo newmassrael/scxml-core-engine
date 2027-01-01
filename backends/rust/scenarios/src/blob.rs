@@ -278,9 +278,10 @@ pub fn the_data_of_an_event_lists_the_blobs_it_names() {
 /// its handle, and which blobs crossed. A session it gives a blob to holds it by
 /// `blob:<session>` and the blob's digest.
 #[derive(Default)]
-struct Ledger {
+pub struct Ledger {
     grants: Mutex<BTreeMap<(String, String), BlobInTransit>>,
     crossed: Mutex<Vec<BlobInTransit>>,
+    brought: Mutex<Vec<(String, BlobInTransit)>>,
 }
 
 impl Ledger {
@@ -318,9 +319,44 @@ impl BlobDoor for Ledger {
         let crossed = self.crossed.lock().expect("what crossed");
         crossed.contains(blob).then(|| {
             let handle = format!("blob:{session}:{}", blob.sha256);
-            self.give(session, &handle, &blob.sha256);
+            let grant = (session.to_string(), handle.clone());
+            let mut grants = self.grants.lock().expect("the grants");
+            grants.insert(grant, blob.clone());
+            let mut brought = self.brought.lock().expect("what a host brought");
+            brought.retain(|(owed, held)| owed != session || held != blob);
             handle
         })
+    }
+
+    fn brought(&self, session: &str, blob: &BlobInTransit) {
+        self.crossed
+            .lock()
+            .expect("what crossed")
+            .push(blob.clone());
+        let owed = (session.to_string(), blob.clone());
+        self.brought.lock().expect("what a host brought").push(owed);
+    }
+
+    fn usage(&self, session: &str, more: Option<&BlobInTransit>) -> u64 {
+        let grants = self.grants.lock().expect("the grants");
+        let brought = self.brought.lock().expect("what a host brought");
+        let held = grants.iter().map(|((holder, _), blob)| (holder, blob));
+        let owed = brought.iter().map(|(holder, blob)| (holder, blob));
+        let of_session: BTreeMap<&str, u64> = held
+            .chain(owed)
+            .filter(|(holder, _)| *holder == session)
+            .map(|(_, blob)| blob)
+            .chain(more)
+            .map(|blob| (blob.sha256.as_str(), blob.size))
+            .collect();
+        of_session.values().sum()
+    }
+
+    fn release(&self, session: &str, blob: &BlobInTransit) -> bool {
+        let mut grants = self.grants.lock().expect("the grants");
+        let before = grants.len();
+        grants.retain(|(holder, _), held| holder != session || held != blob);
+        grants.len() < before
     }
 }
 

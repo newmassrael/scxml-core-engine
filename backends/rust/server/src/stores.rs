@@ -269,6 +269,7 @@ mod tests {
             path: &[],
         }],
         events: &[],
+        requests: &[],
         children: &[],
     };
 

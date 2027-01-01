@@ -3180,6 +3180,22 @@ impl<P: StatePolicy> Engine<P> {
                 return true;
             }
         };
+        // docs/adr/0153, D3: what the session asks the host leaves it in transit.
+        if let Some(door) = engine.host_processors.tree_invokers().blob_door() {
+            let session = policy.own_session_id();
+            let passed =
+                crate::saved_state::requested(&**door, P::BLOBS.requests, session, &mut request);
+            if let Err(why) = passed {
+                if let Some(evt) = P::get_event_from_name("error.execution") {
+                    engine.raise(EventWithMetadata::platform_error(
+                        evt,
+                        crate::ErrorReason::ParamUnfit,
+                        &format!("<invoke type='{processor_type}' id='{invoke_id}'>: {why}"),
+                    ));
+                }
+                return true;
+            }
+        }
         // docs/adr/0150, D6: what the host may wait within, which it is told.
         request.deadline_ms = deadline;
         let deadline_at = deadline.map(|ms| engine.sched_now_plus(Duration::from_millis(ms)));
@@ -3645,7 +3661,7 @@ impl<P: StatePolicy> Engine<P> {
                 let event = P::get_event_name(P::event_of(delivered));
                 let session = self.policy.own_session_id();
                 match crate::saved_state::taken(
-                    door,
+                    &**door,
                     P::BLOBS.events,
                     session,
                     event,
@@ -4811,7 +4827,7 @@ impl<P: StatePolicy> EngineState<P> {
         data: &str,
     ) -> Result<Option<String>, &'static str> {
         match self.host_processors.tree_invokers().blob_door() {
-            Some(door) => crate::saved_state::sent(door, P::BLOBS.events, session, event, data),
+            Some(door) => crate::saved_state::sent(&**door, P::BLOBS.events, session, event, data),
             None => Ok(None),
         }
     }
@@ -6579,6 +6595,13 @@ impl<P: StatePolicy> EngineState<P> {
         // earlier one under the same id.
         request.session_id = session_id.to_string();
         request.incarnation = incarnation;
+        // docs/adr/0150, D2: a host that makes or ends a blob asks the door of the
+        // session's.
+        request.blobs = P::BLOBS
+            .any()
+            .then(|| self.host_processors.tree_invokers().blob_door())
+            .flatten()
+            .map(|door| crate::SessionBlobs::new(Arc::clone(door), session_id));
         let processor_type = request.processor_type.clone();
         let invoke_id = request.invoke_id.clone();
         // docs/adr/0243, D6: a call made for the entry of a journal is named by
@@ -6958,6 +6981,17 @@ impl<P: StatePolicy> EngineState<P> {
     ) -> Option<bool> {
         if !P::HAS_HOST_INVOKES {
             return None;
+        }
+        // docs/adr/0153, D3: a blob the host made is the session's to take in with
+        // the completion, whose name is the specific one `BLOBS` lists.
+        if ending.done && !P::BLOBS.events.is_empty() {
+            let door = self.host_processors.tree_invokers().blob_door();
+            if let Some((door, session)) = door.zip(self.host_processors.started_by(&ending)) {
+                let event = crate::invoke::create_done_invoke_event_name(ending.invoke_id);
+                for blob in crate::saved_state::in_transit(P::BLOBS.events, &event, ending.data) {
+                    door.brought(session, &blob);
+                }
+            }
         }
         let (event_name, metadata) = self.host_processors.end_started(ending)?;
         self.scheduler.drop_host_invoke_deadline(ending.token);

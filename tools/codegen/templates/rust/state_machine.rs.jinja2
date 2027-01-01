@@ -4634,6 +4634,7 @@ impl{{ policy_generics_decl }} StatePolicy for {{ machine_name }}Policy{{ policy
     const BLOBS: &'static ::sce_rust_runtime::saved_state::BlobPlaces = &::sce_rust_runtime::saved_state::BlobPlaces {
         variables: {{ blob_places_of(blob_places.variables) }},
         events: {{ blob_places_of(blob_places.events) }},
+        requests: {{ blob_places_of(blob_places.requests) }},
         children: &[
 {% for invoke_info in model.invokes | scxml_family %}
 {% if invoke_info.candidates %}

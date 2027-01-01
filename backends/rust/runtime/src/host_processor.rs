@@ -609,6 +609,17 @@ pub struct HostInvokeRequest {
     /// the call runs, so a restore that starts the call again names it by the
     /// same one.
     pub carried: Option<Box<crate::seam_call::CarriedEntry>>,
+    /// What the host may ask of the blobs of [`Self::session_id`] (docs/adr/0150,
+    /// D2; docs/adr/0153, D3); `None` where the host of its tree opened no door
+    /// ([`Engine::open_blob_door`](crate::Engine::open_blob_door)), and for a machine
+    /// that holds no blob. With it, a reference of [`Self::params`] and of
+    /// [`Self::event_data`] is in transit: its handle is empty, and its size and
+    /// digest are those of a blob the session holds. A host completes the
+    /// invocation with a reference in transit likewise, to a blob it holds for the
+    /// session until the write that keeps the session past the invocation. Without
+    /// it a reference is the document's text, and proves nothing. The engine fills
+    /// it as it starts the invocation.
+    pub blobs: Option<crate::SessionBlobs>,
 }
 
 /// How a host ends a host-run invocation of some session of a tree
@@ -752,8 +763,8 @@ impl TreeInvokers {
     }
 
     /// The door the tree's references pass, `None` where its host opened none.
-    pub(crate) fn blob_door(&self) -> Option<&dyn crate::BlobDoor> {
-        self.blob_door.get().map(std::sync::Arc::as_ref)
+    pub(crate) fn blob_door(&self) -> Option<&std::sync::Arc<dyn crate::BlobDoor>> {
+        self.blob_door.get()
     }
 
     /// Count one more start of a call of a seam that waits, until its mark is
@@ -1123,6 +1134,17 @@ impl HostProcessorRegistry {
         }
         self.started.remove(&key);
         true
+    }
+
+    /// The session that started `ending.token`, where that start is running.
+    pub(crate) fn started_by(&self, ending: &HostInvokeEnding<'_>) -> Option<&str> {
+        let named = |started: &&StartedInvoke| {
+            started.token == ending.token
+                && started.request.processor_type == ending.processor_type
+                && started.request.invoke_id == ending.invoke_id
+        };
+        let started = self.started.values().find(named)?;
+        Some(&started.request.session_id)
     }
 
     /// End start `ending.token` of the running invocation `ending` names, as

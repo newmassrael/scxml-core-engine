@@ -168,6 +168,7 @@ static PICTURES: BlobPlaces = BlobPlaces {
         path: &[],
     }],
     events: &[],
+    requests: &[],
     children: &[],
 };
 
