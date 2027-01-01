@@ -305,6 +305,8 @@ add_executable(sce_scxml_tests
     test_runtime/ImageTest.cpp
     # Its evaluator, on an image written by hand.
     test_runtime/ImageEvalTest.cpp
+    # A component run from it, on the profile's run of a test case.
+    test_runtime/ImageMachineTest.cpp
     # The JSON Canonicalization Scheme (RFC 8785) the test log is written in
     # (docs/SCE_TEST_PROFILE.md §12.5).
     test_runtime/CanonicalJsonTest.cpp
