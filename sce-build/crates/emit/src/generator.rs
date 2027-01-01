@@ -4230,6 +4230,7 @@ pub fn generate_rust_within(
     bounds: &RustBounds,
     externs: &crate::forge::extern_unit::ExternUnits,
 ) -> Result<String, GenerateError> {
+    crate::refuse_unserved_by_lane(model, Language::Rust)?;
     let lowered = crate::host_processor_analyzer::lower_mesh(model, Language::Rust);
     let model = lowered.as_ref();
     reject_static_datamodel_in_unsupported_lang(model, Language::Rust)?;
@@ -4759,6 +4760,7 @@ pub fn generate_with_templates(
     templates: &[(&str, &str)],
     no_std: bool,
 ) -> Result<String, GenerateError> {
+    crate::refuse_unserved_by_lane(model, Language::Rust)?;
     let bounds = RustBounds::of(model);
     let lowered = crate::host_processor_analyzer::lower_mesh(model, Language::Rust);
     let model = lowered.as_ref();
@@ -5683,6 +5685,7 @@ pub fn generate_cpp_for_engine(
     script_engine: ScriptEngineTarget,
     externs: &crate::forge::extern_unit::ExternUnits,
 ) -> Result<GeneratedOutput, GenerateError> {
+    crate::refuse_unserved_by_lane(model, Language::Cpp)?;
     let mut env = new_env();
     load_templates(&mut env, template_dir, Language::Cpp)?;
     filters::register_cpp_filters_for_engine(&mut env, &document_scope(model), script_engine);
@@ -5695,6 +5698,7 @@ pub fn generate_cpp_with_templates(
     templates: &[(&str, &str)],
     input_stem: &str,
 ) -> Result<GeneratedOutput, GenerateError> {
+    crate::refuse_unserved_by_lane(model, Language::Cpp)?;
     let mut env = new_env();
     load_template_strings(&mut env, templates, Language::Cpp)?;
     filters::register_cpp_filters(&mut env, &document_scope(model));
@@ -6066,6 +6070,7 @@ pub fn generate_c11(
     input_stem: &str,
     c_symbol_prefix: Option<&str>,
 ) -> Result<GeneratedOutput, GenerateError> {
+    crate::refuse_unserved_by_lane(model, Language::C11)?;
     let mut env = new_env();
     load_templates(&mut env, template_dir, Language::C11)?;
     filters::register_c11_filters(&mut env, &document_scope(model));
@@ -6078,6 +6083,7 @@ pub fn generate_c11_with_templates(
     templates: &[(&str, &str)],
     input_stem: &str,
 ) -> Result<GeneratedOutput, GenerateError> {
+    crate::refuse_unserved_by_lane(model, Language::C11)?;
     let mut env = new_env();
     load_template_strings(&mut env, templates, Language::C11)?;
     filters::register_c11_filters(&mut env, &document_scope(model));
@@ -7182,6 +7188,7 @@ pub fn generate_kotlin_for_engine(
     package_prefix: Option<&str>,
     script_engine: ScriptEngineTarget,
 ) -> Result<String, GenerateError> {
+    crate::refuse_unserved_by_lane(model, Language::Kotlin)?;
     let lowered = crate::host_processor_analyzer::lower_mesh(model, Language::Kotlin);
     let model = lowered.as_ref();
     reject_static_datamodel_in_unsupported_lang(model, Language::Kotlin)?;
@@ -7214,6 +7221,7 @@ pub fn generate_kotlin_with_templates(
     templates: &[(&str, &str)],
     package_prefix: Option<&str>,
 ) -> Result<String, GenerateError> {
+    crate::refuse_unserved_by_lane(model, Language::Kotlin)?;
     let lowered = crate::host_processor_analyzer::lower_mesh(model, Language::Kotlin);
     let model = lowered.as_ref();
     reject_static_datamodel_in_unsupported_lang(model, Language::Kotlin)?;
@@ -7449,6 +7457,7 @@ pub fn generate_go_for_module(
     template_dir: &Path,
     go_module_prefix: Option<&str>,
 ) -> Result<String, GenerateError> {
+    crate::refuse_unserved_by_lane(model, Language::Go)?;
     let lowered = crate::host_processor_analyzer::lower_mesh(model, Language::Go);
     let model = lowered.as_ref();
     reject_static_datamodel_in_unsupported_lang(model, Language::Go)?;
@@ -7478,6 +7487,7 @@ pub fn generate_go_with_templates(
     model: &SCXMLModel,
     templates: &[(&str, &str)],
 ) -> Result<String, GenerateError> {
+    crate::refuse_unserved_by_lane(model, Language::Go)?;
     let lowered = crate::host_processor_analyzer::lower_mesh(model, Language::Go);
     let model = lowered.as_ref();
     reject_static_datamodel_in_unsupported_lang(model, Language::Go)?;
@@ -7508,6 +7518,7 @@ pub fn generate_go_with_templates(
 
 /// Generate Swift code from an analyzed SCXMLModel (filesystem-based).
 pub fn generate_swift(model: &SCXMLModel, template_dir: &Path) -> Result<String, GenerateError> {
+    crate::refuse_unserved_by_lane(model, Language::Swift)?;
     // SCE_MESH.md §19: a Mesh send is a host-served `sce:mesh` send on a backend whose router is
     // the host's, as every backend but C++ carries it.
     let model = crate::host_processor_analyzer::lower_mesh(model, Language::Swift);
@@ -7532,6 +7543,7 @@ pub fn generate_swift_with_templates(
     model: &SCXMLModel,
     templates: &[(&str, &str)],
 ) -> Result<String, GenerateError> {
+    crate::refuse_unserved_by_lane(model, Language::Swift)?;
     let model = crate::host_processor_analyzer::lower_mesh(model, Language::Swift);
     let model = &*model;
     reject_static_datamodel_in_unsupported_lang(model, Language::Swift)?;
@@ -8059,6 +8071,7 @@ fn swift_saves_field(field: &crate::forge::static_lowering::StaticField) -> bool
 
 /// Generate Python code from an analyzed SCXMLModel (filesystem-based).
 pub fn generate_python(model: &SCXMLModel, template_dir: &Path) -> Result<String, GenerateError> {
+    crate::refuse_unserved_by_lane(model, Language::Python)?;
     let lowered = crate::host_processor_analyzer::lower_mesh(model, Language::Python);
     let model = lowered.as_ref();
     reject_static_datamodel_in_unsupported_lang(model, Language::Python)?;
@@ -8087,6 +8100,7 @@ pub fn generate_python_with_templates(
     model: &SCXMLModel,
     templates: &[(&str, &str)],
 ) -> Result<String, GenerateError> {
+    crate::refuse_unserved_by_lane(model, Language::Python)?;
     let lowered = crate::host_processor_analyzer::lower_mesh(model, Language::Python);
     let model = lowered.as_ref();
     reject_static_datamodel_in_unsupported_lang(model, Language::Python)?;

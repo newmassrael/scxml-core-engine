@@ -9,6 +9,11 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+use sce_build::forge::error::{GenerateError, NotServed};
+use sce_build::generator::{self, Language};
+use sce_build::model::SCXMLModel;
+use sce_build::parser::SCXMLParser;
+
 use tempfile::tempdir;
 
 /// The unit `sce-codegen generate -l rust` writes of the document at `path`.
@@ -146,5 +151,129 @@ fn a_machine_that_reaches_no_blob_prints_no_place() {
         let unit = unit(&fixture(name));
         assert!(!unit.contains("BLOBS"), "{name}:\n{unit}");
         assert!(!unit.contains("blobs_sent"), "{name}:\n{unit}");
+    }
+}
+
+/// The document at `path`, read and analyzed as a caller of the library reads
+/// one before it generates it.
+fn model(path: &Path) -> SCXMLModel {
+    let label = path.to_str().expect("a path of text");
+    let mut model = SCXMLParser::new()
+        .parse_file(label)
+        .unwrap_or_else(|refused| panic!("{label}: {refused}"));
+    sce_build::analyzer::analyze(&mut model, label);
+    model
+}
+
+/// What each library entry point of the backends answers of `model`, by the
+/// lane it writes. The template directory does not exist and the template
+/// strings are none, so an entry that reads a template before it refuses
+/// answers that the template is missing.
+fn entries(model: &SCXMLModel) -> [(Language, &'static str, Option<GenerateError>); 14] {
+    let nowhere = Path::new("no-template-directory");
+    [
+        (
+            Language::Rust,
+            "generate",
+            generator::generate(model, nowhere, false).err(),
+        ),
+        (
+            Language::Rust,
+            "generate_with_templates",
+            generator::generate_with_templates(model, &[], false).err(),
+        ),
+        (
+            Language::Cpp,
+            "generate_cpp",
+            generator::generate_cpp(model, nowhere, "fixture", None).err(),
+        ),
+        (
+            Language::Cpp,
+            "generate_cpp_with_templates",
+            generator::generate_cpp_with_templates(model, &[], "fixture").err(),
+        ),
+        (
+            Language::C11,
+            "generate_c11",
+            generator::generate_c11(model, nowhere, "fixture", None).err(),
+        ),
+        (
+            Language::C11,
+            "generate_c11_with_templates",
+            generator::generate_c11_with_templates(model, &[], "fixture").err(),
+        ),
+        (
+            Language::Kotlin,
+            "generate_kotlin",
+            generator::generate_kotlin(model, nowhere, None).err(),
+        ),
+        (
+            Language::Kotlin,
+            "generate_kotlin_with_templates",
+            generator::generate_kotlin_with_templates(model, &[], None).err(),
+        ),
+        (
+            Language::Go,
+            "generate_go",
+            generator::generate_go(model, nowhere).err(),
+        ),
+        (
+            Language::Go,
+            "generate_go_with_templates",
+            generator::generate_go_with_templates(model, &[]).err(),
+        ),
+        (
+            Language::Swift,
+            "generate_swift",
+            generator::generate_swift(model, nowhere).err(),
+        ),
+        (
+            Language::Swift,
+            "generate_swift_with_templates",
+            generator::generate_swift_with_templates(model, &[]).err(),
+        ),
+        (
+            Language::Python,
+            "generate_python",
+            generator::generate_python(model, nowhere).err(),
+        ),
+        (
+            Language::Python,
+            "generate_python_with_templates",
+            generator::generate_python_with_templates(model, &[]).err(),
+        ),
+    ]
+}
+
+/// docs/adr/0153, D9: a library caller is refused a machine that holds a
+/// reference to a blob for every lane but Rust, by the record, as the command
+/// refuses it. Red where an entry writes such a machine, panics over it, or
+/// reads a template before it refuses.
+#[test]
+fn every_library_entry_of_a_lane_without_blobs_refuses_a_machine_that_holds_one() {
+    let model = model(&fixture("blob_machine/blob_shelf.scxml"));
+    for (language, entry, refused) in entries(&model) {
+        let named = matches!(
+            refused,
+            Some(GenerateError::CodegenStandardHostTypeNotServed {
+                what: NotServed::Record { .. },
+                ..
+            })
+        );
+        assert_eq!(named, language != Language::Rust, "{entry}: {refused:?}");
+    }
+}
+
+/// docs/adr/0185, D8: the same holds of a construct only some lanes write, a
+/// print. Red where an entry asks what a lane runs and not what it writes.
+#[test]
+fn every_library_entry_of_a_lane_without_a_printer_refuses_a_print() {
+    let model = model(&fixture("static_datamodel/static_print.scxml"));
+    for (language, entry, refused) in entries(&model) {
+        let named = matches!(
+            refused,
+            Some(GenerateError::CodegenTextCodecNotServed { .. })
+        );
+        assert_eq!(named, language != Language::Rust, "{entry}: {refused:?}");
     }
 }

@@ -2007,6 +2007,82 @@ pub struct ModelEmitOptions<'a> {
     pub variants: Option<&'a variant_lift::Variants>,
 }
 
+/// Refuse `model` for `language` where it runs an operation, or holds a type,
+/// that the lane does not serve; `file` names the document in a refusal that
+/// points at one of its imports.
+fn refuse_unserved_operations(
+    model: &SCXMLModel,
+    language: generator::Language,
+    file: &str,
+) -> Result<(), forge::error::GenerateError> {
+    let lane = forge::standard_host::HostLane::Generated(language);
+    // docs/adr/0107, D8: a standard host type is served on the lanes its
+    // entry names, and a machine that runs one is refused for any other lane,
+    // on the `<invoke>` that runs it.
+    forge::standard_host::refuse_unserved(model, lane)?;
+    // docs/adr/0153, D9: a lane whose platform holds no blobs refuses a machine
+    // whose types reach a reference to one, by the record, as it refuses an
+    // operation by its type.
+    forge::blob_ref::refuse_unserved(&model.forge_imports, &model.imported_type_scope, file, lane)?;
+    // docs/adr/0109, D0: an enum field of a typed host-run request is read on
+    // the lanes that build it, and refused by name on every other.
+    forge::standard_host::refuse_enum_request_fields(model, lane)?;
+    // docs/adr/0162, D9 and D12: a decimal of a typed host-run result is held on
+    // the lanes that serve a decimal, and refused by name on every other.
+    forge::standard_host::refuse_decimal_results(model, lane)?;
+    // docs/adr/0109, D0 and D9: a record a COSE operation signs, seals,
+    // verifies or opens by name is encoded and decoded on the lanes whose
+    // runtime holds the record codec, and refused by name on every other.
+    forge::payload_record::refuse_unread(model, lane)?;
+    // docs/adr/0114, D1 and Scope: a fact said into the session's journal is
+    // made by the host core that keeps the journal, the Rust one, and refused by
+    // name on every other lane.
+    forge::journal::refuse_unkept(model, lane)?;
+    // docs/adr/0238, step 8: a person said to stand no more is ended by the write of
+    // the host core that keeps the members of open machines, the Rust one, and refused
+    // by name on every other lane.
+    forge::revocation::refuse_unserved(model, lane)
+}
+
+/// Refuse `model` for `language` where it holds a construct only some lanes
+/// write. Asked after the flows of its views are certified (docs/adr/0151,
+/// D10).
+fn refuse_unserved_constructs(
+    model: &SCXMLModel,
+    language: generator::Language,
+) -> Result<(), forge::error::GenerateError> {
+    let lane = forge::standard_host::HostLane::Generated(language);
+    // docs/adr/0151, D9 and D11: a view a machine holds is kept by the lane
+    // that prints its circuit, the Rust one, and refused by name on every
+    // other lane.
+    forge::view::held::refuse_unkept(model, lane)?;
+    // docs/adr/0185, D8 and docs/adr/0163, D12: a text codec, a print or a lift
+    // by a codec's grammar, is written on the lanes whose runtime holds the
+    // printer of a type's JSON binding and the reader of a text by a plan, and
+    // refused by name on every other, on the statement.
+    forge::print::refuse_unserved(model, lane)?;
+    // docs/adr/0170, the amendment of order step 6, item 11: a statechart that
+    // imports a seam is generated for the lanes whose machine calls one, and
+    // refused by name at the import on every other.
+    forge::seam_call::refuse_unserved(model, lane)
+}
+
+/// Every refusal of `model` that depends on the lane it is written for, as
+/// each library entry point of [`generator`] asks it before it writes: a
+/// machine the command refuses is one the library refuses, by the same name,
+/// and no template is read for it.
+pub(crate) fn refuse_unserved_by_lane(
+    model: &SCXMLModel,
+    language: generator::Language,
+) -> Result<(), forge::error::GenerateError> {
+    let file = model
+        .source_location
+        .as_ref()
+        .map_or(model.name.as_str(), |at| at.file.as_str());
+    refuse_unserved_operations(model, language, file)?;
+    refuse_unserved_constructs(model, language)
+}
+
 /// Emit every artifact one analysed model produces for one language.
 ///
 /// ⚠ ONE SITE, on purpose, and the reason is what an inline kind cost
@@ -2033,66 +2109,19 @@ pub fn emit_model_artifacts(
     language: generator::Language,
     options: &ModelEmitOptions<'_>,
 ) -> Result<generator::GeneratedOutput, CompileError> {
-    // docs/adr/0107, D8: a standard host type is served on the lanes its
-    // entry names, and a machine that runs one is refused for any other lane,
-    // on the `<invoke>` that runs it. Here because every route that writes a
-    // backend's machine comes through here (`generate`, `check`, the
-    // document set and each child a document carries), and the parse that
-    // holds the type to its records does not know the lane. The Interpreter's
-    // lane is asked where a document is lowered for it (`static_js`).
-    forge::standard_host::refuse_unserved(
-        model,
-        forge::standard_host::HostLane::Generated(language),
-    )
-    .map_err(|refused| locate_codegen_error(refused, source_name, model))?;
-    // docs/adr/0153, D9: a lane whose platform holds no blobs refuses a machine
-    // whose types reach a reference to one, by the record, as it refuses an
-    // operation by its type.
-    forge::blob_ref::refuse_unserved(
-        &model.forge_imports,
-        &model.imported_type_scope,
-        source_name,
-        forge::standard_host::HostLane::Generated(language),
-    )
-    .map_err(|refused| locate_codegen_error(refused, source_name, model))?;
+    // What the lane does not serve is refused here, because every route that
+    // writes a backend's machine comes through here (`generate`, `check`, the
+    // document set and each child a document carries), and the parse does not
+    // know the lane. The library entry points of `generator` ask the same two
+    // functions ([`refuse_unserved_by_lane`]). The Interpreter's lane is asked
+    // where a document is lowered for it (`static_js`).
+    refuse_unserved_operations(model, language, source_name)
+        .map_err(|refused| locate_codegen_error(refused, source_name, model))?;
     // docs/adr/0109, D17: the records of a signing or a sealing the machine
     // runs hold their bounds as this build resolved them, and a build that
     // moved one bound of a relation and not the other is refused here, where
     // the machine is written, on the `<invoke>` that reads both.
     forge::standard_host::refuse_broken_bound_relations(model)
-        .map_err(|refused| locate_codegen_error(refused, source_name, model))?;
-    // docs/adr/0109, D0: an enum field of a typed host-run request is read on
-    // the lanes that build it, and refused by name on every other, here for
-    // the same reason the refusal above is.
-    forge::standard_host::refuse_enum_request_fields(
-        model,
-        forge::standard_host::HostLane::Generated(language),
-    )
-    .map_err(|refused| locate_codegen_error(refused, source_name, model))?;
-    // docs/adr/0162, D9 and D12: a decimal of a typed host-run result is held on
-    // the lanes that serve a decimal, and refused by name on every other.
-    forge::standard_host::refuse_decimal_results(
-        model,
-        forge::standard_host::HostLane::Generated(language),
-    )
-    .map_err(|refused| locate_codegen_error(refused, source_name, model))?;
-    // docs/adr/0109, D0 and D9: a record a COSE operation signs, seals,
-    // verifies or opens by name is encoded and decoded on the lanes whose
-    // runtime holds the record codec, and refused by name on every other.
-    forge::payload_record::refuse_unread(
-        model,
-        forge::standard_host::HostLane::Generated(language),
-    )
-    .map_err(|refused| locate_codegen_error(refused, source_name, model))?;
-    // docs/adr/0114, D1 and Scope: a fact said into the session's journal is
-    // made by the host core that keeps the journal, the Rust one, and refused by
-    // name on every other lane.
-    forge::journal::refuse_unkept(model, forge::standard_host::HostLane::Generated(language))
-        .map_err(|refused| locate_codegen_error(refused, source_name, model))?;
-    // docs/adr/0238, step 8: a person said to stand no more is ended by the write of
-    // the host core that keeps the members of open machines, the Rust one, and refused
-    // by name on every other lane.
-    forge::revocation::refuse_unserved(model, forge::standard_host::HostLane::Generated(language))
         .map_err(|refused| locate_codegen_error(refused, source_name, model))?;
     // docs/adr/0151, D10: no value that leaves a machine depends on a row of a
     // filtered table. Certified where the machine is written, on every lane,
@@ -2101,27 +2130,11 @@ pub fn emit_model_artifacts(
     // runs can find the leak as well.
     forge::view::flows::certify(model, source_name)
         .map_err(|refused| model.with_enclosing_anchor(refused))?;
-    // docs/adr/0151, D9 and D11: a view a machine holds is kept by the lane
-    // that prints its circuit, the Rust one, and refused by name on every
-    // other lane.
-    forge::view::held::refuse_unkept(model, forge::standard_host::HostLane::Generated(language))
-        .map_err(|refused| locate_codegen_error(refused, source_name, model))?;
     // docs/adr/0114, D1: a child started locally keeps what it says in its own
     // engine, which no host core takes, on every lane.
     forge::journal::refuse_facts_of_children(model)
         .map_err(|refused| locate_codegen_error(refused, source_name, model))?;
-    // docs/adr/0185, D8 and docs/adr/0163, D12: a text codec, a print or a lift
-    // by a codec's grammar, is written on the lanes whose runtime holds the
-    // printer of a type's JSON binding and the reader of a text by a plan, and
-    // refused by name on every other, on the statement, here for the reason
-    // the refusals above are.
-    forge::print::refuse_unserved(model, forge::standard_host::HostLane::Generated(language))
-        .map_err(|refused| locate_codegen_error(refused, source_name, model))?;
-    // docs/adr/0170, the amendment of order step 6, item 11: a statechart that
-    // imports a seam is generated for the lanes whose machine calls one, and
-    // refused by name at the import on every other, here for the reason the
-    // refusals above are.
-    forge::seam_call::refuse_unserved(model, forge::standard_host::HostLane::Generated(language))
+    refuse_unserved_constructs(model, language)
         .map_err(|refused| locate_codegen_error(refused, source_name, model))?;
     // docs/adr/0169, D2 item 5: what a macrostep of the machine costs, held to
     // the budget its document declares, or the default of a macrostep, and to
