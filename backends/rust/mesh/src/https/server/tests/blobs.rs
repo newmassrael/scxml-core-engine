@@ -379,8 +379,8 @@ fn an_upload_that_is_not_what_it_says_leaves_nothing() {
     let bytes = bytes_of(1_000);
     let says = |fields: &[(&str, String)]| album.send(BlobMethod::Upload, None, fields, &[]).status;
     let [length, digest] = declared(&bytes);
-    assert_eq!(says(&[digest.clone()]), 411, "no length");
-    assert_eq!(says(&[length.clone()]), 400, "no digest");
+    assert_eq!(says(std::slice::from_ref(&digest)), 411, "no length");
+    assert_eq!(says(std::slice::from_ref(&length)), 400, "no digest");
     let above = (CONTENT_LENGTH_HEADER, (3 * CHUNK + 1).to_string());
     assert_eq!(says(&[above, digest.clone()]), 413, "above the bound");
 

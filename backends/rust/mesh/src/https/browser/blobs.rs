@@ -359,8 +359,8 @@ fn digest_of(text: &str) -> Option<[u8; 32]> {
         _ => None,
     };
     let mut digest = [0; 32];
-    for (byte, pair) in digest.iter_mut().zip(digits.chunks_exact(2)) {
-        *byte = value(pair[0])? << 4 | value(pair[1])?;
+    for (byte, &[high, low]) in digest.iter_mut().zip(digits.as_chunks::<2>().0) {
+        *byte = value(high)? << 4 | value(low)?;
     }
     Some(digest)
 }
