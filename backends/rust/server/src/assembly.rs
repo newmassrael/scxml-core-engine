@@ -542,6 +542,9 @@ impl Assembly {
                     if let Some(values) = pool.values() {
                         server.keep_subscriptions(Arc::clone(values), &machine);
                     }
+                    if let Some((store, handles)) = &kept.blobs {
+                        server.keep_blobs(Arc::clone(store), handles, &machine);
+                    }
                 }
                 // Its client has no mailbox, is no member and subscribes to nothing.
                 DoorServer::HttpApi(_) => {}

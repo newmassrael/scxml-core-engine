@@ -7,24 +7,29 @@
 //! An instance of an open machine has an album publish a photo it uploaded, lets go of it, and only
 //! then subscribes to the album's cover, over the binding of the server generated from
 //! tests/server/deployments/album.
+//!
+//! The same instance moves the photo itself through that server's blob routes (D6).
 
+use std::io::Cursor;
 use std::sync::mpsc::{self, Receiver};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use sce_rust_crypto::blobs::Reference;
 use sce_rust_crypto::cose::TrustedKey;
 use sce_rust_crypto::ed25519::KeyPair;
 use sce_rust_mesh::endpoint::{Transport, ValueAsk};
 use sce_rust_mesh::https::adapter::{AdapterSettings, HyperTransport, ProxyPolicy};
-use sce_rust_mesh::https::client::{ClientSettings, HttpsClient};
+use sce_rust_mesh::https::blobs::BlobFailure;
+use sce_rust_mesh::https::client::{BlobClient, ClientSettings, HttpsClient};
 use sce_rust_mesh::https::signature::RequestSigner;
-use sce_rust_mesh::https::Credential;
+use sce_rust_mesh::https::{Credential, HttpsTransport};
 use sce_rust_mesh::link::LinkEvent;
 use sce_rust_mesh::peers::{KeyFrom, Subscribed};
 use sce_rust_runtime::json::{self, Value};
 use sce_rust_session_store::blob::{Holder, HolderKind};
 use sce_server_suite::album::{
-    act_data, door_in, name_of, Named, Photos, ACT, COVER, DOOR, DOOR_SEED,
+    act_data, door_in, name_of, photo_of, Named, Photos, ACT, COVER, DOOR, DOOR_SEED,
 };
 use sce_server_suite::clock::wall_ms;
 use sce_server_suite::process::{Program, ServerOptions, ServerProcess};
@@ -54,6 +59,7 @@ const OWN: [u8; 32] = [0x21; 32];
 /// The instance, joined, and what its link told it.
 struct Viewer {
     client: HttpsClient,
+    blobs: BlobClient,
     told: Receiver<LinkEvent>,
     ids: Ids,
 }
@@ -63,7 +69,7 @@ impl Viewer {
         let address = server
             .address("127.0.0.1:9442")
             .unwrap_or_else(|why| panic!("{why}"));
-        let port = HyperTransport::new(
+        let adapter = HyperTransport::new(
             AdapterSettings {
                 proxy: ProxyPolicy::Direct,
                 ..AdapterSettings::default()
@@ -71,6 +77,7 @@ impl Viewer {
             sce_rust_tls::default_provider(),
         )
         .expect("an adapter");
+        let port = Arc::new(adapter);
         let sessions = ALBUM_MACHINE.sessions.expect("the albums are pooled");
         let [cover] = sessions.subscribable else {
             panic!("an album publishes one value");
@@ -96,7 +103,7 @@ impl Viewer {
                     Credential::Key(RequestSigner::new(KeyPair::from_seed(&OWN))),
                 )
             },
-            Arc::new(port),
+            Arc::clone(&port) as Arc<dyn HttpsTransport>,
             move |event| {
                 // A scenario that stopped listening has ended.
                 let _ = tell.send(event);
@@ -104,6 +111,7 @@ impl Viewer {
         )
         .expect("a client");
         Viewer {
+            blobs: client.blobs(port, PATIENCE),
             client,
             told,
             ids: Ids::of(VIEWER, 1),
@@ -144,6 +152,23 @@ impl Viewer {
         assert!(answer.is_ok_reply(), "{answer:?}");
     }
 
+    /// Subscribes to the album's cover.
+    fn subscribes(&self) {
+        let asked = ValueAsk {
+            value: COVER,
+            ends: false,
+            data: r#"{"album":"summer"}"#,
+        };
+        let transport = &mut self.client.transport();
+        assert!(
+            matches!(
+                transport.subscribe(SERVER.declared.name, &asked),
+                Some(Ok(()))
+            ),
+            "the client subscribes"
+        );
+    }
+
     /// What the album's cover is told to be next, its photo if it has one.
     fn cover(&self) -> Option<Named> {
         let told = self.hears("cover", |event| match event {
@@ -155,13 +180,10 @@ impl Viewer {
     }
 }
 
-/// Red if a row holds no grant of its own, if a subscriber is told the handle of another or one it
-/// has no grant under, or if a row that is replaced goes on holding what it named.
-#[test]
-fn a_subscriber_reads_the_photo_a_value_names() {
-    let scratch = Scratch::new("photo-published");
+/// The server over the store in `scratch`, taking work in, and the photos it keeps.
+fn serving(scratch: &Scratch) -> (Photos, ServerProcess) {
     let options = ServerOptions {
-        members: vec![sealed::wrapped_in(&scratch), door_in(&scratch)],
+        members: vec![sealed::wrapped_in(scratch), door_in(scratch)],
         ..ServerOptions::new(SERVER, scratch.store())
     };
     let photos = Photos::open(&scratch.store()).unwrap_or_else(|error| panic!("{error}"));
@@ -170,6 +192,15 @@ fn a_subscriber_reads_the_photo_a_value_names() {
     server
         .await_ready(PATIENCE)
         .unwrap_or_else(|why| panic!("{why}"));
+    (photos, server)
+}
+
+/// Red if a row holds no grant of its own, if a subscriber is told the handle of another or one it
+/// has no grant under, or if a row that is replaced goes on holding what it named.
+#[test]
+fn a_subscriber_reads_the_photo_a_value_names() {
+    let scratch = Scratch::new("photo-published");
+    let (photos, server) = serving(&scratch);
     let mut viewer = Viewer::new(&server);
     let name = name_of(VIEWER);
     let of_viewer = Holder {
@@ -187,21 +218,7 @@ fn a_subscriber_reads_the_photo_a_value_names() {
     photos.sweep(wall_ms());
     assert_eq!(kinds(), [HolderKind::Session, HolderKind::ChangelogRow]);
 
-    let asked = ValueAsk {
-        value: COVER,
-        ends: false,
-        data: r#"{"album":"summer"}"#,
-    };
-    assert!(
-        matches!(
-            viewer
-                .client
-                .transport()
-                .subscribe(SERVER.declared.name, &asked),
-            Some(Ok(()))
-        ),
-        "the client subscribes"
-    );
+    viewer.subscribes();
     let named = viewer.cover().expect("the cover has a photo");
     let read = photos.read(of_viewer, &named.handle, wall_ms());
     assert_eq!(read.expect("the blob it was told of"), b"on the cover");
@@ -213,5 +230,51 @@ fn a_subscriber_reads_the_photo_a_value_names() {
     photos.sweep(wall_ms());
     assert_eq!(kinds(), [], "nothing names it any more");
     assert_eq!(photos.count(), 0);
+    viewer.client.stop();
+}
+
+/// D6: an instance uploads a photo to the generated server, has an album publish it, and downloads it
+/// by the handle the album's subscribers are told; what it lets go of it is not handed again, and what
+/// its deployment does not take it is refused. Red if the server serves no blob route, makes the
+/// handles of its clients under another key than its pool's, or takes more than its document bounds.
+#[test]
+fn a_photo_is_uploaded_to_an_album_and_downloaded_from_its_cover() {
+    let scratch = Scratch::new("photo-moved");
+    let (photos, server) = serving(&scratch);
+    let mut viewer = Viewer::new(&server);
+    viewer.hears("server", |event| {
+        matches!(event, LinkEvent::Ready(_)).then_some(())
+    });
+
+    let given = viewer
+        .blobs
+        .upload(&mut Cursor::new(b"from a phone"))
+        .expect("the server takes the photo");
+    viewer.shows(Some(&photo_of(&given)));
+    viewer.subscribes();
+    let told = viewer.cover().expect("the cover has a photo");
+    let shown = Reference {
+        handle: told.handle,
+        ..given.clone()
+    };
+    let mut bytes = Vec::new();
+    let downloaded = viewer.blobs.download(&shown).fetch(&mut bytes);
+    assert_eq!(downloaded, Ok(()));
+    assert_eq!(bytes, b"from a phone");
+
+    viewer.blobs.release(&shown.handle).expect("it lets go");
+    let refused = |outcome: Result<(), BlobFailure>| match outcome {
+        Err(BlobFailure::Refused {
+            status,
+            proved: true,
+            ..
+        }) => status,
+        other => panic!("not refused by the server: {other:?}"),
+    };
+    let gone = viewer.blobs.download(&shown).fetch(&mut Vec::new());
+    assert_eq!(refused(gone), 404, "the client holds it no more");
+    assert_eq!(photos.count(), 1, "the album does");
+    let large = viewer.blobs.upload(&mut Cursor::new([0; 1_001]));
+    assert_eq!(refused(large.map(|_| ())), 413, "past the document's bound");
     viewer.client.stop();
 }

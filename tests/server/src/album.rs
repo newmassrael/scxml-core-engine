@@ -13,7 +13,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
-use sce_rust_crypto::blobs::{BlobError, Blobs, Declared, HandleKey, Leases};
+use sce_rust_crypto::blobs::{BlobError, Blobs, Declared, HandleKey, Leases, Reference};
 use sce_rust_crypto::sealed::Sealed;
 use sce_rust_crypto::secret_file;
 use sce_rust_mesh::checkpoint;
@@ -126,6 +126,20 @@ impl Named {
     pub fn in_data(data: &str) -> Option<Named> {
         Named::of(json::parse(data).ok()?.member("photo")?)
     }
+}
+
+/// The blob a client was granted for its upload, as it hands it to a machine.
+pub fn photo_of(given: &Reference) -> Value {
+    Value::Object(vec![
+        ("handle".to_string(), Value::Text(given.handle.clone())),
+        ("size".to_string(), Value::Text(given.size.to_string())),
+        ("sha256".to_string(), Value::Text(hex(&given.sha256))),
+        (
+            "media_type".to_string(),
+            Value::Text("image/png".to_string()),
+        ),
+        ("name".to_string(), Value::Text("photo.png".to_string())),
+    ])
 }
 
 /// Every reference within `value` that names something, whatever holds it, a text that is JSON or
@@ -246,16 +260,7 @@ impl Photos {
                 upload.finish(Declared::default(), None, now_ms)
             })
             .unwrap_or_else(|error| panic!("a photo of {client} is not taken: {error}"));
-        Value::Object(vec![
-            ("handle".to_string(), Value::Text(given.handle)),
-            ("size".to_string(), Value::Text(given.size.to_string())),
-            ("sha256".to_string(), Value::Text(hex(&given.sha256))),
-            (
-                "media_type".to_string(),
-                Value::Text("image/png".to_string()),
-            ),
-            ("name".to_string(), Value::Text("photo.png".to_string())),
-        ])
+        photo_of(&given)
     }
 
     /// The bytes the holder `holder` reads by `handle` at `now_ms`.

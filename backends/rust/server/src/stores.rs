@@ -17,7 +17,6 @@ use sce_rust_mesh::https::principal::AddressKey;
 use sce_rust_mesh::pool::PoolStores;
 use sce_rust_mesh::queues::Queues;
 use sce_rust_runtime::saved_state::BlobPlaces;
-use sce_rust_session_store::blob::BlobHandles;
 use sce_rust_session_store::{
     AuditStore, BlobStore, CredentialStore, ExchangeStore, Failure, JournalStore, KvStore,
     MembershipStore, OutboundCredentialStore, PublishingStore, QueueStore, RevokedMember,
@@ -53,11 +52,14 @@ pub(crate) struct Pooled {
     pub(crate) stores: PoolStores,
     /// The same handle, for the doors that judge the machine's instances by it.
     pub(crate) members: Arc<dyn MembershipStore>,
+    /// The same handle and what makes the handles of its blobs, for the doors whose clients upload
+    /// and download them; `None` for a machine that holds references to none.
+    pub(crate) blobs: Option<(Arc<dyn BlobStore>, HandleKey)>,
 }
 
 impl Pooled {
     /// What either form of the store keeps, of `handle`.
-    fn over<S>(handle: S, queues: &Arc<Queues>, handles: Option<Arc<dyn BlobHandles>>) -> Self
+    fn over<S>(handle: S, queues: &Arc<Queues>, handles: Option<HandleKey>) -> Self
     where
         S: JournalStore + QueueStore + PublishingStore + BlobStore + 'static,
     {
@@ -67,12 +69,13 @@ impl Pooled {
             .values()
             .queues(Arc::clone(queues))
             .journal();
-        let kept = match handles {
-            Some(handles) => kept.blobs(handles),
+        let kept = match &handles {
+            Some(handles) => kept.blobs(Arc::new(handles.clone())),
             None => kept,
         };
         Self {
             stores: kept.into(),
+            blobs: handles.map(|handles| (Arc::clone(&handle) as Arc<dyn BlobStore>, handles)),
             members: handle,
         }
     }
@@ -173,7 +176,7 @@ impl Stores {
     /// What makes the handles of the blobs the store keeps (docs/adr/0153, D3), the key drawn into
     /// the key ring at `now_ms` where it holds none. A server given no key-encryption key has no ring
     /// to keep one in, and serves no machine that holds references to blobs.
-    fn blob_handles(&self, machine: &str, now_ms: u64) -> Result<Arc<dyn BlobHandles>, Refusal> {
+    fn blob_handles(&self, machine: &str, now_ms: u64) -> Result<HandleKey, Refusal> {
         let ring = self.keyring().ok_or_else(|| {
             Refusal::new(
                 exit::CONFIG,
@@ -183,14 +186,12 @@ impl Stores {
                 ),
             )
         })?;
-        HandleKey::from_keyring(&ring, now_ms, &mut SystemRandom)
-            .map(|key| Arc::new(key) as Arc<dyn BlobHandles>)
-            .map_err(|error| {
-                Refusal::new(
-                    exit::CONFIG,
-                    format!("the key of the handles of blobs was not read: {error}"),
-                )
-            })
+        HandleKey::from_keyring(&ring, now_ms, &mut SystemRandom).map_err(|error| {
+            Refusal::new(
+                exit::CONFIG,
+                format!("the key of the handles of blobs was not read: {error}"),
+            )
+        })
     }
 
     /// What the pool of `machine`, whose sessions hold references to blobs at `places`, keeps its
@@ -250,7 +251,7 @@ mod tests {
     use sce_rust_crypto::keyring::Purpose;
     use sce_rust_mesh::pool::StorePart;
     use sce_rust_runtime::saved_state::BlobPlace;
-    use sce_rust_session_store::blob::{Holder, HolderKind};
+    use sce_rust_session_store::blob::{BlobHandles as _, Holder, HolderKind};
     use sce_rust_session_store::{
         Changes, Fact, FactData, Journal, KeyUse, Person, SessionStore, Terms, Write,
     };
@@ -377,6 +378,7 @@ mod tests {
         assert_eq!(refused.status(), exit::CONFIG);
         let served = pooled(&stores, "orders", &BlobPlaces::NONE).expect("needs no ring");
         assert!(!served.stores.keeps(StorePart::Blobs));
+        assert!(served.blobs.is_none());
 
         let holder = Holder {
             kind: HolderKind::Session,
