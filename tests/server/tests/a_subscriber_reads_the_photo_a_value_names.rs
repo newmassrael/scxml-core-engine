@@ -10,6 +10,8 @@
 //!
 //! The same instance moves the photo itself through that server's blob routes (D6).
 
+use std::cell::RefCell;
+use std::collections::VecDeque;
 use std::io::Cursor;
 use std::sync::mpsc::{self, Receiver};
 use std::sync::Arc;
@@ -61,6 +63,9 @@ struct Viewer {
     client: HttpsClient,
     blobs: BlobClient,
     told: Receiver<LinkEvent>,
+    /// What it was told while it waited for something else, in order: the answer to a request and
+    /// the value the request changed come over two exchanges, either first.
+    passed: RefCell<VecDeque<LinkEvent>>,
     ids: Ids,
 }
 
@@ -114,12 +119,22 @@ impl Viewer {
             blobs: client.blobs(port, PATIENCE),
             client,
             told,
+            passed: RefCell::default(),
             ids: Ids::of(VIEWER, 1),
         }
     }
 
-    /// The next thing it is told that `picked` picks.
-    fn hears<T>(&self, what: &str, picked: impl Fn(LinkEvent) -> Option<T>) -> T {
+    /// The next thing it is told that `picked` picks, of what it was told and nothing picked first.
+    fn hears<T>(&self, what: &str, picked: impl Fn(&LinkEvent) -> Option<T>) -> T {
+        let mut passed = self.passed.borrow_mut();
+        let found = passed
+            .iter()
+            .enumerate()
+            .find_map(|(at, event)| picked(event).map(|picked| (at, picked)));
+        if let Some((at, picked)) = found {
+            passed.remove(at);
+            return picked;
+        }
         let deadline = Instant::now() + PATIENCE;
         loop {
             let left = deadline.saturating_duration_since(Instant::now());
@@ -130,9 +145,10 @@ impl Viewer {
             if let LinkEvent::Unsubscribed(_, value, why) = &event {
                 panic!("the subscription to {value} ended: {why}");
             }
-            if let Some(picked) = picked(event) {
+            if let Some(picked) = picked(&event) {
                 return picked;
             }
+            passed.push_back(event);
         }
     }
 
@@ -145,7 +161,7 @@ impl Viewer {
             .transmit(SERVER.declared.name, &request.bytes)
             .expect("the client takes the request");
         let answer = self.hears("answer", |event| match event {
-            LinkEvent::Received(_, bytes) => wire::read(bytes),
+            LinkEvent::Received(_, bytes) => wire::read(bytes.clone()),
             _ => None,
         });
         assert_eq!(answer.wire_id, Some(request.wire_id));
@@ -172,7 +188,7 @@ impl Viewer {
     /// What the album's cover is told to be next, its photo if it has one.
     fn cover(&self) -> Option<Named> {
         let told = self.hears("cover", |event| match event {
-            LinkEvent::Notified(_, value, data) if value == COVER => Some(data),
+            LinkEvent::Notified(_, value, data) if value == COVER => Some(data.clone()),
             _ => None,
         });
         let data = json::parse(&told).expect("a record as JSON");
