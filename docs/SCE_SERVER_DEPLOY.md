@@ -388,7 +388,8 @@ neither handed nor refused, the program is told (`PoolError::Store`), and the ne
 `tables: rows` is for a session that holds a table: a directory, a list of who is a member of what, what a follower folds
 of a stream (ADR 0249, D1). Without it each input that changes the session writes all of it, a table's every entry
 included; with it the write carries the entries put and removed, whatever the table's size, and the rest of the session.
-It covers every `map` and `set` variable of the machine and names none.
+It covers every `map` and `set` variable of the machine and names none; one whose entries hold a reference to a blob
+stays in the session's own write (ADR 0153, D4).
 
 - **It is worth it by size.** A session of a few small variables is written whole for less than its rows would cost, so
   leave the key out for it. The document is the same either way and does not know.

@@ -8,6 +8,8 @@
 - Written under the owner's standing rule (the most long-term correct structure, textbook in its foundations, cost
   ignored, decided and not asked) and the owner's scope rule of 2026-11-22: built on the backend a consumer needs, Rust
   first; the contract is general; what is special to one application stays in the application.
+- Amended by: ADR 0153 (D4, its step 4: a `map` or a `set` whose entries hold a reference to a blob is no table of D1,
+  and stays in the checkpoint).
 - Requested by: ADR 0238, "Decided while building step 8", item 15 and landing 8d of item 16: a directory of 16384
   accounts, 4096 groups and 262144 memberships is one session, and each request that changes something writes it whole.
 - Amends, once accepted (each amended document gains an "Amended by: ADR 0249" line in the landing that moves it):

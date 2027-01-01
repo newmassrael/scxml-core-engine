@@ -610,6 +610,42 @@ What building the order of work decided that the decisions above leave open, eac
 10. **The grants of changelog rows** (ADR 0152 D2, which landed before this record, counts them beside the rows) are not
     yet grants of this store. Step 5 joins the two, before any row can name a blob that is kept.
 
+**Step 4, the build** (`forge/blob_ref.rs` and `forge/static_lowering/blob_places.rs` of `sce-build`;
+`saved_state/blobs.rs` of `sce-rust-runtime`):
+
+1. **The reference is known by its document.** `sce:std/host/blob_ref.scxml` is the record, found at any depth of a type
+   by the document it is, whatever alias imports it. The bound is beside the type and not in it: two places of one type
+   may hold blobs of two sizes, and a value passes between them by D7's narrowing.
+2. **The build prints the places, and the runtime walks them.** What D4 calls the walk is data: for each variable and
+   each event the document has a schema for, the steps from its value to each reference, found by the walk that finds
+   the records a restore grows. `blobs_reached` reads them over the saved state the write is made of, so the list is of
+   what is written and of nothing else. A machine whose types reach no reference prints nothing.
+3. **Under what each is listed.** A variable, and an event the session was sent and has not taken, under the session; a
+   child's under the child's own id, by the child document's own places; what a waiting send carries under that send,
+   named by its place in the list until step 5 gives a carrier its id. A reference with an empty handle names nothing
+   and is passed over, as is data that is no JSON: nothing of either is held. The replies kept for repeats are the
+   host's and not the state's, so their data is asked of `blobs_of_event` by whoever keeps them.
+4. **A table that holds a reference stays in the state.** ADR 0249 D1 keeps a map or a set by its rows, and a write
+   carries the rows that moved: the list of a state's references would then need every row that did not. So such a
+   variable is no table of D1, and is written whole beside the others; `tables: rows` on a machine that has no other is
+   refused with those words.
+5. **A bound moved after the state was kept is not asked again.** The reader of an event holds the `size` it is told to
+   the field's bound, and an `<assign>` its narrowing. Both read a number the sender wrote; step 5 writes it from the
+   store where the reference crosses (D3), and holds the bound there.
+6. **What a reference may not go through.** A text (`<sce:lift>`) and the bytes a record is signed or sealed as
+   (`sce:payload`) hold no grant, so a reference read back from either would name a blob its reader does not hold: both
+   are refused, with this record's code.
+7. **Where a reference cannot cross is judged by the binding.** A `<send>` that carries one to a written peer is refused
+   unless the peer is bound over `https` or over the store itself, which two machines of one store share (ADR 0182): D3
+   named `https` alone. An event is not refused for what its schema could hold: a send that leaves out a field a later
+   revision added is taken. A computed target of a `sce-static` document names a session or an instance of an open
+   machine, which is bound over `https` alone, so it needs no rule. Which store the other end of an `https` binding
+   asks is not seen here: a handle it does not hold is `unknown_blob` there.
+8. **The binding's upload bound is printed in step 6**, with the route that reads it: a constant nothing reads proves
+   nothing.
+9. **The arguments of a host operation in flight** are not in the walk: none holds a reference until step 7 gives an
+   operation one, and that step adds them.
+
 ## Open questions
 
 Decided here, each with its reason, and settled on acceptance as "Amended on acceptance" lists.

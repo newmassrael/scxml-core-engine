@@ -11,6 +11,10 @@ the machine. Each field and each variable whose type names it states the most by
 
 No other document is refused that was accepted, and no generated file changes.
 
+A generated Rust machine whose types reach the record says where (`PersistentPolicy::BLOBS`, empty by default, which a
+policy written by hand may leave out), and `sce_rust_runtime::saved_state::blobs_reached` lists by it what a saved state
+holds.
+
 ## What to do
 
 - Write a bound and its name beside every field and variable of the type, and generate the document for Rust: any other
