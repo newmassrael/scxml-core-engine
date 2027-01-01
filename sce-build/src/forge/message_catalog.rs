@@ -161,7 +161,7 @@ fn judge(
                 from: None,
             };
             check_message(&told, message, case).map_err(|(error, at)| {
-                Located::new(error.into(), document, message.line_at(at), None)
+                Located::new((*error).into(), document, message.line_at(at), None)
             })?;
         }
         for (from, message, case) in &taken {
@@ -171,7 +171,7 @@ fn judge(
                 from: Some(&from.catalog),
             };
             check_message(&told, message, case)
-                .map_err(|(error, _)| Located::new(error.into(), document, from.line, None))?;
+                .map_err(|(error, _)| Located::new((*error).into(), document, from.line, None))?;
         }
     }
     Ok(())
@@ -704,7 +704,7 @@ fn check_message(
     told: &Told<'_>,
     message: &CatalogMessage,
     case: &Case<'_>,
-) -> Result<(), (ValidationError, usize)> {
+) -> Result<(), (Box<ValidationError>, usize)> {
     let syntax = |error: &str, detail: String| ValidationError::MessageSyntax {
         catalog: told.catalog.name.clone(),
         language: told.language.into(),
@@ -719,18 +719,18 @@ fn check_message(
                 unreachable!("a message that is refused is refused for something");
             };
             let error = syntax(first.error.name(), first.error.to_string());
-            return Err((error, first.at));
+            return Err((Box::new(error), first.at));
         }
     };
     if let Some((shown, at)) = first_markup(&read) {
         return Err((
-            syntax(
+            Box::new(syntax(
                 "Markup",
                 format!(
                     "{shown} is markup, which a catalog does not hold: how a part of a text is \
                      shown is the user interface's"
                 ),
-            ),
+            )),
             at,
         ));
     }
@@ -748,7 +748,7 @@ fn check_message(
             subject: refusal.subject,
             detail: told.detail(refusal.detail),
         };
-        (error, refusal.at)
+        (Box::new(error), refusal.at)
     })
 }
 
