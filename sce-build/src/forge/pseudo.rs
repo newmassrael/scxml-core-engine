@@ -2917,11 +2917,14 @@ fn render_view(m: &ViewModel) -> Vec<Node> {
             out.line(&format!("viewer {}", text(&viewer.of.to_string())));
         }
         for param in &m.params {
-            out.line(&format!(
-                "param {} type {}",
-                text(&param.name),
-                text(&param.ty.to_string())
-            ));
+            out.line_of(vec![
+                Part::Word(Word::Param),
+                Part::Text(format!(
+                    "{} type {}",
+                    text(&param.name),
+                    text(&param.ty.to_string())
+                )),
+            ]);
             if let Some(visible) = &param.visible {
                 out.nested(|out| {
                     out.line_of(vec![
