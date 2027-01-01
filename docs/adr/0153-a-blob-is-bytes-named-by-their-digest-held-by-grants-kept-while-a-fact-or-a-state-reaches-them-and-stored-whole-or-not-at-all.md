@@ -703,6 +703,56 @@ What building the order of work decided that the decisions above leave open, eac
     them back over the `https` binding it dials. A machine that keeps its sessions in a store has references of that
     one, and a server it dials reads its own, so such a send is refused as one over a transport without a store is.
 
+**Step 6, the binding** (`https/blobs.rs`, `https/server/blobs.rs`, `https/transfer.rs`, `https/client/blobs.rs`,
+`https/adapter/blobs.rs`, `https/browser/blobs.rs` and `https/conformance/blobs.rs` of `sce-rust-mesh`;
+`js/node.mjs` of `sce-rust-browser-node`; SCE_MESH.md section 22.10):
+
+1. **The routes' messages have a table and a tag of their own** (`BLOB_TABLE`, `sce-mesh-blob-1`). A transfer names no
+   mailbox and no hold, and an exchange no range. With one table each would say that it lacks what the other carries; with
+   one tag a signature of one could be offered as the other's.
+2. **Every answer to a request that was let in is signed, whatever its status.** An exchange signs the statuses that change
+   what its client holds. A client that moves a blob tells a person what came of it, so a proxy's refusal must be told
+   from the server's. `Retry-After` is not covered: it changes when the client asks and nothing it holds.
+3. **The keys are grouped under `blobs`**, and what only an upload reads under `blobs.uploads`, which is there exactly
+   where the machine takes an event that holds a reference. `blob_timeout_ms` and `blob_streams` are of the binding,
+   since a transfer is of a client and not of an address. None has a default (D7).
+4. **`507` says that the client has no room.** A quota is no fault of the request (`413`) and no load of the server
+   (`503`), and waiting does not change it: RFC 4331 answers a full quota so. A blob the client holds already needs no
+   room. Two uploads of one client in one process do not both take the last of it; in two processes of one store they may.
+5. **An upload that was broken off counts until its lease ends**, which is `blob_timeout_ms` from its last chunk. The store
+   has no write that gives an upload up (item 9 of step 3), and a client that could break uploads off for nothing would
+   pass the bound of `client_blobs`.
+6. **A transfer pins no name and renews no lease.** The first exchange proves a name and a join makes a member. A route
+   that did either would be a second door to both.
+7. **Each transfer runs on a thread of its own**, joined to its connection by a channel of one piece. The contract of the
+   store is synchronous and a transfer lasts as long as its client takes, so the runtime's pool of blocking threads would
+   be taken by slow clients from everything else that needs it. There are at most `blob_streams` of them. A client that
+   stops reading loses its place when its time is over, though the server's HTTP library may keep one piece until the
+   connection closes.
+8. **A blob found corrupt before its first byte is answered `500`**, and past it the answer ends short (D5).
+9. **The port of the native client is a second one** (`BlobTransport`). `HttpsTransport` hands over whole bodies, and an
+   adapter written for it stays valid. The reference adapter opens a connection for each transfer: a body is read once, and
+   on a connection shared over HTTP/2 a download would take the flow-control window of the exchanges.
+10. **What a transfer is answered moves nothing of the client.** Its `412` is not taken for the fence, which is the core's
+    to hear in an exchange, with what was accepted under the incarnation. It signs the value of the freshness step once
+    more where the server gives one, and no more than once.
+11. **A download may be asked to go on, and its bytes are proved at the last.** The client keeps the running digest of what
+    it took and asks for the rest by `Range`. The binding resumes no upload (Open question 5).
+12. **In a page every page moves blobs.** Only one speaks for the node (ADR 0117, D5), but a transfer changes nothing the
+    lock keeps to one page: the key and the incarnation are in the store the pages share, and the server judges both. So
+    the page whose person chose a file sends it, and a page that ends takes its own transfers with it. It asks the page
+    that speaks for the last value of the freshness step, since an upload refused for it would be sent twice. Under a
+    person's incarnation a page asks nothing before the server answered for them, and their end ends their transfers.
+13. **An upload refused by its head may be told as a failed transport.** Over HTTP/1.1 a client that is still sending when
+    the server closes may lose the answer to a reset. Over HTTP/2 the answer arrives.
+14. **Where the tests stand.** The binding's kit holds the native pair over HTTP/1.1 and HTTP/2: an upload cut at chosen
+    points or of another digest, one past the bound, and a download that streams and ends short. That no length is refused
+    is a test of the server (`https/server/tests/blobs.rs`), since no adapter of the port can leave it out. The browser
+    shell is not run by that kit, which needs threads and sockets; the browser's own (`kit/kit.mjs`, in Node and two
+    engines) sends a `File`, whose length the browser writes, from a page that speaks and from one that does not, and cuts
+    and changes a download on its way. `a_photo_is_uploaded_to_an_album_and_downloaded_from_its_cover`, of the server
+    suite, has a generated server in place of both.
+
 ## Open questions
 
 Decided here, each with its reason, and settled on acceptance as "Amended on acceptance" lists.

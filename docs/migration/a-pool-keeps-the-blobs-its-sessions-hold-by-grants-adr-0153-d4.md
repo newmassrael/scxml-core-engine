@@ -27,6 +27,8 @@ a store that keeps blobs: `StorePart` gains `Blobs`, and `KeptIn` gains `blobs(h
   upload or download may take, and how many are carried at once. Where the machine takes an event that holds a `BlobRef`,
   write `uploads: { client_blobs: <n>, client_blob_bytes: <bytes>, new_blobs: { interval_ms: <ms>, burst: <n> } }` in it
   too. None has a default, and each is refused where it would say nothing.
+- A server written by hand gives its `HttpsServer` the store and the key: `server.keep_blobs(store, &handle_key, &machine)`,
+  once, before it serves. Without it the blob routes of SCE_MESH.md section 22.10 are not there.
 - Give `blobs: None` in a `PeerLink::HttpsAccept` written by hand, or `Some(ClientBlobs { .. })` with the same fields.
 - Match `PoolError::BlobCollected` as `Fenced` is matched: the session's write was not made and it is restored.
 - A server written by hand that reads `PublishedValues::store` itself asks `PublishedValues::blobs_of` of a value, and

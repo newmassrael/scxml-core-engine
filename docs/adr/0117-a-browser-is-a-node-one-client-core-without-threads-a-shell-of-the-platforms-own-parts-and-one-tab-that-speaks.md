@@ -9,6 +9,10 @@
   (`tests/mesh_corpora/https_client_core_corpus.json`), and the client's rules of the freshness step are restated in C++
   (`SCE::Mesh::Https::FreshStep`) and held to `https/fresh_step.rs` by a corpus
   (`tests/mesh_corpora/https_fresh_step_corpus.json`).
+- Amended by: ADR 0153 (D6), in D2: what each shell does to send and receive a blob. The requests and the judgement of
+  their answers are one module both shells run (`https/transfer.rs`), apart from the core of the exchanges; the browser
+  shell sends the `File` itself, and any page of the node makes a transfer, not only the one that speaks (D5), since it
+  changes nothing the lock keeps to one page.
 - Date: 2026-11-22
 - Amended 2026-12-17 by D11 (the node hosts the machine its page is written against and serves its port), which
   fills what D7 left to the node; ADR 0152 D7 is the value its port presents.
