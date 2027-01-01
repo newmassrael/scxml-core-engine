@@ -28,6 +28,8 @@
 //!   keyed digest (ADR 0109, D8);
 //! - [`audit`]: a durable audit log's chain, its checkpoints signed under the host's audit key, a
 //!   reader that verifies a stream, and retention by whole segments (ADR 0109, D14);
+//! - [`blobs`]: a file streamed into a store and out of it through one chunk, each checked before it
+//!   is handed on, and asked for by a handle that is its holder's alone (ADR 0153);
 //! - [`secret_file`]: a secret kept in a file its owner alone may read.
 //!
 //! Key material is held in [`zeroize::Zeroizing`] wherever this crate holds it, and no type here
@@ -36,6 +38,7 @@
 #![forbid(unsafe_code)]
 
 pub mod audit;
+pub mod blobs;
 pub mod cose;
 pub mod credential;
 pub mod ed25519;
