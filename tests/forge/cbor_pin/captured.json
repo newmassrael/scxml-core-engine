@@ -197,6 +197,14 @@
    "encoded": "a700500000000000000000000000000000000001600260030104000540165000000000000000000000000000000000",
    "equals_input": true
   },
+  "envelope/quoted_subject-present": {
+   "encoded": "a7005000000000000000000000000000000000016002600301040005401760",
+   "equals_input": true
+  },
+  "envelope/quoted_issuer-present": {
+   "encoded": "a700500000000000000000000000000000000001600260030104000540181860",
+   "equals_input": true
+  },
   "envelope/largest-of-an-instance": {
    "encoded": {
     "length": 18877033,
@@ -208,6 +216,13 @@
    "encoded": {
     "length": 18876984,
     "sha256": "4fe29839451212a9cd0a72b69335f434b7198f4cf9d3898e5c79f5f3fa1865b5"
+   },
+   "equals_input": true
+  },
+  "envelope/largest-of-a-quote": {
+   "encoded": {
+    "length": 18878322,
+    "sha256": "c6eb08a8aa23c199ce222815e9fdc89a019ffdaacbaa70e22e2cb7ef45541e67"
    },
    "equals_input": true
   },
