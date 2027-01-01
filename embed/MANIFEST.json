@@ -1,6 +1,6 @@
 {
   "clang_version": "Ubuntu clang version 19.1.1 (1ubuntu1~24.04.2)",
-  "embed_version": "1630638",
+  "embed_version": "6e488e7",
   "non_self_contained_headers": [],
   "schema": "sce-embed-manifest.v1",
   "symbol_count": 1035,
@@ -1369,6 +1369,7 @@
         "field std::string sendId",
         "field std::string sender",
         "field std::string type",
+        "method void () EventMetadata",
         "method void (const std::string &, const std::string &) EventMetadata",
         "method void (const std::string &, const std::string &, const std::string &, const std::string &, const std::string &, std::optional<EventOrigin>, std::string) EventMetadata"
       ],
