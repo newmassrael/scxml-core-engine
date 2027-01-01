@@ -51,11 +51,13 @@ const LAYOUT: i64 = 30;
 /// undoing every one after a layout leaves the file as a build of that layout left it
 /// ([`left_by_layout`]). A layout that is not here is undone with the one before it.
 const UNDONE: [(i64, &str); 24] = [
-    // The blobs (ADR 0153, D2 to D4).
+    // The blobs (ADR 0153, D2 to D4), in whose grants the blobs of a changelog's rows are kept.
     (
         30,
         "DROP TABLE blob_grants; DROP TABLE blob_chunks; DROP TABLE blob_uploads; DROP TABLE \
-         blobs;",
+         blobs; CREATE TABLE value_blobs (log INTEGER NOT NULL, key BLOB NOT NULL, n INTEGER NOT \
+         NULL, address BLOB NOT NULL, PRIMARY KEY (log, key, n)) WITHOUT ROWID; CREATE INDEX \
+         value_blobs_by_address ON value_blobs (address, log, key);",
     ),
     // How an address names a person, and the secret it is made under (docs/adr/0116, the amendment of
     // 2026-12-28).
@@ -394,6 +396,7 @@ fn a_file_of_layout_4_is_brought_to_layout_5_and_keeps_an_outbox() {
                     under: None,
                     addressed: Addressee::Incarnation,
                     envelope: b"reply",
+                    blobs: &[],
                 }],
                 now_ms: 5_000,
                 ..Write::put(b"after", None, version, lease.fence)
@@ -426,6 +429,7 @@ fn an_outbox_and_its_notes_are_there_when_the_file_is_opened_again() {
                 under: None,
                 addressed: Addressee::Incarnation,
                 envelope: b"one",
+                blobs: &[],
             },
             Append {
                 client: "phone",
@@ -434,6 +438,7 @@ fn an_outbox_and_its_notes_are_there_when_the_file_is_opened_again() {
                 under: None,
                 addressed: Addressee::Incarnation,
                 envelope: b"two",
+                blobs: &[],
             },
         ];
         let written = store
@@ -487,6 +492,7 @@ fn an_outbox_and_its_notes_are_there_when_the_file_is_opened_again() {
                 under: None,
                 addressed: Addressee::Incarnation,
                 envelope: b"three",
+                blobs: &[],
             }],
             2_000,
         )
@@ -1356,6 +1362,7 @@ mod journal {
             valid_ms: None,
             actor: None,
             read: &[],
+            blobs: &[],
         }
     }
 
@@ -1924,6 +1931,7 @@ mod members {
                 under: Some(incarnation),
                 addressed: Addressee::Incarnation,
                 envelope: b"for whoever was there",
+                blobs: &[],
             }];
             store
                 .write(
@@ -2384,6 +2392,8 @@ mod machines {
 /// ADR 0152, D2: the changelogs of published values, from layout 15.
 mod values {
     use rusqlite::Connection;
+    use sce_rust_session_store::blob::{GrantChange, Holder, HolderKind};
+    use sce_rust_session_store::blob_conformance::{holders_of, keep_one};
     use sce_rust_session_store::{
         Cursor, Edit, Owed, Published, Row, SessionStore, SqliteStore, ValueRow, ValueStore,
         ValueWrite, Write,
@@ -2438,10 +2448,16 @@ mod values {
                     .map(|stored| stored.state),
                 Some(b"of layout 14".to_vec())
             );
+            let uploader = Holder {
+                kind: HolderKind::Upload,
+                id: "u",
+            };
+            keep_one(&store, &address, uploader, "h");
             store
                 .write(
                     "k",
                     &Write {
+                        blobs: &[GrantChange::EndAll { holder: uploader }],
                         values: &values,
                         now_ms: 1_000,
                         ..Write::put(b"with a value", None, version, fence)
@@ -2469,7 +2485,9 @@ mod values {
                 last: true,
             })
         );
-        assert_eq!(reopened.held(&address).expect("a read"), 1);
+        let holders = holders_of(&reopened, &address);
+        assert_eq!(holders.len(), 1, "the row alone: {holders:?}");
+        assert_eq!(holders[0].kind, HolderKind::ChangelogRow);
     }
 }
 
@@ -2663,6 +2681,7 @@ mod queues {
             receiver: "view",
             key: "r",
             envelope: FactData::Bytes(b"sent"),
+            blobs: &[],
         }];
         let (identity, written) = {
             let store = SqliteStore::open(scratch.database()).expect("opening a file of layout 15");
@@ -2799,6 +2818,7 @@ mod versions {
             valid_ms: None,
             actor: None,
             read: &[],
+            blobs: &[],
         }
     }
 

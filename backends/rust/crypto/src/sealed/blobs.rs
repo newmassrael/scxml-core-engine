@@ -16,7 +16,9 @@
 //!   the number.
 //! - **A grant**'s holder and handle are kept as their entries ([`Sealed::digest_of`]), and the two
 //!   themselves with the address and who it was given for in a record for [`STORE_BLOB_GRANTS`], bound to the kind,
-//!   the two entries and the blob's.
+//!   the two entries and the blob's. A grant the wrapped store gives itself, to what it keeps under
+//!   numbers of its own (`HolderKind::is_the_stores`), has no record: its holder is the wrapped
+//!   store's, its handle the blob's entry, and what the holder names is in the holder's own record.
 //! - In the clear: the sizes and the counts, the kinds of holders, whether a chunk is the last, the
 //!   leases and the marks.
 //!
@@ -28,8 +30,8 @@ use sce_forge_runtime::cbor::{
 };
 use sce_forge_runtime::codec::{CodecError, SceCursor};
 use sce_rust_session_store::blob::{
-    Chunk, ChunkDigest, ChunkPlace, Finishing, Grant, GrantChange, GrantPlace, GrantRow, Holder,
-    HolderKind,
+    address_named, named_by, Chunk, ChunkDigest, ChunkPlace, Finishing, Grant, GrantChange,
+    GrantPlace, GrantRow, Holder, HolderKind,
 };
 use sce_rust_session_store::{
     moment, Actor, ActorName, Address, BlobForm, BlobRow, BlobStore, BlobUsage, Failure, HeldBlob,
@@ -194,7 +196,7 @@ fn given(plaintext: &[u8]) -> Result<Given, SealError> {
 }
 
 /// A change of the grants as the wrapped store is given it, what it borrows kept here.
-enum Changed {
+pub(super) enum Changed {
     Give {
         entry: Address,
         place: GrantPlace,
@@ -216,7 +218,7 @@ fn holder(place: &GrantPlace) -> Holder<'_> {
 }
 
 impl Changed {
-    fn given(&self) -> GrantChange<'_> {
+    pub(super) fn given(&self) -> GrantChange<'_> {
         match self {
             Self::Give {
                 entry,
@@ -248,13 +250,58 @@ impl Changed {
 }
 
 impl<S> Sealed<S> {
-    /// The place the grant `holder` has under `handle` is kept at.
+    /// The place the grant `holder` has under `handle` is kept at: for a holder the wrapped store
+    /// names, its own, under the entry of the address the handle writes.
     fn grant_entry(&self, holder: Holder<'_>, handle: &str) -> GrantPlace {
+        let named = address_named(handle).filter(|_| holder.kind.is_the_stores());
         GrantPlace {
             kind: holder.kind,
-            holder: self.digest_of(holder.id),
-            handle: self.digest_of(handle),
+            holder: self.holder_entry(holder),
+            handle: match named {
+                Some(address) => named_by(&self.blob_entry(&address)),
+                None => self.digest_of(handle),
+            },
         }
+    }
+
+    /// What `holder` is kept as.
+    fn holder_entry(&self, holder: Holder<'_>) -> String {
+        if holder.kind.is_the_stores() {
+            holder.id.to_string()
+        } else {
+            self.digest_of(holder.id)
+        }
+    }
+
+    /// `changes` as the wrapped store is given them.
+    pub(super) fn seal_changes(
+        &self,
+        changes: &[GrantChange<'_>],
+    ) -> Result<Vec<Changed>, Failure> {
+        changes
+            .iter()
+            .map(|change| {
+                Ok(match change {
+                    GrantChange::Give { address, grant } => {
+                        let entry = self.blob_entry(address);
+                        let (place, record) = self.seal_grant(address, &entry, grant)?;
+                        Changed::Give {
+                            entry,
+                            place,
+                            until_ms: grant.until_ms,
+                            record,
+                        }
+                    }
+                    GrantChange::End { holder, handle } => {
+                        Changed::End(self.grant_entry(*holder, handle))
+                    }
+                    GrantChange::EndAll { holder } => Changed::EndAll {
+                        kind: holder.kind,
+                        holder: self.holder_entry(*holder),
+                    },
+                })
+            })
+            .collect()
     }
 
     /// The place `grant`, of the blob of `address` kept under `entry`, is kept at, and its record.
@@ -358,8 +405,9 @@ impl<S> Sealed<S> {
         }))
     }
 
-    /// `kept`, a grant's row in the wrapped store, opened.
-    fn opened_grant(&self, kept: GrantRow) -> Result<GrantRow, Failure> {
+    /// What the record of `kept`, a grant's row in the wrapped store, says: what a holder of no kind
+    /// the store names was given.
+    fn opened_given(&self, kept: GrantRow) -> Result<GrantRow, Failure> {
         let given = self.open_grant(&kept)?;
         Ok(GrantRow {
             place: GrantPlace {
@@ -386,6 +434,29 @@ impl<S> Sealed<S> {
 }
 
 impl<S: BlobStore> Sealed<S> {
+    /// `kept`, a grant's row in the wrapped store, opened. One the wrapped store gave itself has no
+    /// record, and its address is read from its blob's.
+    fn opened_grant(&self, kept: GrantRow) -> Result<GrantRow, Failure> {
+        if !kept.place.kind.is_the_stores() {
+            return self.opened_given(kept);
+        }
+        let blob = self
+            .inner
+            .held_blob(holder(&kept.place), &kept.place.handle, 0)?
+            .ok_or(SealError::Refused)?;
+        let (address, _) = self
+            .open_blob(&blob.address, blob.size, blob.chunks, &blob.form)?
+            .ok_or(SealError::Refused)?;
+        Ok(GrantRow {
+            place: GrantPlace {
+                handle: named_by(&address),
+                ..kept.place
+            },
+            address,
+            ..kept
+        })
+    }
+
     /// `kept`, a blob's row in the wrapped store, opened.
     fn opened_blob_row(&self, kept: BlobRow) -> Result<BlobRow, Failure> {
         let (address, form) = self
@@ -497,6 +568,9 @@ impl<S: BlobStore> Sealed<S> {
                 return Ok(());
             };
             for row in page {
+                if row.place.kind.is_the_stores() {
+                    continue;
+                }
                 let bound = grant_binding(&row.place, &row.address);
                 match self.reseal_record(STORE_BLOB_GRANTS, &bound, &row.sealed)? {
                     Reseal::Current => {}
@@ -556,30 +630,7 @@ impl<S: BlobStore> BlobStore for Sealed<S> {
     }
 
     fn change_grants(&self, changes: &[GrantChange<'_>]) -> Result<bool, Failure> {
-        let changed = changes
-            .iter()
-            .map(|change| {
-                Ok(match change {
-                    GrantChange::Give { address, grant } => {
-                        let entry = self.blob_entry(address);
-                        let (place, record) = self.seal_grant(address, &entry, grant)?;
-                        Changed::Give {
-                            entry,
-                            place,
-                            until_ms: grant.until_ms,
-                            record,
-                        }
-                    }
-                    GrantChange::End { holder, handle } => {
-                        Changed::End(self.grant_entry(*holder, handle))
-                    }
-                    GrantChange::EndAll { holder } => Changed::EndAll {
-                        kind: holder.kind,
-                        holder: self.digest_of(holder.id),
-                    },
-                })
-            })
-            .collect::<Result<Vec<Changed>, Failure>>()?;
+        let changed = self.seal_changes(changes)?;
         let given: Vec<GrantChange<'_>> = changed.iter().map(Changed::given).collect();
         self.inner.change_grants(&given)
     }
@@ -617,7 +668,7 @@ impl<S: BlobStore> BlobStore for Sealed<S> {
     }
 
     fn blob_usage(&self, holder: Holder<'_>, now_ms: u64) -> Result<BlobUsage, Failure> {
-        let id = self.digest_of(holder.id);
+        let id = self.holder_entry(holder);
         self.inner.blob_usage(Holder { id: &id, ..holder }, now_ms)
     }
 
@@ -706,6 +757,13 @@ impl<S: BlobStore> BlobStore for Sealed<S> {
         rows.into_iter().map(|row| self.opened_grant(row)).collect()
     }
 
+    /// In the order of the entries the handles are kept under.
+    fn blob_grants_of(&self, holder: Holder<'_>) -> Result<Vec<GrantRow>, Failure> {
+        let id = self.holder_entry(holder);
+        let rows = self.inner.blob_grants_of(Holder { id: &id, ..holder })?;
+        rows.into_iter().map(|row| self.opened_grant(row)).collect()
+    }
+
     fn blob_grant(&self, place: &GrantPlace) -> Result<Option<GrantRow>, Failure> {
         let entry = self.grant_entry(holder(place), &place.handle);
         let row = self.inner.blob_grant(&entry)?;
@@ -719,6 +777,10 @@ impl<S: BlobStore> BlobStore for Sealed<S> {
         held: &[u8],
         sealed: &[u8],
     ) -> Result<bool, Failure> {
+        // A grant the wrapped store gave has nothing sealed beside it.
+        if place.kind.is_the_stores() {
+            return Ok(false);
+        }
         let entry = self.grant_entry(holder(place), &place.handle);
         let Some(kept) = self.inner.blob_grant(&entry)? else {
             return Ok(false);

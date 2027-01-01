@@ -16,6 +16,7 @@ use crate::audit::{
     NoCheckpointAt, CHAIN_BYTES,
 };
 use crate::batch::{Batched, Committed, Decided};
+use crate::blob::{journal_entry, rules as blob_rules, CollectedBlob, HolderKind};
 use crate::credentials::{
     CredentialStore, Digest, PinRow, PinStore, Revoked, TokenRow, TokenStore, DIGEST_BYTES,
 };
@@ -54,8 +55,8 @@ use crate::values::{
     RowPlace, SealedRow, ValueRow, ValueStore, ValueWrite, ValuesRefused,
 };
 use crate::{
-    moment, AcquireError, Due, Failure, FailureKind, HeldLease, Lease, LeaseError, SessionStore,
-    Stored, WriteError,
+    moment, AcquireError, Conflict, Due, Failure, FailureKind, HeldLease, Lease, LeaseError,
+    SessionStore, Stored, WriteError,
 };
 
 mod blobs;
@@ -398,9 +399,8 @@ const LAYOUT_14: &str = "
 /// changelog's head is a row by its session (the machine and the key), its value and its viewer,
 /// numbered by its row id; a key of it is a row of `value_rows`, its bytes or, for a removal's
 /// marker, none and the moment of the removal, found by its key and by its version, so what a
-/// cursor is owed is read in the order of the versions above it. The blobs a row names are rows of
-/// `value_blobs`, numbered `n` in the order its write gave them and found by their address, which
-/// the grants a blob's collection counts are read by (ADR 0153, D4).
+/// cursor is owed is read in the order of the versions above it. `value_blobs` was for the blobs a
+/// row names, before any was kept; layout 30 keeps them as grants and ends it.
 const LAYOUT_15: &str = "
     CREATE TABLE value_logs (
         log INTEGER PRIMARY KEY NOT NULL,
@@ -1390,6 +1390,9 @@ impl SessionStore for SqliteStore {
     ) -> Result<Vec<Option<Appended>>, Failure> {
         let mut connection = self.writing()?;
         let transaction = begin(&mut connection)?;
+        if !blobs::keeps_each(&transaction, appends.iter().flat_map(|append| append.blobs))? {
+            return Err(Failure::refused(CollectedBlob));
+        }
         let appended = append_in(&transaction, &self.machine, appends, now_ms)?;
         transaction.commit()?;
         Ok(appended)
@@ -1544,6 +1547,10 @@ fn write_in(
             write.now_ms,
         )?;
     }
+    blob_rules::admit_changes(write.blobs)?;
+    if !blobs::keeps_each(connection, write.named_blobs())? {
+        return Err(WriteError::Conflict(Conflict::Collected));
+    }
     let held = write
         .values
         .iter()
@@ -1638,6 +1645,10 @@ fn write_in(
     for &person in write.revoked {
         revoke_in(connection, &Revocation::Person(person))?;
     }
+    if !blobs::change_in(connection, write.blobs)? {
+        return Err(WriteError::Conflict(Conflict::Collected));
+    }
+    blobs::settle(connection)?;
     Ok(Written {
         version,
         appended,
@@ -1696,6 +1707,12 @@ fn queue_in(
                 moment(now_ms),
                 &*envelope,
             ])?;
+        blobs::carry(
+            connection,
+            HolderKind::SessionEnvelope,
+            &blob_rules::queue_row(machine, enqueue.receiver, position),
+            enqueue.blobs,
+        )?;
         queued.push(Queued {
             receiver: enqueue.receiver.to_string(),
             key: enqueue.key.to_string(),
@@ -2093,8 +2110,25 @@ fn acknowledge_in(
         connection
             .prepare_cached("UPDATE outbox_heads SET touched_ms = ?2 WHERE client = ?1")?
             .execute((client, moment(now_ms)))?;
+        put_down_envelopes(connection, client, 0, through)?;
+        blobs::settle(connection)?;
     }
     Ok(u64::try_from(removed).unwrap_or(u64::MAX))
+}
+
+/// End the grants of the envelopes of `client`'s outbox numbered `from` to `to`, which are deleted.
+fn put_down_envelopes(
+    connection: &Connection,
+    client: &str,
+    from: u64,
+    to: u64,
+) -> rusqlite::Result<()> {
+    blobs::put_down(
+        connection,
+        HolderKind::OutboxEnvelope,
+        &blob_rules::outbox_envelope(client, from),
+        &blob_rules::outbox_envelope(client, to),
+    )
 }
 
 /// Append `appends` at `now_ms` in the transaction `connection` holds, each to its client's
@@ -2106,7 +2140,7 @@ fn append_in(
     machine: &str,
     appends: &[Append<'_>],
     now_ms: u64,
-) -> rusqlite::Result<Vec<Option<Appended>>> {
+) -> Result<Vec<Option<Appended>>, Failure> {
     let at_ms = moment(now_ms);
     let mut appended = Vec::with_capacity(appends.len());
     for append in appends {
@@ -2157,6 +2191,12 @@ fn append_in(
                 append.envelope,
                 machine,
             ))?;
+        blobs::carry(
+            connection,
+            HolderKind::OutboxEnvelope,
+            &blob_rules::outbox_envelope(append.client, number),
+            append.blobs,
+        )?;
         appended.push(Some(Appended {
             client: append.client.to_string(),
             incarnation,
@@ -2229,12 +2269,14 @@ fn expire_in(
         connection
             .prepare_cached("DELETE FROM outbox_entries WHERE client = ?1 AND number = ?2")?
             .execute((client, entry.number))?;
+        put_down_envelopes(connection, client, entry.number, entry.number)?;
         let_go(connection, &machine, client, &entry)?;
         expiry.expired.push(Expired {
             client: client.to_string(),
             entry,
         });
     }
+    blobs::settle(connection)?;
     let left: i64 = connection
         .prepare_cached("SELECT count(*) FROM outbox_entries WHERE client = ?1")?
         .query_row((client,), |row| row.get(0))?;
@@ -4168,6 +4210,12 @@ fn fact_in(
     for (n, each) in (0_u64..).zip(fact.read) {
         read.execute((position, n, each.journal.as_str(), each.through))?;
     }
+    blobs::carry(
+        connection,
+        HolderKind::JournalEntry,
+        &journal_entry(position),
+        fact.blobs,
+    )?;
     Ok(position)
 }
 
@@ -4385,6 +4433,9 @@ impl JournalStore for SqliteStore {
         observed.admitted()?;
         let mut connection = self.writing()?;
         let transaction = begin(&mut connection)?;
+        if !blobs::keeps_each(&transaction, fact.blobs)? {
+            return Err(Failure::refused(CollectedBlob));
+        }
         let observation = observed_in(&transaction, &observed, now_ms)?;
         if let Observation::Kept { .. } = observation {
             transaction.commit()?;
@@ -4520,6 +4571,13 @@ impl QueueStore for SqliteStore {
                 "DELETE FROM queue_rows WHERE sender = ?1 AND receiver = ?2 AND position <= ?3",
             )?
             .execute((queue.sender, queue.receiver, kept))?;
+        blobs::put_down(
+            &transaction,
+            HolderKind::SessionEnvelope,
+            &blob_rules::queue_row(queue.sender, queue.receiver, 0),
+            &blob_rules::queue_row(queue.sender, queue.receiver, kept),
+        )?;
+        blobs::settle(&transaction)?;
         transaction.commit()?;
         Ok(kept)
     }
@@ -4747,7 +4805,7 @@ fn keep_value_row(
     log: i64,
     row: &Row<'_>,
     version: u64,
-) -> rusqlite::Result<bool> {
+) -> Result<bool, Failure> {
     let held: Option<Option<Vec<u8>>> = connection
         .prepare_cached("SELECT bytes FROM value_rows WHERE log = ?1 AND key = ?2")?
         .query_row((log, row.key), |found| found.get(0))
@@ -4762,14 +4820,9 @@ fn keep_value_row(
              VALUES (?1, ?2, ?3, ?4, NULL, ?5, ?6)",
         )?
         .execute((log, row.key, version, row.bytes, row.sealed_key, row.sealed))?;
-    connection
-        .prepare_cached("DELETE FROM value_blobs WHERE log = ?1 AND key = ?2")?
-        .execute((log, row.key))?;
-    let mut granted = connection
-        .prepare_cached("INSERT INTO value_blobs (log, key, n, address) VALUES (?1, ?2, ?3, ?4)")?;
-    for (n, address) in (0_u64..).zip(row.blobs) {
-        granted.execute((log, row.key, n, address.as_slice()))?;
-    }
+    let holder = blob_rules::changelog_row(log, row.key);
+    blobs::put_down(connection, HolderKind::ChangelogRow, &holder, &holder)?;
+    blobs::carry(connection, HolderKind::ChangelogRow, &holder, row.blobs)?;
     Ok(true)
 }
 
@@ -4791,9 +4844,8 @@ fn remove_value_row(
     if removed == 0 {
         return Ok(false);
     }
-    connection
-        .prepare_cached("DELETE FROM value_blobs WHERE log = ?1 AND key = ?2")?
-        .execute((log, key))?;
+    let holder = blob_rules::changelog_row(log, key);
+    blobs::put_down(connection, HolderKind::ChangelogRow, &holder, &holder)?;
     Ok(true)
 }
 
@@ -4820,9 +4872,8 @@ fn value_markers_of(
 
 /// Drop the changelog `log`: its grants, its rows and markers, and its head.
 fn drop_value_log(connection: &Connection, log: i64) -> rusqlite::Result<()> {
-    connection
-        .prepare_cached("DELETE FROM value_blobs WHERE log = ?1")?
-        .execute((log,))?;
+    let (from, to) = blob_rules::changelog_rows(log);
+    blobs::put_down(connection, HolderKind::ChangelogRow, &from, &to)?;
     connection
         .prepare_cached("DELETE FROM value_rows WHERE log = ?1")?
         .execute((log,))?;
@@ -4834,21 +4885,13 @@ fn drop_value_log(connection: &Connection, log: i64) -> rusqlite::Result<()> {
 
 /// Drop every changelog of the session of `machine` that `key` names.
 fn drop_values_of(connection: &Connection, machine: &str, key: &str) -> rusqlite::Result<()> {
-    connection
-        .prepare_cached(
-            "DELETE FROM value_blobs WHERE log IN \
-             (SELECT log FROM value_logs WHERE machine = ?1 AND session = ?2)",
-        )?
-        .execute((machine, key))?;
-    connection
-        .prepare_cached(
-            "DELETE FROM value_rows WHERE log IN \
-             (SELECT log FROM value_logs WHERE machine = ?1 AND session = ?2)",
-        )?
-        .execute((machine, key))?;
-    connection
-        .prepare_cached("DELETE FROM value_logs WHERE machine = ?1 AND session = ?2")?
-        .execute((machine, key))?;
+    let logs: Vec<i64> = connection
+        .prepare_cached("SELECT log FROM value_logs WHERE machine = ?1 AND session = ?2")?
+        .query_map((machine, key), |row| row.get(0))?
+        .collect::<rusqlite::Result<_>>()?;
+    for log in logs {
+        drop_value_log(connection, log)?;
+    }
     Ok(())
 }
 
@@ -5226,15 +5269,13 @@ fn table_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<TableRow> {
     })
 }
 
-/// The addresses of the blobs the row `key` of the changelog `log` names, in the order its write
-/// gave them.
+/// The addresses of the blobs the row `key` of the changelog `log` names.
 fn value_blobs_of(connection: &Connection, log: i64, key: &[u8]) -> Result<Vec<Address>, Failure> {
-    let mut statement = connection
-        .prepare_cached("SELECT address FROM value_blobs WHERE log = ?1 AND key = ?2 ORDER BY n")?;
-    let columns = statement
-        .query_map((log, key), |row| row.get::<_, Vec<u8>>(0))?
-        .collect::<rusqlite::Result<Vec<Vec<u8>>>>()?;
-    columns.into_iter().map(address_of).collect()
+    blobs::carried_by(
+        connection,
+        HolderKind::ChangelogRow,
+        &blob_rules::changelog_row(log, key),
+    )
 }
 
 /// The keys of the changelog `log` `statement` reads with `params`, each with its version, its
@@ -5564,17 +5605,6 @@ impl ValueStore for SqliteStore {
             owing.push(Some(owing_of(&connection, &held, version, *cursor, limit)?));
         }
         Ok(owing)
-    }
-
-    fn held(&self, address: &Address) -> Result<u64, Failure> {
-        let connection = self.reading()?;
-        let held = connection
-            .prepare_cached(
-                "SELECT count(*) FROM \
-                 (SELECT DISTINCT log, key FROM value_blobs WHERE address = ?1)",
-            )?
-            .query_row((address.as_slice(),), |row| row.get(0))?;
-        Ok(held)
     }
 
     /// In the order of the sessions' keys, the values, the viewers and the keys, each by its bytes:

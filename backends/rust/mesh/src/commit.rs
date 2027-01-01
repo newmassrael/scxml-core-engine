@@ -44,6 +44,7 @@ use std::time::{Duration, Instant};
 
 use sce_rust_metrics::{Histogram, Metrics};
 use sce_rust_runtime::saved_state::{SavedRow, SavedRows, SavedTable};
+use sce_rust_session_store::blob::{Grant, GrantChange, Holder, HolderKind};
 use sce_rust_session_store::tables::IN_ONE_WRITE;
 use sce_rust_session_store::{
     ActorName, Address, Addressee, Append, Batched, Change, Committed, Decided, Edit, Enqueue,
@@ -169,6 +170,8 @@ pub(crate) struct HeldWrite {
     revoked: Vec<(String, String)>,
     /// What it does to the tables the session keeps by their rows (docs/adr/0249, D3).
     tables: Vec<HeldTable>,
+    /// The grants of blobs it gives and ends (docs/adr/0153, D3).
+    blobs: Vec<HeldGrant>,
     /// What the store said binds those rows, at the session's write before.
     bound: Vec<u8>,
 }
@@ -319,11 +322,85 @@ impl HeldTable {
     }
 }
 
+/// A [`GrantChange`] as the committer holds it.
+enum HeldGrant {
+    Give {
+        address: Address,
+        holder: (HolderKind, String),
+        handle: String,
+        until_ms: Option<u64>,
+        by: Option<ActorName>,
+        sealed: Vec<u8>,
+    },
+    End {
+        holder: (HolderKind, String),
+        handle: String,
+    },
+    EndAll {
+        holder: (HolderKind, String),
+    },
+}
+
+impl HeldGrant {
+    fn of(change: &GrantChange<'_>) -> Self {
+        let held = |holder: &Holder<'_>| (holder.kind, holder.id.to_string());
+        match change {
+            GrantChange::Give { address, grant } => HeldGrant::Give {
+                address: **address,
+                holder: held(&grant.holder),
+                handle: grant.handle.to_string(),
+                until_ms: grant.until_ms,
+                by: grant.by.map(|by| by.to_name()),
+                sealed: grant.sealed.to_vec(),
+            },
+            GrantChange::End { holder, handle } => HeldGrant::End {
+                holder: held(holder),
+                handle: handle.to_string(),
+            },
+            GrantChange::EndAll { holder } => HeldGrant::EndAll {
+                holder: held(holder),
+            },
+        }
+    }
+
+    /// The change it is, as a [`Write`] names it.
+    fn change(&self) -> GrantChange<'_> {
+        fn of((kind, id): &(HolderKind, String)) -> Holder<'_> {
+            Holder { kind: *kind, id }
+        }
+        match self {
+            HeldGrant::Give {
+                address,
+                holder,
+                handle,
+                until_ms,
+                by,
+                sealed,
+            } => GrantChange::Give {
+                address,
+                grant: Grant {
+                    holder: of(holder),
+                    handle,
+                    until_ms: *until_ms,
+                    by: by.as_ref().map(ActorName::actor),
+                    sealed,
+                },
+            },
+            HeldGrant::End { holder, handle } => GrantChange::End {
+                holder: of(holder),
+                handle,
+            },
+            HeldGrant::EndAll { holder } => GrantChange::EndAll { holder: of(holder) },
+        }
+    }
+}
+
 /// An [`Enqueue`] as the committer holds it.
 struct HeldEnqueue {
     receiver: String,
     key: String,
     envelope: Vec<u8>,
+    blobs: Vec<Address>,
 }
 
 impl HeldEnqueue {
@@ -335,6 +412,7 @@ impl HeldEnqueue {
                 receiver: enqueue.receiver.to_string(),
                 key: enqueue.key.to_string(),
                 envelope: envelope.to_vec(),
+                blobs: enqueue.blobs.to_vec(),
             }),
             FactData::AtPosition(_) => Err(Failure::refused(
                 "an envelope handed to the committer gives its bytes, not what makes them",
@@ -440,6 +518,8 @@ struct HeldFact {
     actor: Option<ActorName>,
     /// What it was decided having read (docs/adr/0116, D5).
     read: Vec<Read>,
+    /// The blobs its data names (docs/adr/0153, D3).
+    blobs: Vec<Address>,
 }
 
 impl HeldFact {
@@ -455,6 +535,7 @@ impl HeldFact {
                 valid_ms: fact.valid_ms,
                 actor: fact.actor.map(|actor| actor.to_name()),
                 read: fact.read.to_vec(),
+                blobs: fact.blobs.to_vec(),
             }),
             FactData::AtPosition(_) => Err(Failure::refused(
                 "a fact handed to the committer gives its bytes, not what makes them",
@@ -471,6 +552,7 @@ impl HeldFact {
             valid_ms: self.valid_ms,
             actor: self.actor.as_ref().map(ActorName::actor),
             read: &self.read,
+            blobs: &self.blobs,
         }
     }
 }
@@ -522,7 +604,8 @@ impl HeldObserved {
 /// What a [`HeldWrite`] gives the store in place of what it holds, each made by it
 /// ([`HeldWrite::appends`], [`HeldWrite::facts`], [`HeldWrite::observed`], [`HeldWrite::ended`],
 /// [`HeldWrite::unders`], [`HeldWrite::values`], [`HeldWrite::enqueued`],
-/// [`HeldWrite::revoked`] and [`HeldWrite::tables`]) and held while the store is given it.
+/// [`HeldWrite::revoked`], [`HeldWrite::tables`] and [`HeldWrite::grants`]) and held while the store
+/// is given it.
 #[derive(Clone, Copy)]
 struct Given<'a> {
     appends: &'a [Append<'a>],
@@ -534,6 +617,7 @@ struct Given<'a> {
     queue: &'a [Enqueue<'a>],
     revoked: &'a [PersonKey<'a>],
     tables: &'a [TableWrite<'a>],
+    blobs: &'a [GrantChange<'a>],
 }
 
 /// An [`Append`] as the committer holds it.
@@ -544,6 +628,7 @@ struct HeldAppend {
     under: Option<u64>,
     addressed: Addressee,
     envelope: Vec<u8>,
+    blobs: Vec<Address>,
 }
 
 impl HeldWrite {
@@ -570,6 +655,7 @@ impl HeldWrite {
                     under: append.under,
                     addressed: append.addressed,
                     envelope: append.envelope.to_vec(),
+                    blobs: append.blobs.to_vec(),
                 })
                 .collect(),
             journal: write.journal.as_ref().map(HeldJournal::of).transpose()?,
@@ -600,6 +686,7 @@ impl HeldWrite {
                 .map(|person| (person.issuer.to_string(), person.subject.to_string()))
                 .collect(),
             tables: write.tables.iter().map(HeldTable::of).collect(),
+            blobs: write.blobs.iter().map(HeldGrant::of).collect(),
             bound: write.bound.to_vec(),
         })
     }
@@ -612,6 +699,7 @@ impl HeldWrite {
                 receiver: &held.receiver,
                 key: &held.key,
                 envelope: FactData::Bytes(&held.envelope),
+                blobs: &held.blobs,
             })
             .collect()
     }
@@ -627,6 +715,7 @@ impl HeldWrite {
                 under: append.under,
                 addressed: append.addressed,
                 envelope: &append.envelope,
+                blobs: &append.blobs,
             })
             .collect()
     }
@@ -672,6 +761,11 @@ impl HeldWrite {
     /// What it does to the session's tables, as a [`Write`] names it.
     fn tables(&self) -> Vec<TableWrite<'_>> {
         self.tables.iter().map(HeldTable::table).collect()
+    }
+
+    /// The grants of blobs it gives and ends, as a [`Write`] names them.
+    fn grants(&self) -> Vec<GrantChange<'_>> {
+        self.blobs.iter().map(HeldGrant::change).collect()
     }
 
     /// The rows each of its values keeps, as a [`ValueWrite`] names them, in the order of its values.
@@ -757,6 +851,7 @@ impl HeldWrite {
             queue: given.queue,
             revoked: given.revoked,
             tables: given.tables,
+            blobs: given.blobs,
             bound: &self.bound,
         }
     }
@@ -1041,6 +1136,13 @@ impl Committer {
                 Item::Acknowledge { .. } => Vec::new(),
             })
             .collect();
+        let blobs: Vec<Vec<GrantChange<'_>>> = batch
+            .iter()
+            .map(|(_, item)| match item {
+                Item::Write { write, .. } => write.grants(),
+                Item::Acknowledge { .. } => Vec::new(),
+            })
+            .collect();
         let given: Vec<Batched<'_>> = batch
             .iter()
             .enumerate()
@@ -1057,6 +1159,7 @@ impl Committer {
                         queue: &queues[at],
                         revoked: &revoked[at],
                         tables: &tables[at],
+                        blobs: &blobs[at],
                     }),
                 },
                 Item::Acknowledge {
@@ -1489,6 +1592,7 @@ mod tests {
                 method: "pwd",
             }),
             read: &read,
+            blobs: &[],
         };
         let made = Fact {
             data: FactData::AtPosition(&Made),
@@ -1757,6 +1861,7 @@ mod tests {
             valid_ms: Some(50),
             actor: None,
             read: &[],
+            blobs: &[],
         };
         let kept = [Observed {
             name: "bank",
@@ -1898,17 +2003,20 @@ mod tests {
             receiver: "view",
             key: "r",
             envelope: FactData::AtPosition(&Made),
+            blobs: &[],
         }];
         let kept = [
             Enqueue {
                 receiver: "view",
                 key: "r1",
                 envelope: FactData::Bytes(b"one"),
+                blobs: &[],
             },
             Enqueue {
                 receiver: "view",
                 key: "r2",
                 envelope: FactData::Bytes(b"two"),
+                blobs: &[],
             },
         ];
         let given = |queue| Write {
@@ -2029,12 +2137,121 @@ mod tests {
         assert_eq!(gated.batches(), vec![1, 1]);
     }
 
+    /// docs/adr/0153, D3: the grants a write gives and ends, and the blobs its facts, its envelopes
+    /// and its queue name, reach the store through the committer. Red if the committer's held write
+    /// leaves one of them out: nothing then holds the blob, or what ended holds it still.
+    #[test]
+    fn a_write_changes_the_grants_of_blobs_through_the_committer() {
+        use sce_rust_session_store::blob_conformance::{holders_of, keep_one};
+        use sce_rust_session_store::{Actor, BlobStore};
+
+        let store = MemoryStore::new();
+        let gated = Arc::new(Gated::over(store.clone()));
+        gated.open();
+        let committer = committer(&gated, Duration::ZERO);
+        let k = lease(&store, "k");
+        let address = [7_u8; 32];
+        let of = |kind, id| Holder { kind, id };
+        let client = of(HolderKind::Client, "phone/alice");
+        let session = of(HolderKind::Session, "s");
+        keep_one(&store, &address, client, "h");
+        keep_one(&store, &address, client, "i");
+        keep_one(&store, &address, of(HolderKind::Upload, "u"), "h");
+        let person = Actor {
+            instance: "a1",
+            issuer: "https://id.example",
+            subject: "alice",
+            proved_ms: 7,
+            method: "pwd",
+        };
+        let named = [address];
+        let facts = [Fact {
+            schema: "entry.recorded",
+            revision: 1,
+            data: FactData::Bytes(b"opened"),
+            valid_ms: None,
+            actor: None,
+            read: &[],
+            blobs: &named,
+        }];
+        let written = committer
+            .write(
+                "k",
+                &Write {
+                    journal: Some(Journal {
+                        machine: "ledger",
+                        facts: &facts,
+                    }),
+                    outbox: &[Append {
+                        client: "phone/alice",
+                        incarnation: "i",
+                        sender: None,
+                        under: None,
+                        addressed: Addressee::Incarnation,
+                        envelope: b"e",
+                        blobs: &named,
+                    }],
+                    queue: &[Enqueue {
+                        receiver: "lobby",
+                        key: "r",
+                        envelope: FactData::Bytes(b"e"),
+                        blobs: &named,
+                    }],
+                    blobs: &[
+                        GrantChange::End {
+                            holder: client,
+                            handle: "h",
+                        },
+                        GrantChange::EndAll {
+                            holder: of(HolderKind::Upload, "u"),
+                        },
+                        GrantChange::Give {
+                            address: &address,
+                            grant: Grant {
+                                holder: session,
+                                handle: "s",
+                                until_ms: Some(9),
+                                by: Some(person),
+                                sealed: b"beside",
+                            },
+                        },
+                    ],
+                    ..Write::put(b"k", None, 0, k.fence)
+                },
+            )
+            .expect("a write that names a blob");
+        assert_eq!(written.queued.len(), 1);
+        let kinds: Vec<HolderKind> = holders_of(&store, &address)
+            .iter()
+            .map(|place| place.kind)
+            .collect();
+        assert_eq!(
+            kinds,
+            [
+                HolderKind::Session,
+                HolderKind::Client,
+                HolderKind::JournalEntry,
+                HolderKind::OutboxEnvelope,
+                HolderKind::SessionEnvelope,
+            ]
+        );
+        let given = store.blob_grants_of(session).expect("its grants");
+        assert_eq!(given[0].place.handle, "s");
+        assert_eq!(given[0].until_ms, Some(9));
+        assert_eq!(given[0].by.as_ref().map(ActorName::actor), Some(person));
+        assert_eq!(given[0].sealed, b"beside");
+        let left = store.blob_grants_of(client).expect("its grants");
+        assert_eq!(left.len(), 1);
+        assert_eq!(left[0].place.handle, "i");
+    }
+
     /// docs/adr/0152, D2: what a write does to the changelogs of the session's values reaches the
     /// store through the committer, in the order given: a start with its rows and the blobs they
     /// name, and a change of it after in the same write. Red if the committer's held write leaves
     /// the values out: the store then holds no changelog.
     #[test]
     fn a_write_keeps_its_values_through_the_committer() {
+        use sce_rust_session_store::blob_conformance::{holders_of, keep_one};
         use sce_rust_session_store::{Cursor, Owed, ValueRow, ValueStore};
 
         let store = MemoryStore::new();
@@ -2047,6 +2264,11 @@ mod tests {
             viewer: "",
         };
         let address = [7_u8; 32];
+        let keeper = Holder {
+            kind: HolderKind::Upload,
+            id: "keeper",
+        };
+        keep_one(&store, &address, keeper, "h");
         let blobs = [address];
         let rows = [
             Row {
@@ -2095,7 +2317,8 @@ mod tests {
             (changelog.generation, changelog.floor, changelog.markers),
             ([3; 16], written.version, 1)
         );
-        assert_eq!(store.held(&address).expect("a read"), 1);
+        let holders = holders_of(&store, &address);
+        assert_eq!(holders.len(), 2, "the keeper and the row: {holders:?}");
         assert_eq!(
             store.owed("k", room, Cursor::Nothing, 8).expect("a read"),
             Some(Owed::Page {

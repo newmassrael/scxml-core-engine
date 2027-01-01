@@ -443,6 +443,7 @@ fn an_entry_no_session_can_take_is_told_and_passed() {
                 valid_ms: None,
                 actor: None,
                 read: &[],
+                blobs: &[],
             },
             clock.at(),
         )
@@ -635,6 +636,7 @@ fn moved(store: &MemoryStore, clock: &Clock, origin: &str, place: &str) {
                 valid_ms: None,
                 actor: None,
                 read: &[],
+                blobs: &[],
             },
             clock.at(),
         )

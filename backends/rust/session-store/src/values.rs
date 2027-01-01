@@ -24,7 +24,8 @@
 //!   version of another generation means nothing in it.
 //! * **The grants of the blobs its rows name** (ADR 0153, D3 and D4): each row keeps the addresses
 //!   its value names, given by the write that keeps the row and ended by the write that changes or
-//!   removes it, starts its changelog again or drops it ([`ValueStore::held`]).
+//!   removes it, starts its changelog again or drops it
+//!   ([`HolderKind::ChangelogRow`](crate::blob::HolderKind::ChangelogRow)).
 //!
 //! The changelog is written by the write that keeps the session's checkpoint, so it is durable
 //! exactly when the state that made it is, and a restart keeps every version; a removal of the
@@ -79,8 +80,8 @@ pub struct Row<'a> {
     /// compares them with the bytes it holds. In a store that wraps another, a digest of them that
     /// is the same for the same bytes, since two records of one value are not.
     pub bytes: &'a [u8],
-    /// The address of each blob the value names, in the order of the fields that name them: the
-    /// row holds a grant of each.
+    /// The address of each blob the value names: the row holds a grant of each, whatever order they
+    /// are given in and however often one is named.
     pub blobs: &'a [Address],
     /// What a store that wraps another and seals what it keeps (ADR 0109, D8) keeps the row's key
     /// in, sealed; empty for a row given in the clear. It is kept with the key, for its marker too,
@@ -172,7 +173,7 @@ pub struct ValueRow {
     /// The version at which it last changed.
     pub version: u64,
     pub bytes: Vec<u8>,
-    /// The addresses of the blobs it names, in the order its write gave them.
+    /// The addresses of the blobs it names, each once, in the order of their bytes.
     pub blobs: Vec<Address>,
     /// The bytes its write gave with its key ([`Row::sealed_key`]).
     pub sealed_key: Vec<u8>,
@@ -361,10 +362,6 @@ pub trait ValueStore: SessionStore {
         asked: &[(Published<'_>, Cursor<'_>)],
         limit: usize,
     ) -> Result<Vec<Option<Owing>>, Failure>;
-
-    /// How many rows of the changelogs the store holds name the blob at `address`: the grants
-    /// the changelogs hold of it, each a root that keeps its bytes (ADR 0153, D4).
-    fn held(&self, address: &Address) -> Result<u64, Failure>;
 
     /// Up to `limit` keys of the changelogs of every session of this handle's machine, rows and
     /// markers, after `after` (from the first when it is `None`), in an order the store fixes, each

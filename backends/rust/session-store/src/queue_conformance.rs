@@ -111,6 +111,7 @@ fn to<'a>(receiver: &'a str, key: &'a str, data: &'a [u8]) -> Enqueue<'a> {
         receiver,
         key,
         envelope: FactData::Bytes(data),
+        blobs: &[],
     }
 }
 

@@ -33,12 +33,13 @@
 use std::error::Error;
 use std::fmt;
 
+use crate::blob::GrantChange;
 use crate::exchanges::KeptIdentity;
 use crate::journal::{Journal, Observation, Observed};
 use crate::membership::{Addressee, PersonKey, Under};
 use crate::queue::{Enqueue, Queued};
 use crate::tables::TableWrite;
-use crate::values::ValueWrite;
+use crate::values::{Address, Edit, ValueWrite};
 
 /// One envelope a write appends to a client's outbox.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -63,6 +64,9 @@ pub struct Append<'a> {
     pub addressed: Addressee,
     /// The envelope's bytes, as the client receives them.
     pub envelope: &'a [u8],
+    /// The addresses of the blobs the envelope names (ADR 0153, D3): the entry it is kept as holds a
+    /// grant of each until it is deleted.
+    pub blobs: &'a [Address],
 }
 
 /// Where an [`Append`] was kept: its client, the incarnation the outbox numbers in, and its
@@ -222,6 +226,13 @@ pub struct Write<'a> {
     /// A store that keeps no rows refuses a write that gives any, as
     /// [`NoTables`](crate::NoTables).
     pub tables: &'a [TableWrite<'a>],
+    /// The grants of blobs that begin and end with the write (ADR 0153, D3; module [`crate::blob`]),
+    /// in the order given: those of the sessions whose state it keeps or ends, of what that state
+    /// keeps waiting, and of the clients it sends to. What the write's facts, envelopes and rows
+    /// name is not among them, since the store gives what it keeps its grants itself. A blob is
+    /// marked as collected when no grant of it is left once the whole write is made. A store that
+    /// keeps no blob refuses a write that gives any or names one, as [`NoBlobs`](crate::NoBlobs).
+    pub blobs: &'a [GrantChange<'a>],
     /// What the store last said the rows of the session's tables are bound by, at the load or the
     /// write the session's version is of ([`Loaded::bound`](crate::Loaded::bound),
     /// [`Written::bound`]), given back as it was with every write of the session, those that move no
@@ -258,6 +269,7 @@ impl<'a> Write<'a> {
             queue: &[],
             revoked: &[],
             tables: &[],
+            blobs: &[],
             bound: &[],
         }
     }
@@ -281,13 +293,38 @@ impl<'a> Write<'a> {
             queue: &[],
             revoked: &[],
             tables: &[],
+            blobs: &[],
             bound: &[],
         }
     }
 
+    /// Every address of a blob the write names: what it gives a grant of, and what its facts, its
+    /// observations, its envelopes and its rows name.
+    pub(crate) fn named_blobs(&self) -> impl Iterator<Item = &'a Address> {
+        let given = self.blobs.iter().filter_map(|change| match change {
+            GrantChange::Give { address, .. } => Some(*address),
+            GrantChange::End { .. } | GrantChange::EndAll { .. } => None,
+        });
+        let facts = self
+            .journal
+            .map_or(&[][..], |journal| journal.facts)
+            .iter()
+            .chain(self.observed.iter().map(|observed| &observed.fact))
+            .flat_map(|fact| fact.blobs);
+        let rows = self.values.iter().flat_map(|value| match value.edit {
+            Edit::Start { rows, .. } | Edit::Change { rows, .. } => rows,
+            Edit::Drop => &[],
+        });
+        given
+            .chain(facts)
+            .chain(self.outbox.iter().flat_map(|append| append.blobs))
+            .chain(self.queue.iter().flat_map(|enqueue| enqueue.blobs))
+            .chain(rows.flat_map(|row| row.blobs))
+    }
+
     /// Whether the write keeps the session's state and nothing beside it: no append, no change of a
-    /// value, no row of a table, no entry left, no operation the session is done with, no
-    /// incarnation the store is to judge and no person it ends the delegations of. A write that is
+    /// value, no row of a table, no grant of a blob, no entry left, no operation the session is done
+    /// with, no incarnation the store is to judge and no person it ends the delegations of. A write that is
     /// one, of the state the store holds already, would make nothing durable that was not (ADR
     /// 0238, step 8), so its writer may leave it out. The notes it takes are the writer's to know: it names the
     /// last one told, and not whether an earlier write took it.
@@ -310,6 +347,7 @@ impl<'a> Write<'a> {
             queue,
             revoked,
             tables,
+            blobs,
             bound: _,
         } = self;
         matches!(change, Change::Keep { .. })
@@ -324,6 +362,7 @@ impl<'a> Write<'a> {
             && queue.is_empty()
             && revoked.is_empty()
             && tables.is_empty()
+            && blobs.is_empty()
     }
 }
 
@@ -363,6 +402,7 @@ impl Error for NoOutbox {}
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::blob::{Holder, HolderKind};
     use crate::journal::{Fact, FactData};
     use crate::tables::TableChange;
     use crate::values::{Edit, Published};
@@ -393,6 +433,7 @@ mod tests {
             valid_ms: None,
             actor: None,
             read: &[],
+            blobs: &[],
         };
         let facts = [fact];
         let observed = [Observed {
@@ -408,6 +449,7 @@ mod tests {
             under: None,
             addressed: Addressee::Incarnation,
             envelope: b"e",
+            blobs: &[],
         }];
         let under = [Under {
             member: "kit",
@@ -427,6 +469,7 @@ mod tests {
             receiver: "lobby",
             key: "r1",
             envelope: FactData::Bytes(b"e"),
+            blobs: &[],
         }];
         let revoked = [PersonKey {
             issuer: "https://login.example",
@@ -490,6 +533,18 @@ mod tests {
                 "an operation the session is done with",
                 Write {
                     over: &over,
+                    ..alone
+                },
+            ),
+            (
+                "a grant of a blob",
+                Write {
+                    blobs: &[GrantChange::EndAll {
+                        holder: Holder {
+                            kind: HolderKind::Session,
+                            id: "s",
+                        },
+                    }],
                     ..alone
                 },
             ),

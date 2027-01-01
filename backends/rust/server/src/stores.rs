@@ -258,6 +258,7 @@ mod tests {
             valid_ms: None,
             actor: None,
             read: &[],
+            blobs: &[],
         }];
         let said = Write {
             journal: Some(Journal {

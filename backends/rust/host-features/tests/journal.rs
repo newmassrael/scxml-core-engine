@@ -48,6 +48,7 @@ fn journal() -> Arc<MemoryStore> {
                     valid_ms,
                     actor: None,
                     read: &[],
+                    blobs: &[],
                 },
                 now_ms,
             )
@@ -149,6 +150,7 @@ fn a_reading_is_pages_of_one_moment_in_the_order_facts_hold() {
                 valid_ms: Some(0),
                 actor: None,
                 read: &[],
+                blobs: &[],
             },
             4_000,
         )
@@ -202,6 +204,7 @@ fn the_stream_of_a_pools_one_session_is_read_under_the_empty_key() {
         valid_ms: None,
         actor: None,
         read: &[],
+        blobs: &[],
     }];
     ledger
         .write(
@@ -254,6 +257,7 @@ fn an_origin_id_is_answered_within_its_bound() {
                 valid_ms: None,
                 actor: None,
                 read: &[],
+                blobs: &[],
             },
             1_000,
         )

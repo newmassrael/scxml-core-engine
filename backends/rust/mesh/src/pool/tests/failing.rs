@@ -5,11 +5,11 @@
 
 use super::*;
 use sce_rust_session_store::{
-    Address, AddressSecret, Admission, Appended, AsOf, AsOfCursor, AsOfError, Changelog, Cursor,
-    Ended, Exchange, Expiry, Join, Joined, JournalPage, Judging, Membership, Named, Note,
-    Observation, Outbox, Owing, PersonKey, Queue, QueueName, QueuePage, QueueStore, Renewal,
-    Revocation, RevokedMember, RowPlace, SealedRow, Settlement, Settling, Stream, Subscribing,
-    Subscription, SubscriptionStore, Terms,
+    AddressSecret, Admission, Appended, AsOf, AsOfCursor, AsOfError, Changelog, Cursor, Ended,
+    Exchange, Expiry, Join, Joined, JournalPage, Judging, Membership, Named, Note, Observation,
+    Outbox, Owing, PersonKey, Queue, QueueName, QueuePage, QueueStore, Renewal, Revocation,
+    RevokedMember, RowPlace, SealedRow, Settlement, Settling, Stream, Subscribing, Subscription,
+    SubscriptionStore, Terms,
 };
 
 /// What another thread does while a journal is read.
@@ -319,10 +319,6 @@ impl ValueStore for HalfDown {
         limit: usize,
     ) -> Result<Vec<Option<Owing>>, Failure> {
         self.inner.owed_together(key, asked, limit)
-    }
-
-    fn held(&self, address: &Address) -> Result<u64, Failure> {
-        self.inner.held(address)
     }
 
     fn value_rows_after(

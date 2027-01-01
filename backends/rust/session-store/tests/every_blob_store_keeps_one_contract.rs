@@ -23,6 +23,10 @@ macro_rules! kit {
                 a_leased_grant_ends_by_itself_and_is_renewed_by_giving_it_again,
                 a_holder_is_charged_whole_for_what_it_holds,
                 a_row_is_sealed_again_only_from_what_it_holds,
+                a_grant_of_the_stores_own_holders_is_given_by_no_caller,
+                what_the_store_keeps_holds_the_blobs_it_names,
+                a_sessions_grants_change_with_its_state_or_not_at_all,
+                a_write_that_names_a_collected_blob_is_refused_whole,
                 every_step_is_kept_by_another_handle,
             ]
         );

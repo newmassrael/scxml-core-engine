@@ -27,9 +27,9 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 
 use sce_rust_session_store::{
-    AcquireError, Address, AddressSecret, Admission, Append, Appended, AsOf, AsOfCursor, AsOfError,
-    Batched, Change, Changelog, Committed, Conflict, Cursor, Decided, Due, Ended, Exchange, Expiry,
-    Fact, Failure, HeldLease, Join, Joined, JournalPage, JournalStore, Judging, Lease, LeaseError,
+    AcquireError, AddressSecret, Admission, Append, Appended, AsOf, AsOfCursor, AsOfError, Batched,
+    Change, Changelog, Committed, Conflict, Cursor, Decided, Due, Ended, Exchange, Expiry, Fact,
+    Failure, HeldLease, Join, Joined, JournalPage, JournalStore, Judging, Lease, LeaseError,
     Loaded, Membership, MembershipStore, Named, Note, Observation, Outbox, Owing, PersonKey,
     Published, Queue, QueueName, QueuePage, QueueStore, Renewal, Revocation, RevokedMember,
     RowPlace, SealedRow, SessionStore, Settlement, Settling, Stage as StagedPiece, Staged, Stored,
@@ -145,6 +145,8 @@ pub enum Refused {
     /// The write was made under an incarnation of an open machine's member that the store no
     /// longer holds (docs/adr/0113, D5).
     Incarnation,
+    /// The write names a blob the store keeps none of (docs/adr/0153, D4).
+    Collected,
 }
 
 impl Refused {
@@ -153,6 +155,7 @@ impl Refused {
             Refused::Fence => "fence",
             Refused::Version => "version",
             Refused::Incarnation => "incarnation",
+            Refused::Collected => "collected",
         }
     }
 }
@@ -250,6 +253,7 @@ impl Report {
                         "fence" => Refused::Fence,
                         "version" => Refused::Version,
                         "incarnation" => Refused::Incarnation,
+                        "collected" => Refused::Collected,
                         _ => return None,
                     },
                 })
@@ -524,6 +528,7 @@ impl Failpoints {
                     Conflict::Fence { .. } => Refused::Fence,
                     Conflict::Version { .. } => Refused::Version,
                     Conflict::Incarnation { .. } => Refused::Incarnation,
+                    Conflict::Collected => Refused::Collected,
                 },
             }),
             Err(WriteError::Failed(_)) => {}
@@ -1070,10 +1075,6 @@ impl<S: ValueStore> ValueStore for Watched<S> {
         self.reach().owed_together(key, asked, limit)
     }
 
-    fn held(&self, address: &Address) -> Result<u64, Failure> {
-        self.reach().held(address)
-    }
-
     fn value_rows_after(
         &self,
         after: Option<&RowPlace>,
@@ -1171,6 +1172,11 @@ mod tests {
                 key: "v0".to_string(),
                 fence: 3,
                 refusal: Refused::Incarnation,
+            },
+            Report::Refused {
+                key: "v0".to_string(),
+                fence: 3,
+                refusal: Refused::Collected,
             },
             Report::Waiting {
                 key: "v0".to_string(),

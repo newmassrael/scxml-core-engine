@@ -50,6 +50,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::batch::{Batched, Committed};
+use crate::blob::{BlobStore, GrantChange, Holder, HolderKind};
+use crate::blob_conformance::{holders_of, keep_one};
 use crate::journal_conformance::Fault;
 use crate::outbox::Write;
 use crate::values::{
@@ -60,7 +62,7 @@ use crate::{Conflict, Lease, SessionStore, Stored, WriteError, LATEST_MOMENT};
 
 /// What gives the functions of this module their store.
 pub trait ValueHarness {
-    type Store: ValueStore;
+    type Store: ValueStore + BlobStore;
 
     /// Another handle on the one store this harness holds: it sees everything every other handle
     /// wrote. For a store in a database, a connection of its own, as a process started again would
@@ -88,10 +90,15 @@ const KEPT: Markers = Markers {
     tombstones: 1_000,
     retention_ms: LATEST_MOMENT,
 };
-/// The addresses of three blobs.
+/// The addresses of three blobs, which the histories that name one keep first ([`keep_blobs`]).
 const A: Address = [0xa; 32];
 const B: Address = [0xb; 32];
 const C: Address = [0xc; 32];
+/// Who keeps them beside the rows.
+const KEEPER: Holder<'static> = Holder {
+    kind: HolderKind::Upload,
+    id: "keeper",
+};
 /// More rows than a page of these functions holds, unless one asks for fewer.
 const PAGE: usize = 64;
 
@@ -315,16 +322,26 @@ fn changelog(store: &impl ValueStore, key: &str, of: Published<'_>) -> Option<Ch
     store.changelog(key, of).expect("a read")
 }
 
+/// Keep the three blobs, for somebody who is no row of a changelog.
+fn keep_blobs(store: &impl BlobStore) {
+    for (address, handle) in [(&A, "a"), (&B, "b"), (&C, "c")] {
+        keep_one(store, address, KEEPER, handle);
+    }
+}
+
 /// How many rows hold a grant of `address`.
-fn grants(store: &impl ValueStore, address: &Address) -> u64 {
-    store.held(address).expect("a read")
+fn grants(store: &impl BlobStore, address: &Address) -> usize {
+    holders_of(store, address)
+        .iter()
+        .filter(|place| place.kind == HolderKind::ChangelogRow)
+        .count()
 }
 
 /// What a handle sees of the session `key` and its value `of`: the state, the changelog's head, the
 /// whole value, and the grants of the three blobs.
-type Seen = (Option<Stored>, Option<Changelog>, Option<Owed>, [u64; 3]);
+type Seen = (Option<Stored>, Option<Changelog>, Option<Owed>, [usize; 3]);
 
-fn seen(store: &impl ValueStore, key: &str, of: Published<'_>) -> Seen {
+fn seen(store: &(impl ValueStore + BlobStore), key: &str, of: Published<'_>) -> Seen {
     (
         store.get(key).expect("a read"),
         changelog(store, key, of),
@@ -550,6 +567,7 @@ pub fn a_write_refused_for_its_fence_or_its_version_changes_no_row_of_a_value(
 /// removal of the session drops every changelog of it.
 pub fn one_write_keeps_the_state_and_the_changelog_or_neither(harness: &impl ValueHarness) {
     let store = harness.handle();
+    keep_blobs(&store);
     let held = lease(&store, "k");
     let other = Published {
         value: "other",
@@ -1500,6 +1518,7 @@ pub fn what_seals_a_row_is_kept_beside_it_and_replaced_from_what_it_holds(
     harness: &impl ValueHarness,
 ) {
     let store = harness.handle();
+    keep_blobs(&store);
     let held = lease(&store, "k");
     let blobs = [A];
     let sealed = |key: &'static [u8], bytes: &'static [u8], beside: [&'static [u8]; 2]| Row {
@@ -1733,16 +1752,18 @@ pub fn a_changelog_started_again_has_a_new_generation_and_ends_what_it_held(
 /// ADR 0153, D3 and D4: a row holds a grant of each blob it names, given by the write that keeps it;
 /// a row changed holds the grants of what it names now, a row removed none, a changelog started
 /// again or dropped none of what it held, and a removal of the session none of any of its values.
-/// A refused write gives and ends nothing. A row answers the addresses in the order its write gave.
+/// A refused write gives and ends nothing. A row answers the addresses in the order of their bytes,
+/// each once, and a blob no row names any more is collected with the last of its other grants.
 pub fn a_row_holds_a_grant_of_each_blob_it_names(harness: &impl ValueHarness) {
     let store = harness.handle();
+    keep_blobs(&store);
     let held_lease = lease(&store, "k");
     let fence = held_lease.fence;
     let alice = Published {
         value: "room",
         viewer: "alice",
     };
-    let both = [B, A];
+    let both = [B, A, B];
     let one = [A];
     let rows = [Row::new(b"a", b"1", &both), Row::new(b"b", b"1", &one)];
     let v1 = keep(
@@ -1765,7 +1786,7 @@ pub fn a_row_holds_a_grant_of_each_blob_it_names(harness: &impl ValueHarness) {
             v1,
             vec![
                 ValueRow {
-                    blobs: vec![B, A],
+                    blobs: vec![A, B],
                     ..kept(b"a", v1, b"1")
                 },
                 ValueRow {
@@ -1862,6 +1883,10 @@ pub fn a_row_holds_a_grant_of_each_blob_it_names(harness: &impl ValueHarness) {
         0,
         "a session removed holds nothing of its values"
     );
+    let ended = [GrantChange::EndAll { holder: KEEPER }];
+    assert!(store.change_grants(&ended).expect("the keeper's end"));
+    assert!(!store.sweep_blobs(0, 99).expect("a sweep"));
+    assert!(store.blobs_after(None, 9).expect("the blobs").is_empty());
 }
 
 /// What a store answers of a value at every version it wrote, the head and what each version is

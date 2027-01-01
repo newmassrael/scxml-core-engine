@@ -75,6 +75,7 @@ use std::error::Error;
 use std::fmt;
 
 use crate::membership::Person;
+use crate::values::Address;
 use crate::{rules, Failure, SessionStore};
 
 /// What names a stream of the journal. The kind is part of the name: an entry a session made and
@@ -197,6 +198,9 @@ pub struct Fact<'a> {
     /// the order of the journals' names, each once: empty for a fact of a session that follows
     /// none, and for every observed one.
     pub read: &'a [Read],
+    /// The addresses of the blobs its data names (ADR 0153, D3): its entry holds a grant of each for
+    /// as long as the journal keeps it.
+    pub blobs: &'a [Address],
 }
 
 /// How far the session that said a fact had read one journal it follows (ADR 0116, D5): the

@@ -5442,6 +5442,7 @@ mod tests {
                         under: None,
                         envelope: &[0x01],
                         addressed: Addressee::Incarnation,
+                        blobs: &[],
                     },
                     Append {
                         client: "phone",
@@ -5450,6 +5451,7 @@ mod tests {
                         under: None,
                         envelope: &[0x02],
                         addressed: Addressee::Incarnation,
+                        blobs: &[],
                     },
                 ],
                 1_000,
@@ -5573,6 +5575,7 @@ mod tests {
                     under: None,
                     envelope: &[envelope],
                     addressed: Addressee::Incarnation,
+                    blobs: &[],
                 }];
                 store.append(&appends, 1_000).expect("an append")
             };

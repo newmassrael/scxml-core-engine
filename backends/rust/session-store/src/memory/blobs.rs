@@ -8,8 +8,8 @@ use std::ops::Bound;
 
 use super::MemoryStore;
 use crate::blob::{
-    rules, BlobForm, BlobRow, BlobStore, BlobUsage, Chunk, ChunkDigest, ChunkPlace, Finishing,
-    Grant, GrantChange, GrantPlace, GrantRow, HeldBlob, Holder, HolderKind,
+    named_by, rules, BlobForm, BlobRow, BlobStore, BlobUsage, Chunk, ChunkDigest, ChunkPlace,
+    Finishing, Grant, GrantChange, GrantPlace, GrantRow, HeldBlob, Holder, HolderKind,
 };
 use crate::journal::ActorName;
 use crate::values::Address;
@@ -22,6 +22,9 @@ pub(super) struct BlobRecords {
     blobs: BTreeMap<u64, Blob>,
     /// The one kept blob of each address.
     kept: BTreeMap<Address, u64>,
+    /// The blobs a change of the records left with no grant, until it is made whole
+    /// ([`Self::settle`]): empty between two calls.
+    unheld: BTreeSet<u64>,
     /// The blobs no grant names any more.
     collecting: BTreeSet<u64>,
     chunks: BTreeMap<ChunkPlace, Chunk>,
@@ -53,6 +56,15 @@ struct Upload {
     until_ms: u64,
     /// The number its chunks are under, which is another than its own once it repaired a blob.
     chunks: u64,
+}
+
+/// The place of the grant an entry of the store's holds of the blob at `address`.
+fn carried_at(kind: HolderKind, holder: &str, address: &Address) -> GrantPlace {
+    GrantPlace {
+        kind,
+        holder: holder.to_string(),
+        handle: named_by(address),
+    }
 }
 
 fn place_of(holder: Holder<'_>, handle: &str) -> GrantPlace {
@@ -97,16 +109,16 @@ impl BlobRecords {
             .collect()
     }
 
-    /// Give `grant` of `blob`, count it, and answer the blob the handle named before.
-    fn give(&mut self, blob: u64, grant: &Grant<'_>) -> Option<u64> {
+    /// Give `grant` of `blob`, in place of the one its handle names.
+    fn give(&mut self, blob: u64, grant: &Grant<'_>) {
         let place = place_of(grant.holder, grant.handle);
         let given = grant.until_ms.map(moment);
         let until_ms = match self.grants.get(&place) {
             Some(held) if held.blob == blob => rules::renewed(held.until_ms, given),
             _ => given,
         };
-        let before = self.end(&place);
-        self.grants.insert(
+        self.end(&place);
+        self.keep(
             place,
             Given {
                 blob,
@@ -115,30 +127,74 @@ impl BlobRecords {
                 sealed: grant.sealed.to_vec(),
             },
         );
-        if let Some(blob) = self.blobs.get_mut(&blob) {
+    }
+
+    /// Keep `given` at `place`, where there is none, and count it.
+    fn keep(&mut self, place: GrantPlace, given: Given) {
+        if let Some(blob) = self.blobs.get_mut(&given.blob) {
             blob.grants += 1;
         }
-        before
+        self.grants.insert(place, given);
     }
 
-    /// End the grant at `place`, if there is one, and answer the blob it named.
-    fn end(&mut self, place: &GrantPlace) -> Option<u64> {
-        let ended = self.grants.remove(place)?;
+    /// End the grant at `place`, if there is one.
+    fn end(&mut self, place: &GrantPlace) {
+        let Some(ended) = self.grants.remove(place) else {
+            return;
+        };
         if let Some(blob) = self.blobs.get_mut(&ended.blob) {
             blob.grants -= 1;
+            if blob.grants == 0 {
+                self.unheld.insert(ended.blob);
+            }
         }
-        Some(ended.blob)
     }
 
-    /// Mark each of `blobs` that no grant names as collected.
-    fn collect(&mut self, blobs: &BTreeSet<u64>) {
-        for number in blobs {
-            let Some(blob) = self.blobs.get(number).filter(|blob| blob.grants == 0) else {
+    /// Mark each blob left with no grant as collected, once everything a call does to the grants is
+    /// done: one that another grant named since is kept.
+    pub(super) fn settle(&mut self) {
+        for number in std::mem::take(&mut self.unheld) {
+            let Some(blob) = self.blobs.get(&number).filter(|blob| blob.grants == 0) else {
                 continue;
             };
-            if self.collecting.insert(*number) {
+            if self.collecting.insert(number) {
                 self.kept.remove(&blob.address);
             }
+        }
+    }
+
+    /// Whether the store keeps a blob at `address` that is not collected.
+    pub(super) fn keeps(&self, address: &Address) -> bool {
+        self.kept.contains_key(address)
+    }
+
+    /// Give `holder`, an entry the store keeps, a grant of the blob at each of `blobs`, which the
+    /// store keeps ([`Self::keeps`]).
+    pub(super) fn carry(&mut self, kind: HolderKind, holder: &str, blobs: &[Address]) {
+        for address in blobs {
+            let place = carried_at(kind, holder, address);
+            let Some(blob) = self.kept.get(address).copied() else {
+                continue;
+            };
+            if self.grants.contains_key(&place) {
+                continue;
+            }
+            self.keep(
+                place,
+                Given {
+                    blob,
+                    until_ms: None,
+                    by: None,
+                    sealed: Vec::new(),
+                },
+            );
+        }
+    }
+
+    /// End every grant of `holder`, an entry the store deletes.
+    pub(super) fn put_down(&mut self, kind: HolderKind, holder: &str) {
+        for place in self.places_of(Holder { kind, id: holder }) {
+            self.end(&place);
         }
     }
 
@@ -180,39 +236,28 @@ impl BlobRecords {
                 finishing.upload
             }
         };
-        let before = self.give(blob, &finishing.grant).into_iter().collect();
-        self.collect(&before);
+        self.give(blob, &finishing.grant);
+        self.settle();
         true
     }
 
-    fn change(&mut self, changes: &[GrantChange<'_>]) -> bool {
-        let gives_of_none = changes.iter().any(|change| match change {
-            GrantChange::Give { address, .. } => !self.kept.contains_key(*address),
-            GrantChange::End { .. } | GrantChange::EndAll { .. } => false,
-        });
-        if gives_of_none {
-            return false;
-        }
-        let mut ended = BTreeSet::new();
+    /// Make `changes`, which give grants of blobs the store keeps alone ([`Self::keeps`]).
+    pub(super) fn change(&mut self, changes: &[GrantChange<'_>]) {
         for change in changes {
             match change {
                 GrantChange::Give { address, grant } => {
                     if let Some(blob) = self.kept.get(*address).copied() {
-                        ended.extend(self.give(blob, grant));
+                        self.give(blob, grant);
                     }
                 }
-                GrantChange::End { holder, handle } => {
-                    ended.extend(self.end(&place_of(*holder, handle)));
-                }
+                GrantChange::End { holder, handle } => self.end(&place_of(*holder, handle)),
                 GrantChange::EndAll { holder } => {
                     for place in self.places_of(*holder) {
-                        ended.extend(self.end(&place));
+                        self.end(&place);
                     }
                 }
             }
         }
-        self.collect(&ended);
-        true
     }
 
     /// The grants whose end has come, at most `limit` of them.
@@ -248,8 +293,10 @@ impl BlobRecords {
     fn sweep(&mut self, now_ms: u64, limit: usize) {
         let ended = self.ended_grants(now_ms, limit);
         let mut left = limit - ended.len();
-        let blobs = ended.iter().filter_map(|place| self.end(place)).collect();
-        self.collect(&blobs);
+        for place in &ended {
+            self.end(place);
+        }
+        self.settle();
         for (number, chunks) in self.ended_uploads(now_ms) {
             let Some(after) = self.delete_chunks(chunks, left) else {
                 return;
@@ -271,6 +318,7 @@ impl BlobRecords {
 
 impl BlobStore for MemoryStore {
     fn stage_blob(&self, holder: Holder<'_>, bound: u64, until_ms: u64) -> Result<u64, Failure> {
+        rules::admit_holder(holder.kind)?;
         let mut records = self.records();
         let number = records.next_number();
         records.blobs.uploads.insert(
@@ -307,11 +355,23 @@ impl BlobStore for MemoryStore {
     }
 
     fn finish_blob(&self, finishing: &Finishing<'_>) -> Result<bool, Failure> {
+        rules::admit_holder(finishing.grant.holder.kind)?;
         Ok(self.records().blobs.finish(finishing))
     }
 
     fn change_grants(&self, changes: &[GrantChange<'_>]) -> Result<bool, Failure> {
-        Ok(self.records().blobs.change(changes))
+        rules::admit_changes(changes)?;
+        let blobs = &mut self.records().blobs;
+        let gives_of_none = changes.iter().any(|change| match change {
+            GrantChange::Give { address, .. } => !blobs.keeps(address),
+            GrantChange::End { .. } | GrantChange::EndAll { .. } => false,
+        });
+        if gives_of_none {
+            return Ok(false);
+        }
+        blobs.change(changes);
+        blobs.settle();
+        Ok(true)
     }
 
     fn held_blob(
@@ -475,6 +535,15 @@ impl BlobStore for MemoryStore {
             .range::<GrantPlace, _>((from, Bound::Unbounded))
             .filter_map(|(place, grant)| blobs.row(place, grant))
             .take(limit)
+            .collect())
+    }
+
+    fn blob_grants_of(&self, holder: Holder<'_>) -> Result<Vec<GrantRow>, Failure> {
+        let blobs = &self.records().blobs;
+        Ok(blobs
+            .places_of(holder)
+            .iter()
+            .filter_map(|place| blobs.row(place, blobs.grants.get(place)?))
             .collect())
     }
 

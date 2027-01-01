@@ -247,6 +247,10 @@ impl BlobStore for Watched {
         self.inner.blob_grant(place)
     }
 
+    fn blob_grants_of(&self, holder: Holder<'_>) -> Result<Vec<GrantRow>, Failure> {
+        self.inner.blob_grants_of(holder)
+    }
+
     fn reseal_blob_grant(
         &self,
         place: &GrantPlace,
@@ -678,20 +682,24 @@ fn a_reader_goes_on_in_a_blob_repaired_under_it<B: Bench>(bench: &B) {
     assert_eq!(read(&blobs, ALICE, &handle).expect("a read"), bytes);
 }
 
-/// D4: a blob is there while any holder, of any kind, has it, and gone once the last is ended and the
+/// D4: a blob is there while any holder, of any kind a caller gives grants to, has it, and gone once the last is ended and the
 /// store swept. Red if a kind of holder is not counted, or the last release leaves the bytes.
 fn collection_removes_only_what_nothing_references<B: Bench>(bench: &B) {
     let blobs = bench.blobs();
     let medium = B::medium(&blobs);
     let bytes = stream(4, CHUNK_BYTES + 1);
     let put = put(&blobs, ALICE, &bytes, 0);
-    let holders = HolderKind::ALL.map(|kind| Holder { kind, id: "h" });
-    let passed = holders.map(|holder| {
-        let reference = blobs
-            .pass(ALICE, &put.handle, holder, None, 0)
-            .expect("a pass");
-        (holder, reference.handle)
-    });
+    let passed: Vec<_> = HolderKind::ALL
+        .into_iter()
+        .filter(|kind| !kind.is_the_stores())
+        .map(|kind| {
+            let holder = Holder { kind, id: "h" };
+            let reference = blobs
+                .pass(ALICE, &put.handle, holder, None, 0)
+                .expect("a pass");
+            (holder, reference.handle)
+        })
+        .collect();
     blobs.release(ALICE, &put.handle).expect("a release");
     for (holder, handle) in &passed {
         sweep(&blobs, 0);

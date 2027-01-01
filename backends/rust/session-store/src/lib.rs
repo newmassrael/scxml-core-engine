@@ -201,7 +201,7 @@ pub use audit::{
     AuditAppend, AuditCheckpoint, AuditHead, AuditRow, AuditStore, Chain, NoCheckpointAt,
 };
 pub use batch::{Batched, Committed, Decided};
-pub use blob::{BlobForm, BlobRow, BlobStore, BlobUsage, HeldBlob};
+pub use blob::{BlobForm, BlobRow, BlobStore, BlobUsage, HeldBlob, NoBlobs};
 pub use credentials::{
     CredentialStore, Digest, MemoryCredentials, PinRow, PinStore, Revoked, TokenRow, TokenStore,
 };
@@ -435,6 +435,16 @@ pub trait SessionStore: Send + Sync {
     /// removes every row of the session. A store that keeps no rows fails a write that gives a
     /// table with [`NoTables`], writing nothing; every store of this crate keeps them, held to
     /// [`table_conformance`].
+    ///
+    /// Each of [`Write::blobs`] gives or ends a grant as [`BlobStore::change_grants`] does, and what
+    /// the write keeps of its facts, its observations, its appends, its queue and its rows holds a
+    /// grant of each blob it names (module [`blob`]), ended by whatever deletes it. A blob is marked
+    /// as collected only when no grant of it is left once the whole write is made. Refused, writing
+    /// nothing, when it names a blob the store keeps none of ([`Conflict::Collected`], checked after
+    /// the three above), whether or not what names it would be kept: an append for an incarnation
+    /// that ended and a repeated observation among them. A store that keeps no blob fails a write
+    /// that gives a grant or names a blob with [`NoBlobs`], writing nothing; every store of this
+    /// crate keeps them.
     fn write(&self, key: &str, write: &Write<'_>) -> Result<Written, WriteError>;
 
     /// Write `batch` in one transaction, durable as a whole when this returns, and decided item by
@@ -819,6 +829,9 @@ pub enum Conflict {
         presented: u64,
         current: Option<u64>,
     },
+    /// The write names a blob the store keeps none of (ADR 0153, D4): its last grant ended since
+    /// its address was read, as where another process wrote what held it.
+    Collected,
 }
 
 /// Why a store refused [`SessionStore::renew`] or [`SessionStore::release`].
@@ -951,6 +964,7 @@ impl fmt::Display for Conflict {
                 f,
                 "the write was made under incarnation {presented}, and its member stands no more"
             ),
+            Self::Collected => write!(f, "{}", blob::CollectedBlob),
         }
     }
 }

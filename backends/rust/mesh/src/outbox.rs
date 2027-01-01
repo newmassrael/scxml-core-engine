@@ -815,6 +815,7 @@ mod tests {
                     under: None,
                     envelope: &envelope,
                     addressed: Addressee::Incarnation,
+                    blobs: &[],
                 }],
                 at_ms,
             )

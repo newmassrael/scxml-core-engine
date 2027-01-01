@@ -18,7 +18,7 @@ use sce_forge_runtime::cbor::{
 };
 use sce_forge_runtime::codec::CodecError;
 use sce_rust_session_store::{
-    Addressee, Append, Appended, Expired, Failure, Note, Outbox, OutboxEntry, SessionStore,
+    Address, Addressee, Append, Appended, Expired, Failure, Note, Outbox, OutboxEntry, SessionStore,
 };
 use zeroize::Zeroizing;
 
@@ -38,6 +38,7 @@ pub(super) struct SealedAppend {
     under: Option<u64>,
     addressed: Addressee,
     record: Vec<u8>,
+    blobs: Vec<Address>,
 }
 
 impl SealedAppend {
@@ -50,6 +51,7 @@ impl SealedAppend {
             under: self.under,
             addressed: self.addressed,
             envelope: &self.record,
+            blobs: &self.blobs,
         }
     }
 }
@@ -118,6 +120,7 @@ impl<S> Sealed<S> {
                     under: append.under,
                     addressed: append.addressed,
                     record,
+                    blobs: self.blob_entries(append.blobs),
                 })
             })
             .collect()

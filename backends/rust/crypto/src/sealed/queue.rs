@@ -19,8 +19,8 @@
 
 use sce_forge_runtime::cbor::{read_bytes, read_text, write_array_head, write_bytes, write_text};
 use sce_rust_session_store::{
-    AtPosition, Enqueue, FactData, Failure, Queue, QueueEntry, QueueName, QueuePage, QueueStore,
-    Queued, SessionStore,
+    Address, AtPosition, Enqueue, FactData, Failure, Queue, QueueEntry, QueueName, QueuePage,
+    QueueStore, Queued, SessionStore,
 };
 use zeroize::Zeroizing;
 
@@ -89,6 +89,7 @@ pub(super) struct SealedEnqueue<'a, S> {
     key: &'a str,
     entry: String,
     envelope: FactData<'a>,
+    blobs: Vec<Address>,
 }
 
 impl<S: SessionStore> AtPosition for SealedEnqueue<'_, S> {
@@ -114,6 +115,7 @@ impl<S: SessionStore> SealedEnqueue<'_, S> {
             receiver: self.receiver,
             key: &self.entry,
             envelope: FactData::AtPosition(self),
+            blobs: &self.blobs,
         }
     }
 }
@@ -136,6 +138,7 @@ impl<S: SessionStore> Sealed<S> {
                 key: enqueue.key,
                 entry: self.digest_of(enqueue.key),
                 envelope: enqueue.envelope,
+                blobs: self.blob_entries(enqueue.blobs),
             })
             .collect()
     }

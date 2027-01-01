@@ -146,6 +146,7 @@ fn fact(data: &[u8]) -> Fact<'_> {
         valid_ms: None,
         actor: None,
         read: &[],
+        blobs: &[],
     }
 }
 
@@ -1318,6 +1319,7 @@ pub fn observations_are_appended_by_the_write_that_keeps_the_checkpoint(
         under: None,
         addressed: Addressee::Incarnation,
         envelope: b"reply",
+        blobs: &[],
     }];
     let pulled = |state: &'static [u8], fence: u64| Write {
         observed: &page,
@@ -1594,6 +1596,7 @@ pub fn a_write_stopped_partway_leaves_its_state_and_its_entries_or_neither(
             under: None,
             addressed: Addressee::Incarnation,
             envelope: b"reply",
+            blobs: &[],
         }];
         let write = Write {
             outbox: &outbox,

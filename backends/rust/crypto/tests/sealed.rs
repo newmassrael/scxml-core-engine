@@ -557,6 +557,10 @@ mod blobs_in_memory {
             a_leased_grant_ends_by_itself_and_is_renewed_by_giving_it_again,
             a_holder_is_charged_whole_for_what_it_holds,
             a_row_is_sealed_again_only_from_what_it_holds,
+            a_grant_of_the_stores_own_holders_is_given_by_no_caller,
+            what_the_store_keeps_holds_the_blobs_it_names,
+            a_sessions_grants_change_with_its_state_or_not_at_all,
+            a_write_that_names_a_collected_blob_is_refused_whole,
             every_step_is_kept_by_another_handle,
         ]
     );
@@ -579,6 +583,10 @@ mod blobs_on_sqlite {
             a_leased_grant_ends_by_itself_and_is_renewed_by_giving_it_again,
             a_holder_is_charged_whole_for_what_it_holds,
             a_row_is_sealed_again_only_from_what_it_holds,
+            a_grant_of_the_stores_own_holders_is_given_by_no_caller,
+            what_the_store_keeps_holds_the_blobs_it_names,
+            a_sessions_grants_change_with_its_state_or_not_at_all,
+            a_write_that_names_a_collected_blob_is_refused_whole,
             every_step_is_kept_by_another_handle,
         ]
     );
@@ -743,13 +751,14 @@ mod subscriptions_on_sqlite {
 /// active key by a re-seal pass that owes no subscriber anything.
 mod published_sealed {
     use sce_rust_crypto::sealed::{record_key_id, Resealed, Sealed};
+    use sce_rust_session_store::blob::{Holder, HolderKind};
     use sce_rust_session_store::{
-        Cursor, Edit, Markers, Named, Owed, Owing, Published, Row, RowPlace, SealedRow,
+        BlobStore, Cursor, Edit, Markers, Named, Owed, Owing, Published, Row, RowPlace, SealedRow,
         SessionStore, SqliteStore, Subscribing, Subscription, SubscriptionStore, Terms, ValueStore,
         ValueWrite, Write, LATEST_MOMENT,
     };
 
-    use super::{keys_of, on_sqlite, SealedOnSqlite, ID_1, ID_2, KEY_1, KEY_2};
+    use super::{blob_conformance, keys_of, on_sqlite, SealedOnSqlite, ID_1, ID_2, KEY_1, KEY_2};
 
     const BOARD_OF_ALICE: Published<'static> = Published {
         value: "board",
@@ -757,6 +766,11 @@ mod published_sealed {
     };
     const GENERATION: [u8; 16] = [7; 16];
     const BLOB: [u8; 32] = *b"the-address-of-a-blob-of-alice-1";
+    /// Who keeps it beside the row that names it.
+    const KEEPER: Holder<'static> = Holder {
+        kind: HolderKind::Upload,
+        id: "keeper",
+    };
     const MEMBER: &str = "phone/a1";
     const TERMS: Terms = Terms {
         lease_ms: 60_000,
@@ -776,8 +790,9 @@ mod published_sealed {
 
     /// The session `key` keeps the board of alice with three rows, then changes one and removes one:
     /// the version of each write.
-    fn published(store: &impl SessionStore, key: &str) -> [u64; 2] {
+    fn published(store: &(impl SessionStore + BlobStore), key: &str) -> [u64; 2] {
         let lease = store.acquire(key, "a", LATEST_MOMENT, 0).expect("a lease");
+        blob_conformance::keep_one(store, &BLOB, KEEPER, "blob");
         let blobs = [BLOB];
         let mut version = 0;
         let mut keep = |edit: Edit<'_>| {
@@ -923,10 +938,14 @@ mod published_sealed {
         );
         assert_eq!(removed.len(), 1);
         assert_eq!(removed[0].key, b"card-of-carol");
-        assert_eq!(store.held(&BLOB).expect("a read"), 1);
         assert_eq!(
-            store.inner().held(&BLOB).expect("a read"),
-            0,
+            blob_conformance::holders_of(&store, &BLOB).len(),
+            2,
+            "the keeper and the row"
+        );
+        assert_eq!(
+            blob_conformance::holders_of(store.inner(), &BLOB),
+            [],
             "the wrapped store holds the grant under the address's entry"
         );
         let live = held(&store, incarnation);
@@ -2348,6 +2367,7 @@ mod journal_sealed {
             valid_ms,
             actor: None,
             read: &[],
+            blobs: &[],
         }
     }
 
@@ -2704,6 +2724,7 @@ mod queue_sealed {
                 receiver: "view",
                 key: receiving,
                 envelope: FactData::Bytes(envelope),
+                blobs: &[],
             })
             .collect();
         store
@@ -3326,6 +3347,7 @@ fn an_outbox_envelope_is_sealed_for_its_client_and_nothing_of_it_is_in_the_clear
                         under: None,
                         addressed: Addressee::Incarnation,
                         envelope,
+                        blobs: &[],
                     }],
                     now_ms: 1_000,
                     ..Write::put(b"the state of bob's session", None, 0, lease.fence)
@@ -3368,6 +3390,7 @@ fn an_outbox_envelope_is_sealed_for_its_client_and_nothing_of_it_is_in_the_clear
                     under: None,
                     addressed: Addressee::Incarnation,
                     envelope: &held.entries[0].envelope,
+                    blobs: &[],
                 }],
                 2_000,
             )
@@ -3602,6 +3625,7 @@ fn a_reseal_pass_moves_every_envelope_and_audit_record_to_the_active_key() {
             under: None,
             addressed: Addressee::Incarnation,
             envelope,
+            blobs: &[],
         };
     s.append(
         &[

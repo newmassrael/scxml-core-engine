@@ -551,6 +551,7 @@ impl<O: PooledStore> Run<O> {
                         receiver: TALLY,
                         key: ROOM,
                         envelope: FactData::Bytes(&bytes),
+                        blobs: &[],
                     }],
                     ..Write::put(b"feeding", None, version, lease.fence)
                 },
@@ -581,6 +582,7 @@ impl<O: PooledStore> Run<O> {
                     valid_ms: None,
                     actor: None,
                     read: &[],
+                    blobs: &[],
                 },
                 self.clock.at(),
             )

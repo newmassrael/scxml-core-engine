@@ -16,6 +16,7 @@ use sce_forge_runtime::cbor::{
     read_array_len, read_bytes, read_text, write_array_head, write_bytes, write_text,
 };
 use sce_forge_runtime::codec::CodecError;
+use sce_rust_session_store::blob::GrantChange;
 use sce_rust_session_store::{
     AcquireError, Append, Appended, Batched, Change, Committed, Decided, Due, Enqueue, Expiry,
     Fact, Failure, FailureKind, HeldLease, Journal, KeptIdentity, Lease, LeaseError, Loaded, Note,
@@ -24,6 +25,7 @@ use sce_rust_session_store::{
 };
 use zeroize::Zeroizing;
 
+use super::blobs::Changed;
 use super::journal::{SealedJournal, SealedObserved};
 use super::membership::person_named;
 use super::outbox::SealedAppend;
@@ -87,8 +89,8 @@ fn session_of(plaintext: &[u8]) -> Result<OpenSession, SealError> {
 /// wrapped store keeps their identities (module `kv`), the operations the session is done with, by
 /// the identities it keeps their requests under (module `exchanges`), the incarnations the write
 /// was made under, each with its member's entry, the entries of the persons whose delegations it
-/// ends (module `membership`), and the rows of the tables it moves with what binds them once it is
-/// kept (module `tables`).
+/// ends (module `membership`), the rows of the tables it moves with what binds them once it is
+/// kept (module `tables`), and the grants of blobs it gives and ends (module `blobs`).
 struct SealedWrite<'s, S> {
     entry: String,
     record: Option<Vec<u8>>,
@@ -102,6 +104,7 @@ struct SealedWrite<'s, S> {
     under: Vec<(String, u64)>,
     revoked: Vec<String>,
     tables: Vec<SealedTable<'s>>,
+    blobs: Vec<Changed>,
     bound: Vec<u8>,
 }
 
@@ -176,9 +179,14 @@ impl<S: SessionStore> SealedWrite<'_, S> {
         self.tables.iter().map(SealedTable::given).collect()
     }
 
+    /// The grants of blobs the write gives and ends, by the entries they are kept under.
+    fn grants(&self) -> Vec<GrantChange<'_>> {
+        self.blobs.iter().map(Changed::given).collect()
+    }
+
     /// The write the wrapped store is given: `write`, with the session's record, `appends`,
-    /// `facts`, `observed`, `queue`, `values`, `ended`, `over`, `under`, `revoked` and `tables` in
-    /// place of what it names in the clear. What binds the rows is in the session's record, and the
+    /// `facts`, `observed`, `queue`, `values`, `ended`, `over`, `under`, `revoked`, `tables` and
+    /// `blobs` in place of what it names in the clear. What binds the rows is in the session's record, and the
     /// wrapped store binds nothing.
     fn given<'a>(&'a self, write: &Write<'a>, held: Held<'a>) -> Write<'a> {
         let change = match (write.change, &self.record) {
@@ -203,6 +211,7 @@ impl<S: SessionStore> SealedWrite<'_, S> {
             under: held.under,
             revoked: held.revoked,
             tables: held.tables,
+            blobs: held.blobs,
             bound: &[],
             ..*write
         }
@@ -222,6 +231,7 @@ struct Held<'a> {
     under: &'a [Under<'a>],
     revoked: &'a [PersonKey<'a>],
     tables: &'a [TableWrite<'a>],
+    blobs: &'a [GrantChange<'a>],
 }
 
 /// An item of a batch as the wrapped store keeps it, with what it names in the clear.
@@ -320,6 +330,7 @@ impl<S: SessionStore> Sealed<S> {
                 .map(|&person| self.person_entry(person))
                 .collect(),
             tables,
+            blobs: self.seal_changes(write.blobs)?,
             bound: digests.bytes(),
             entry,
             record,
@@ -614,6 +625,7 @@ impl<S: SessionStore> SessionStore for Sealed<S> {
         let under = sealed.unders();
         let revoked = sealed.revoked();
         let tables = sealed.tables();
+        let blobs = sealed.grants();
         let held = Held {
             appends: &appends,
             facts: &facts,
@@ -624,6 +636,7 @@ impl<S: SessionStore> SessionStore for Sealed<S> {
             under: &under,
             revoked: &revoked,
             tables: &tables,
+            blobs: &blobs,
         };
         let written = self
             .inner
@@ -725,6 +738,13 @@ impl<S: SessionStore> SessionStore for Sealed<S> {
                 SealedItem::Acknowledge { .. } => Vec::new(),
             })
             .collect();
+        let blobs: Vec<Vec<GrantChange<'_>>> = sealed
+            .iter()
+            .map(|item| match item {
+                SealedItem::Write { held, .. } => held.grants(),
+                SealedItem::Acknowledge { .. } => Vec::new(),
+            })
+            .collect();
         let given: Vec<Batched<'_>> = sealed
             .iter()
             .enumerate()
@@ -743,6 +763,7 @@ impl<S: SessionStore> SessionStore for Sealed<S> {
                             under: &under[at],
                             revoked: &revoked[at],
                             tables: &tables[at],
+                            blobs: &blobs[at],
                         },
                     ),
                 },

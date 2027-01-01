@@ -28,7 +28,21 @@
 //!   ([`BlobStore::change_grants`]). The write that ends the last one marks the blob as collected, and
 //!   nothing takes that back: a later upload of the same bytes is a blob of its own, which no sweep
 //!   has touched.
+//! * **What the store keeps holds what it names.** An entry of the journal, an envelope of an outbox or
+//!   of a queue and a row of a changelog are written with the addresses of the blobs they name
+//!   ([`Fact::blobs`], [`Append::blobs`], [`Enqueue::blobs`], [`Row::blobs`]), and the store gives
+//!   the entry a grant of each in the write that keeps it, and ends it in the one that deletes it
+//!   ([`HolderKind::is_the_stores`]). A session's own grants change in the write that keeps its
+//!   state ([`Write::blobs`]). A write that names a blob the store keeps none of is refused whole
+//!   ([`Conflict::Collected`]).
 //! * **The sweep** ([`BlobStore::sweep_blobs`]) deletes the chunks of what nobody holds, then its row.
+//!
+//! [`Fact::blobs`]: crate::Fact::blobs
+//! [`Append::blobs`]: crate::Append::blobs
+//! [`Enqueue::blobs`]: crate::Enqueue::blobs
+//! [`Row::blobs`]: crate::values::Row::blobs
+//! [`Write::blobs`]: crate::Write::blobs
+//! [`Conflict::Collected`]: crate::Conflict::Collected
 //!
 //! A store may keep the chunks on another medium than the rows. It then keeps an order of writes: a
 //! chunk is durable before the finish that makes it the blob's, a finish before any other grant of
@@ -38,6 +52,9 @@
 //!
 //! [`MemoryStore`](crate::MemoryStore) keeps blobs in memory, and `SqliteStore` (from layout 30) in
 //! the file of the sessions; [`crate::blob_conformance`] is what every implementation is held to.
+
+use std::error::Error;
+use std::fmt;
 
 use crate::journal::{Actor, ActorName};
 use crate::values::Address;
@@ -58,7 +75,7 @@ pub enum HolderKind {
     Client,
     /// An invocation in flight.
     Invocation,
-    /// An entry of the journal, by its position.
+    /// An entry of the journal, by its position ([`journal_entry`]).
     JournalEntry,
     /// An upload a host makes for somebody else.
     Upload,
@@ -114,6 +131,28 @@ impl HolderKind {
         }
     }
 
+    /// Whether the store itself names the holders of the kind: what it keeps under numbers of its
+    /// own, each given its grants by the write that keeps it and ended with it. Such a grant is
+    /// asked for under the address of its blob ([`named_by`]), stands until it is ended, says
+    /// nobody it was given for, and is given and ended by no caller of [`BlobStore`]
+    /// ([`StoresHolder`]).
+    pub const fn is_the_stores(self) -> bool {
+        match self {
+            Self::JournalEntry
+            | Self::OutboxEnvelope
+            | Self::SessionEnvelope
+            | Self::ChangelogRow => true,
+            Self::Session
+            | Self::Client
+            | Self::Invocation
+            | Self::Upload
+            | Self::Adapter
+            | Self::DelayedSend
+            | Self::KeptReply
+            | Self::Completion => false,
+        }
+    }
+
     /// The kind `number` is written for, if it is one's.
     pub fn from_number(number: u64) -> Option<Self> {
         Self::ALL.into_iter().find(|kind| kind.number() == number)
@@ -125,6 +164,36 @@ impl HolderKind {
 pub struct Holder<'a> {
     pub kind: HolderKind,
     pub id: &'a str,
+}
+
+/// The id an entry of the journal holds its grants under, as a holder of
+/// [`HolderKind::JournalEntry`].
+pub fn journal_entry(position: u64) -> String {
+    position.to_string()
+}
+
+/// The handle of a grant the store itself gives ([`HolderKind::is_the_stores`]): the address of its
+/// blob in lowercase hexadecimal, which what the holder keeps names it by already.
+pub fn named_by(address: &Address) -> String {
+    address.iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
+/// The address [`named_by`] wrote as `handle`, or `None` for a text it writes for none.
+pub fn address_named(handle: &str) -> Option<Address> {
+    let digits = handle.as_bytes();
+    let mut address = Address::default();
+    if digits.len() != address.len() * 2 {
+        return None;
+    }
+    let value = |digit: u8| match digit {
+        b'0'..=b'9' => Some(digit - b'0'),
+        b'a'..=b'f' => Some(digit - b'a' + 10),
+        _ => None,
+    };
+    for (byte, pair) in address.iter_mut().zip(digits.chunks_exact(2)) {
+        *byte = value(pair[0])? * 16 + value(pair[1])?;
+    }
+    Some(address)
 }
 
 /// A grant, as it is given.
@@ -307,7 +376,8 @@ pub trait BlobStore: Send + Sync {
     /// of it is left once all are made, so a change may end a grant before another gives one.
     ///
     /// `false`, writing none of them, when one gives a grant of an address the store keeps no blob
-    /// at: the blob was collected since its address was read.
+    /// at: the blob was collected since its address was read. A change for a holder the store names is
+    /// refused ([`StoresHolder`]).
     fn change_grants(&self, changes: &[GrantChange<'_>]) -> Result<bool, Failure>;
 
     /// The blob the grant of `holder` under `handle` names, or `None` when it has none that stands at
@@ -368,6 +438,9 @@ pub trait BlobStore: Send + Sync {
         limit: usize,
     ) -> Result<Vec<GrantRow>, Failure>;
 
+    /// Every grant `holder` has, whether or not it stands, in an order the store fixes.
+    fn blob_grants_of(&self, holder: Holder<'_>) -> Result<Vec<GrantRow>, Failure>;
+
     /// The grant at `place`, whether or not it stands, or `None` when there is none.
     fn blob_grant(&self, place: &GrantPlace) -> Result<Option<GrantRow>, Failure>;
 
@@ -381,9 +454,110 @@ pub trait BlobStore: Send + Sync {
     ) -> Result<bool, Failure>;
 }
 
+/// What a write is refused for that names a blob the store keeps none of: its last grant ended since
+/// its address was read. [`SessionStore::write`](crate::SessionStore::write) answers it as
+/// [`Conflict::Collected`](crate::Conflict::Collected); a call that is no write of a session, as
+/// this failure.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CollectedBlob;
+
+impl fmt::Display for CollectedBlob {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(
+            "a blob the write names is kept no more: its last grant ended since its address was read",
+        )
+    }
+}
+
+impl Error for CollectedBlob {}
+
+/// What a change of grants or an upload is refused for whose holder the store names
+/// ([`HolderKind::is_the_stores`]): only the write that keeps the entry gives it one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct StoresHolder {
+    pub kind: HolderKind,
+}
+
+impl fmt::Display for StoresHolder {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            f,
+            "a grant of {:?} is given by the write that keeps the entry and ends with it, and no \
+             caller gives or ends one (ADR 0153, D3)",
+            self.kind
+        )
+    }
+}
+
+impl Error for StoresHolder {}
+
+/// The refusal of a store that keeps no blob: what it answers, as
+/// [`WriteError::Failed`](crate::WriteError::Failed), a write that names one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct NoBlobs;
+
+impl fmt::Display for NoBlobs {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("the store keeps no blob, so it serves no machine that names one (ADR 0153)")
+    }
+}
+
+impl Error for NoBlobs {}
+
 /// What both stores of the crate decide alike.
 pub(crate) mod rules {
-    use crate::moment;
+    use std::fmt;
+
+    use super::{GrantChange, HolderKind, StoresHolder};
+    use crate::{moment, Failure};
+
+    /// Refused when `kind` is one the store names the holders of.
+    pub(crate) fn admit_holder(kind: HolderKind) -> Result<(), Failure> {
+        if kind.is_the_stores() {
+            return Err(Failure::refused(StoresHolder { kind }));
+        }
+        Ok(())
+    }
+
+    /// Refused when one of `changes` is for a holder the store names.
+    pub(crate) fn admit_changes(changes: &[GrantChange<'_>]) -> Result<(), Failure> {
+        changes.iter().try_for_each(|change| {
+            admit_holder(match change {
+                GrantChange::Give { grant, .. } => grant.holder.kind,
+                GrantChange::End { holder, .. } | GrantChange::EndAll { holder } => holder.kind,
+            })
+        })
+    }
+
+    /// What the grants of the envelope `number` of `client`'s outbox are held under. The ids of one
+    /// client are in the order of the numbers, and no id of one client is between two of another:
+    /// the length says where the client's name ends.
+    pub(crate) fn outbox_envelope(client: &str, number: u64) -> String {
+        format!("{}:{client}:{number:020}", client.len())
+    }
+
+    /// What the grants of the row at `position` of the queue from `sender` to `receiver` are held
+    /// under, in the order of the positions of a queue, as [`outbox_envelope`] orders a client's.
+    pub(crate) fn queue_row(sender: &str, receiver: &str, position: u64) -> String {
+        format!(
+            "{}:{sender}:{}:{receiver}:{position:020}",
+            sender.len(),
+            receiver.len()
+        )
+    }
+
+    /// What the grants of the row `key` of the changelog the store numbers `log` are held under.
+    pub(crate) fn changelog_row(log: impl fmt::Display, key: &[u8]) -> String {
+        let key: String = key.iter().map(|byte| format!("{byte:02x}")).collect();
+        format!("{log}:{key}")
+    }
+
+    /// The first and the last id any row of the changelog `log` may have: `;` is the character after
+    /// the one that ends the number.
+    #[cfg(feature = "sqlite")]
+    pub(crate) fn changelog_rows(log: impl fmt::Display) -> (String, String) {
+        (format!("{log}:"), format!("{log};"))
+    }
 
     /// Whether what ends at `until_ms` stands at `now_ms`.
     pub(crate) fn stands(until_ms: Option<u64>, now_ms: u64) -> bool {

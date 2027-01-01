@@ -31,17 +31,28 @@
 //!   their bound.
 //! * [`a_row_is_sealed_again_only_from_what_it_holds`]: every row is listed a page at a time, and
 //!   replaced only over what was read.
+//! * [`a_grant_of_the_stores_own_holders_is_given_by_no_caller`]: of an entry of the journal, an
+//!   envelope or a row of a changelog.
+//! * [`what_the_store_keeps_holds_the_blobs_it_names`]: from the write that keeps an entry to the one
+//!   that deletes it, with no moment between the grant it takes over from and its own.
+//! * [`a_sessions_grants_change_with_its_state_or_not_at_all`]: a refused write changes none.
+//! * [`a_write_that_names_a_collected_blob_is_refused_whole`]: wherever it names it.
 //! * [`every_step_is_kept_by_another_handle`]: after each write of an upload, a repair and a sweep, a
 //!   store opened again finds every blob a grant names with all its chunks.
 //!
 //! Each function needs a harness whose store holds nothing when it starts.
 
+use crate::batch::{Batched, Committed};
 use crate::blob::{
-    BlobForm, BlobStore, BlobUsage, Chunk, ChunkPlace, Finishing, Grant, GrantChange, GrantPlace,
-    HeldBlob, Holder, HolderKind,
+    journal_entry, named_by, BlobForm, BlobStore, BlobUsage, Chunk, ChunkPlace, Finishing, Grant,
+    GrantChange, GrantPlace, HeldBlob, Holder, HolderKind,
 };
-use crate::journal::Actor;
-use crate::values::Address;
+use crate::journal::{Actor, Fact, FactData, Journal, JournalStore, Observed};
+use crate::membership::Addressee;
+use crate::outbox::{Append, Write};
+use crate::queue::{Enqueue, Queue, QueueStore};
+use crate::values::{Address, Edit, Published, Row, ValueWrite};
+use crate::{Conflict, SessionStore, WriteError, LATEST_MOMENT};
 
 /// What gives the functions of this module their store.
 pub trait BlobHarness {
@@ -151,6 +162,30 @@ fn kept(
         0
     ));
     held(store, holder, handle).expect("the blob just finished")
+}
+
+/// Keep a blob of a few bytes at `address`, which `holder` has under `handle`: for the tests of what
+/// names a blob, which look at no byte of it.
+pub fn keep_one(store: &impl BlobStore, address: &Address, holder: Holder<'_>, handle: &str) {
+    kept(store, address, address[0], holder, handle);
+}
+
+/// What holds the blob at `address`, in the order of the kinds.
+pub fn holders_of(store: &impl BlobStore, address: &Address) -> Vec<GrantPlace> {
+    let mut holders = Vec::new();
+    let mut after: Option<GrantPlace> = None;
+    loop {
+        let page = store
+            .blob_grants_after(after.as_ref(), 64)
+            .expect("a page of grants");
+        let Some(last) = page.last() else {
+            holders.sort();
+            return holders;
+        };
+        after = Some(last.place.clone());
+        let named = page.into_iter().filter(|row| row.address == *address);
+        holders.extend(named.map(|row| row.place));
+    }
 }
 
 fn held(store: &impl BlobStore, holder: Holder<'_>, handle: &str) -> Option<HeldBlob> {
@@ -357,7 +392,11 @@ pub fn a_blob_is_kept_while_any_holder_has_it_and_collected_after_the_last(
     harness: &impl BlobHarness,
 ) {
     let store = harness.handle();
-    let holders = HolderKind::ALL.map(|kind| Holder { kind, id: "one" });
+    let holders: Vec<Holder<'_>> = HolderKind::ALL
+        .into_iter()
+        .filter(|kind| !kind.is_the_stores())
+        .map(|kind| Holder { kind, id: "one" })
+        .collect();
     let blob = kept(&store, &A, 7, ALICE, "h");
     let mut given: Vec<GrantChange<'_>> = holders
         .iter()
@@ -423,7 +462,7 @@ pub fn changes_of_grants_are_one_write(harness: &impl BlobHarness) {
     let store = harness.handle();
     let blob = kept(&store, &A, 7, ALICE, "h");
     let carrier = Holder {
-        kind: HolderKind::SessionEnvelope,
+        kind: HolderKind::DelayedSend,
         id: "envelope-1",
     };
     // The one grant ends before the other is given, and the blob is not collected between.
@@ -462,6 +501,360 @@ pub fn changes_of_grants_are_one_write(harness: &impl BlobHarness) {
     assert_eq!(held(&store, carrier, "c"), Some(other));
     swept(&store, 0);
     assert_eq!(store.blobs_after(None, 9).expect("the blobs").len(), 1);
+}
+
+/// D3: what the store keeps under numbers of its own is given its grants by the write that keeps it.
+pub fn a_grant_of_the_stores_own_holders_is_given_by_no_caller(harness: &impl BlobHarness) {
+    let store = harness.handle();
+    let blob = kept(&store, &A, 7, ALICE, "h");
+    let stores = HolderKind::ALL
+        .into_iter()
+        .filter(|kind| kind.is_the_stores());
+    for kind in stores {
+        let holder = Holder { kind, id: "1" };
+        let give = GrantChange::Give {
+            address: &A,
+            grant: grant(holder, "c"),
+        };
+        for change in [give, end(holder, "c"), GrantChange::EndAll { holder }] {
+            let refused = store.change_grants(&[end(ALICE, "h"), change]);
+            assert!(refused.is_err(), "{change:?}");
+        }
+        assert!(store.stage_blob(holder, 8, 100).is_err(), "{kind:?}");
+        let upload = staged(&store, ALICE, 8, 0);
+        let finishing = Finishing {
+            upload,
+            address: &B,
+            size: u64::from(PIECE) * 2,
+            form: &form(8),
+            grant: grant(holder, "c"),
+            now_ms: 0,
+        };
+        assert!(store.finish_blob(&finishing).is_err(), "{kind:?}");
+    }
+    assert_eq!(held(&store, ALICE, "h"), Some(blob), "none was written");
+}
+
+/// The machine the facts of these histories are of.
+const MACHINE: &str = "rooms";
+const TO_LOBBY: Queue<'static> = Queue {
+    sender: "",
+    receiver: "lobby",
+};
+
+fn fact<'a>(data: &'a [u8], blobs: &'a [Address]) -> Fact<'a> {
+    Fact {
+        schema: "said",
+        revision: 1,
+        data: FactData::Bytes(data),
+        valid_ms: None,
+        actor: None,
+        read: &[],
+        blobs,
+    }
+}
+
+fn append<'a>(client: &'a str, blobs: &'a [Address]) -> Append<'a> {
+    Append {
+        client,
+        incarnation: "i",
+        sender: None,
+        under: None,
+        addressed: Addressee::Incarnation,
+        envelope: b"an envelope",
+        blobs,
+    }
+}
+
+fn enqueue(blobs: &[Address]) -> Enqueue<'_> {
+    Enqueue {
+        receiver: "lobby",
+        key: "r",
+        envelope: FactData::Bytes(b"an envelope"),
+        blobs,
+    }
+}
+
+/// The start of a changelog of `rows`.
+fn published<'a>(rows: &'a [Row<'a>]) -> ValueWrite<'a> {
+    ValueWrite {
+        of: Published {
+            value: "pages",
+            viewer: "",
+        },
+        edit: Edit::Start {
+            generation: &[1; 16],
+            rows,
+        },
+    }
+}
+
+/// The kinds of what holds the blob at `address`.
+fn kinds(store: &impl BlobStore, address: &Address) -> Vec<HolderKind> {
+    holders_of(store, address)
+        .into_iter()
+        .map(|place| place.kind)
+        .collect()
+}
+
+/// D3 and D4: an entry holds what it names from the write that keeps it to the one that deletes it.
+/// The grant it takes over from ends in the same write, and the blob is not collected between.
+pub fn what_the_store_keeps_holds_the_blobs_it_names<S>(harness: &impl BlobHarness<Store = S>)
+where
+    S: BlobStore + SessionStore + JournalStore + QueueStore,
+{
+    let store = harness.handle();
+    let lease = store.acquire("k", "a", LATEST_MOMENT, 0).expect("a lease");
+    let blob = kept(&store, &A, 7, ALICE, "h");
+    // Two of one: an entry that names a blob twice holds one grant of it.
+    let (twice, once) = ([A, A], [A]);
+    let facts = [fact(b"one", &twice), fact(b"two", &[])];
+    let rows = [
+        Row::new(b"a", b"1", &twice),
+        Row::new(b"b", b"1", &once),
+        Row::new(b"c", b"1", &[]),
+    ];
+    let written = store
+        .write(
+            "k",
+            &Write {
+                journal: Some(Journal {
+                    machine: MACHINE,
+                    facts: &facts,
+                }),
+                outbox: &[append("phone", &twice), append("phone", &once)],
+                queue: &[enqueue(&twice), enqueue(&once)],
+                values: &[published(&rows)],
+                blobs: &[end(ALICE, "h")],
+                ..Write::put(b"one", None, 0, lease.fence)
+            },
+        )
+        .expect("the write");
+    let all = [
+        HolderKind::JournalEntry,
+        HolderKind::OutboxEnvelope,
+        HolderKind::OutboxEnvelope,
+        HolderKind::SessionEnvelope,
+        HolderKind::SessionEnvelope,
+        HolderKind::ChangelogRow,
+        HolderKind::ChangelogRow,
+    ];
+    assert_eq!(kinds(&store, &A), all);
+    assert!(!store.sweep_blobs(0, 99).expect("a sweep"));
+    assert_eq!(fills(&store, blob.chunks), [7, 7]);
+
+    // The entry of the journal is asked for by its position and the address its data names.
+    let position = store.after(0, 1).expect("the journal").entries[0].position;
+    let entry = journal_entry(position);
+    let of_entry = Holder {
+        kind: HolderKind::JournalEntry,
+        id: &entry,
+    };
+    assert_eq!(held(&store, of_entry, &named_by(&A)), Some(blob.clone()));
+    assert_eq!(held(&store, of_entry, &named_by(&B)), None);
+    let next = journal_entry(position + 1);
+    let of_next = Holder {
+        id: &next,
+        ..of_entry
+    };
+    assert_eq!(held(&store, of_next, &named_by(&A)), None);
+    assert_eq!(store.blob_grants_of(of_entry).expect("its grants").len(), 1);
+
+    // Each is ended with what it was for, and with no other.
+    let acknowledge = |through| {
+        let batch = [Batched::Acknowledge {
+            client: "phone",
+            incarnation: "i",
+            through,
+            now_ms: 1,
+        }];
+        let decided = store.write_many(&batch).expect("a batch");
+        assert!(matches!(decided[..], [Ok(Committed::Acknowledged(1))]));
+    };
+    acknowledge(1);
+    assert_eq!(kinds(&store, &A), [&all[..1], &all[2..]].concat());
+    store.keep_queue_read(TO_LOBBY, 1).expect("a mark");
+    assert_eq!(
+        kinds(&store, &A),
+        [&all[..1], &all[2..3], &all[4..]].concat()
+    );
+    store.expire("phone", 9, 9).expect("an expiry");
+    store.keep_queue_read(TO_LOBBY, 2).expect("a mark");
+    assert_eq!(kinds(&store, &A), [&all[..1], &all[5..]].concat());
+    store
+        .write("k", &Write::delete(written.version, lease.fence))
+        .expect("the session's end");
+    assert_eq!(
+        kinds(&store, &A),
+        all[..1],
+        "the journal keeps what it says"
+    );
+
+    // What is said outside a session's write holds alike.
+    kept(&store, &B, 8, ROOM, "r");
+    let of_b = [B];
+    store
+        .append(&[append("tablet", &of_b)], 1)
+        .expect("an append");
+    for _ in 0..2 {
+        store
+            .observe("feed", "one", b"1", &fact(b"seen", &of_b), 1)
+            .expect("an observation");
+    }
+    assert!(store
+        .change_grants(&[end(ROOM, "r")])
+        .expect("the end of the room's"));
+    assert_eq!(
+        kinds(&store, &B),
+        [HolderKind::JournalEntry, HolderKind::OutboxEnvelope],
+        "a repeated observation is no entry of its own"
+    );
+    assert_eq!(store.acknowledge("tablet", "i", 1, 1).expect("one"), 1);
+    assert_eq!(kinds(&store, &B), [HolderKind::JournalEntry]);
+}
+
+/// D3: the grants of a session change in the write that keeps its state.
+pub fn a_sessions_grants_change_with_its_state_or_not_at_all<S>(
+    harness: &impl BlobHarness<Store = S>,
+) where
+    S: BlobStore + SessionStore,
+{
+    let store = harness.handle();
+    let lease = store.acquire("k", "a", LATEST_MOMENT, 0).expect("a lease");
+    let of_a = kept(&store, &A, 7, ALICE, "h");
+    kept(&store, &B, 8, ALICE, "i");
+    let give = |address| GrantChange::Give {
+        address,
+        grant: grant(ROOM, "r"),
+    };
+    let first = store
+        .write(
+            "k",
+            &Write {
+                blobs: &[give(&A), end(ALICE, "h")],
+                ..Write::put(b"one", None, 0, lease.fence)
+            },
+        )
+        .expect("the write")
+        .version;
+    assert_eq!(held(&store, ROOM, "r"), Some(of_a.clone()));
+    assert_eq!(held(&store, ALICE, "h"), None);
+
+    for (expected, fence) in [(0, lease.fence), (first, lease.fence + 1)] {
+        let refused = store.write(
+            "k",
+            &Write {
+                blobs: &[end(ROOM, "r"), give(&B)],
+                ..Write::put(b"stale", None, expected, fence)
+            },
+        );
+        assert!(matches!(refused, Err(WriteError::Conflict(_))));
+        assert_eq!(held(&store, ROOM, "r"), Some(of_a.clone()));
+    }
+    store
+        .write(
+            "k",
+            &Write {
+                blobs: &[GrantChange::EndAll { holder: ROOM }],
+                ..Write::delete(first, lease.fence)
+            },
+        )
+        .expect("the session's end");
+    assert_eq!(held(&store, ROOM, "r"), None);
+    swept(&store, 0);
+    assert_eq!(fills(&store, of_a.chunks), [0_u8; 0]);
+}
+
+/// D4: a write that names a blob collected since its address was read keeps nothing.
+pub fn a_write_that_names_a_collected_blob_is_refused_whole<S>(
+    harness: &impl BlobHarness<Store = S>,
+) where
+    S: BlobStore + SessionStore + JournalStore + QueueStore,
+{
+    let store = harness.handle();
+    let lease = store.acquire("k", "a", LATEST_MOMENT, 0).expect("a lease");
+    kept(&store, &A, 7, ALICE, "h");
+    kept(&store, &B, 8, ALICE, "i");
+    let both = [A, B];
+    let facts = [fact(b"one", &both)];
+    let rows = [Row::new(b"a", b"1", &both)];
+    let values = [published(&rows)];
+    let observed = [Observed {
+        name: "feed",
+        origin: "one",
+        version: b"1",
+        fact: facts[0],
+    }];
+    let (outbox, queue) = ([append("phone", &both)], [enqueue(&both)]);
+    let given = [GrantChange::Give {
+        address: &B,
+        grant: grant(ROOM, "r"),
+    }];
+    let alone = Write::put(b"one", None, 0, lease.fence);
+    let writes = [
+        Write {
+            journal: Some(Journal {
+                machine: MACHINE,
+                facts: &facts,
+            }),
+            ..alone
+        },
+        Write {
+            observed: &observed,
+            ..alone
+        },
+        Write {
+            outbox: &outbox,
+            ..alone
+        },
+        Write {
+            queue: &queue,
+            ..alone
+        },
+        Write {
+            values: &values,
+            ..alone
+        },
+        Write {
+            blobs: &given,
+            ..alone
+        },
+    ];
+    // The last grant of `B` ends in an item before the ones that name it.
+    let ends = store
+        .acquire("ends", "a", LATEST_MOMENT, 0)
+        .expect("another");
+    let last = [end(ALICE, "i")];
+    let mut batch = vec![Batched::Write {
+        key: "ends",
+        write: Write {
+            blobs: &last,
+            ..Write::put(b"", None, 0, ends.fence)
+        },
+    }];
+    batch.extend(writes.map(|write| Batched::Write { key: "k", write }));
+    let decided = store.write_many(&batch).expect("the batch");
+    assert!(matches!(decided[0], Ok(Committed::Written(_))));
+    for (at, item) in decided.iter().enumerate().skip(1) {
+        assert!(
+            matches!(item, Err(WriteError::Conflict(Conflict::Collected))),
+            "{at}: {item:?}"
+        );
+    }
+    for write in writes {
+        let refused = store.write("k", &write);
+        assert!(
+            matches!(refused, Err(WriteError::Conflict(Conflict::Collected))),
+            "{refused:?}"
+        );
+    }
+    assert!(store.append(&outbox, 0).is_err());
+    assert!(store.observe("feed", "one", b"1", &facts[0], 0).is_err());
+    assert_eq!(kinds(&store, &A), [HolderKind::Client], "none was written");
+    assert_eq!(store.get("k").expect("a read"), None);
+    assert!(store.after(0, 9).expect("the journal").entries.is_empty());
+    assert_eq!(store.outbox("phone").expect("a read"), None);
+    assert_eq!(store.queue_depth(TO_LOBBY).expect("a depth"), 0);
 }
 
 /// D3: a handle says nothing to one it was not given to.

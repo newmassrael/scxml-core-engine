@@ -116,7 +116,7 @@ mod sqlite_kit {
                 self.refuses("a row it keeps", "AFTER INSERT ON value_rows"),
                 self.refuses(
                     "a grant of a blob its row names",
-                    "AFTER INSERT ON value_blobs",
+                    "AFTER INSERT ON blob_grants",
                 ),
                 self.refuses(
                     "the marker of a key it removes",
@@ -124,7 +124,7 @@ mod sqlite_kit {
                 ),
                 self.refuses(
                     "the end of a removed row's grant",
-                    "AFTER DELETE ON value_blobs",
+                    "AFTER DELETE ON blob_grants",
                 ),
                 self.refuses("a marker the count drops", "AFTER DELETE ON value_rows"),
                 self.refuses("the floor of the changelog", "AFTER UPDATE ON value_logs"),

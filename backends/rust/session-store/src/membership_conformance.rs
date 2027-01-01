@@ -547,6 +547,7 @@ pub fn a_write_keeps_a_run_only_under_an_incarnation_the_store_holds(
         under: None,
         addressed: Addressee::Incarnation,
         envelope: b"answer",
+        blobs: &[],
     }];
     assert_eq!(
         conflict(store.write(
@@ -727,6 +728,7 @@ pub fn a_removed_members_outbox_ends_in_the_write_that_removes_it(
             under: None,
             addressed: Addressee::Incarnation,
             envelope,
+            blobs: &[],
         }
     }
     /// The entry `number` of `client`'s outbox, `envelope` sent by the room at `at_ms`, as it is
@@ -863,6 +865,7 @@ pub fn an_envelope_is_kept_for_the_incarnation_it_was_written_for_alone(
             under: Some(under),
             addressed: Addressee::Incarnation,
             envelope,
+            blobs: &[],
         }
     }
     let numbers = |appended: &[Option<Appended>]| -> Vec<Option<u64>> {
@@ -1152,6 +1155,7 @@ pub fn a_confirmation_ends_the_outbox_of_the_incarnation_before(harness: &impl M
         under: None,
         addressed: Addressee::Incarnation,
         envelope,
+        blobs: &[],
     });
     store
         .write(
@@ -2101,6 +2105,7 @@ pub fn an_envelope_is_kept_for_the_one_it_was_addressed_to_alone(harness: &impl 
             under,
             addressed,
             envelope,
+            blobs: &[],
         })
         .collect();
     let written = store
@@ -2399,6 +2404,7 @@ pub fn a_settled_value_holds_while_a_fact_was_said_under_it(harness: &impl Membe
         valid_ms: None,
         actor: None,
         read: &[],
+        blobs: &[],
     }];
     let written = store
         .write(

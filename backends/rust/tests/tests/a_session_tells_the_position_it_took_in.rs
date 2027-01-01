@@ -270,6 +270,7 @@ impl World {
                     valid_ms: None,
                     actor: None,
                     read: &[],
+                    blobs: &[],
                 },
                 START_MS,
             )

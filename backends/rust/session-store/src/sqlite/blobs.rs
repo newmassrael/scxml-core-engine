@@ -13,8 +13,9 @@ use rusqlite::{Connection, OptionalExtension};
 
 use super::{address_of, begin, next_number, SqliteStore};
 use crate::blob::{
-    rules, BlobForm, BlobRow, BlobStore, BlobUsage, Chunk, ChunkDigest, ChunkPlace, Finishing,
-    Grant, GrantChange, GrantPlace, GrantRow, HeldBlob, Holder, HolderKind,
+    named_by, rules, BlobForm, BlobRow, BlobStore, BlobUsage, Chunk, ChunkDigest, ChunkPlace,
+    CollectedBlob, Finishing, Grant, GrantChange, GrantPlace, GrantRow, HeldBlob, Holder,
+    HolderKind,
 };
 use crate::journal::ActorName;
 use crate::membership::Person;
@@ -27,8 +28,11 @@ use crate::{moment, Failure};
 /// many grants name it, and `chunk_bytes` with `root`, or `sealed` in their place, what its chunks
 /// are checked by. An upload (`blob_uploads`) is a row until it is a blob, and after a finish over
 /// another blob until the sweep has its chunks. A grant is found by who holds it and its handle.
-/// None of them is in a file of an earlier layout.
+/// None of them is in a file of an earlier layout. The rows of `value_blobs`, which layout 15 kept the
+/// blobs of a changelog's rows in, are grants like any other now, and the table ends: no file of an
+/// earlier layout has a row in it, since none kept a blob.
 pub(super) const LAYOUT_30: &str = "
+    DROP TABLE value_blobs;
     CREATE TABLE blobs (
         blob INTEGER PRIMARY KEY NOT NULL,
         address BLOB NOT NULL,
@@ -43,6 +47,7 @@ pub(super) const LAYOUT_30: &str = "
     );
     CREATE UNIQUE INDEX blobs_kept ON blobs (address) WHERE collecting = 0;
     CREATE INDEX blobs_collecting ON blobs (blob) WHERE collecting = 1;
+    CREATE INDEX blobs_unheld ON blobs (blob) WHERE grants = 0 AND collecting = 0;
     CREATE UNIQUE INDEX blobs_by_chunks ON blobs (chunks);
     CREATE TABLE blob_uploads (
         upload INTEGER PRIMARY KEY NOT NULL,
@@ -206,18 +211,98 @@ fn count(connection: &Connection, blob: u64, by: i64) -> rusqlite::Result<()> {
     Ok(())
 }
 
-/// Mark `blob` as collected if no grant names it.
-fn collect(connection: &Connection, blob: u64) -> rusqlite::Result<()> {
-    connection
-        .prepare_cached(
-            "UPDATE blobs SET collecting = 1 WHERE blob = ?1 AND grants = 0 AND collecting = 0",
-        )?
-        .execute((blob,))?;
+/// The statement that marks every blob left with no grant as collected, found by its index: every
+/// transaction that may have ended one asks it ([`settle`]).
+pub(super) const SETTLE: &str =
+    "UPDATE blobs SET collecting = 1 WHERE grants = 0 AND collecting = 0";
+
+/// Mark each blob no grant names as collected, once everything the transaction does to the grants is
+/// done: one that another grant named since is kept.
+pub(super) fn settle(connection: &Connection) -> rusqlite::Result<()> {
+    connection.prepare_cached(SETTLE)?.execute(())?;
     Ok(())
 }
 
-/// Give `grant` of `blob`, count it, and answer the other blob its handle named before.
-fn give(connection: &Connection, blob: u64, grant: &Grant<'_>) -> rusqlite::Result<Option<u64>> {
+/// Whether the store keeps each of `addresses`.
+pub(super) fn keeps_each<'a>(
+    connection: &Connection,
+    addresses: impl IntoIterator<Item = &'a Address>,
+) -> rusqlite::Result<bool> {
+    for address in addresses {
+        if kept_at(connection, address)?.is_none() {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
+/// Give `holder`, an entry the store keeps, a grant of the blob at each of `blobs`. Refused when it
+/// keeps none at one, which whoever asks has looked at before ([`keeps_each`]).
+pub(super) fn carry(
+    connection: &Connection,
+    kind: HolderKind,
+    holder: &str,
+    blobs: &[Address],
+) -> Result<(), Failure> {
+    for address in blobs {
+        let Some((blob, _)) = kept_at(connection, address)? else {
+            return Err(Failure::refused(CollectedBlob));
+        };
+        let given = connection
+            .prepare_cached(
+                "INSERT OR IGNORE INTO blob_grants (kind, holder, handle, blob, sealed) \
+                 VALUES (?1, ?2, ?3, ?4, x'')",
+            )?
+            .execute((kind.number(), holder, named_by(address), blob))?;
+        if given == 1 {
+            count(connection, blob, 1)?;
+        }
+    }
+    Ok(())
+}
+
+/// End every grant of the holders of `kind` whose ids are `from` to `to`, entries the store deletes.
+pub(super) fn put_down(
+    connection: &Connection,
+    kind: HolderKind,
+    from: &str,
+    to: &str,
+) -> rusqlite::Result<()> {
+    let named = connection
+        .prepare_cached(
+            "UPDATE blobs SET grants = grants - (SELECT count(*) FROM blob_grants \
+             WHERE kind = ?1 AND holder BETWEEN ?2 AND ?3 AND blob_grants.blob = blobs.blob) \
+             WHERE blob IN (SELECT blob FROM blob_grants \
+             WHERE kind = ?1 AND holder BETWEEN ?2 AND ?3)",
+        )?
+        .execute((kind.number(), from, to))?;
+    if named > 0 {
+        connection
+            .prepare_cached("DELETE FROM blob_grants WHERE kind = ?1 AND holder BETWEEN ?2 AND ?3")?
+            .execute((kind.number(), from, to))?;
+    }
+    Ok(())
+}
+
+/// The addresses of the blobs `holder`, an entry the store keeps, has a grant of, in the order of
+/// their bytes.
+pub(super) fn carried_by(
+    connection: &Connection,
+    kind: HolderKind,
+    holder: &str,
+) -> Result<Vec<Address>, Failure> {
+    let addresses = connection
+        .prepare_cached(
+            "SELECT address FROM blob_grants JOIN blobs ON blobs.blob = blob_grants.blob \
+             WHERE kind = ?1 AND holder = ?2 ORDER BY handle",
+        )?
+        .query_map((kind.number(), holder), |row| row.get::<_, Vec<u8>>(0))?
+        .collect::<rusqlite::Result<Vec<Vec<u8>>>>()?;
+    addresses.into_iter().map(address_of).collect()
+}
+
+/// Give `grant` of `blob`, in place of the one its handle names, and count it.
+fn give(connection: &Connection, blob: u64, grant: &Grant<'_>) -> rusqlite::Result<()> {
     let (kind, holder) = (grant.holder.kind.number(), grant.holder.id);
     let held: Option<(u64, Option<u64>)> = connection
         .prepare_cached(
@@ -260,16 +345,11 @@ fn give(connection: &Connection, blob: u64, grant: &Grant<'_>) -> rusqlite::Resu
     if let Some(before) = before {
         count(connection, before, -1)?;
     }
-    Ok(before)
+    Ok(())
 }
 
-/// End the grant the holder has under `handle`, if there is one, and answer the blob it named.
-fn end(
-    connection: &Connection,
-    kind: u64,
-    holder: &str,
-    handle: &str,
-) -> rusqlite::Result<Option<u64>> {
+/// End the grant the holder has under `handle`, if there is one.
+fn end(connection: &Connection, kind: u64, holder: &str, handle: &str) -> rusqlite::Result<()> {
     let named: Option<u64> = connection
         .prepare_cached(
             "SELECT blob FROM blob_grants WHERE kind = ?1 AND holder = ?2 AND handle = ?3",
@@ -284,15 +364,7 @@ fn end(
             .execute((kind, holder, handle))?;
         count(connection, blob, -1)?;
     }
-    Ok(named)
-}
-
-/// The handles of the grants `holder` has.
-fn handles_of(connection: &Connection, holder: Holder<'_>) -> rusqlite::Result<Vec<String>> {
-    connection
-        .prepare_cached("SELECT handle FROM blob_grants WHERE kind = ?1 AND holder = ?2")?
-        .query_map((holder.kind.number(), holder.id), |row| row.get(0))?
-        .collect()
+    Ok(())
 }
 
 /// What [`BlobStore::finish_blob`] does, in the transaction `connection` holds.
@@ -352,36 +424,32 @@ fn finish_in(connection: &Connection, finishing: &Finishing<'_>) -> rusqlite::Re
             finishing.upload
         }
     };
-    if let Some(before) = give(connection, blob, &finishing.grant)? {
-        collect(connection, before)?;
-    }
+    give(connection, blob, &finishing.grant)?;
+    settle(connection)?;
     Ok(true)
 }
 
-/// What [`BlobStore::change_grants`] does, in the transaction `connection` holds, which is not to be
-/// kept when it answers `false`.
-fn change_in(connection: &Connection, changes: &[GrantChange<'_>]) -> rusqlite::Result<bool> {
-    let mut left = Vec::new();
+/// Make `changes` in the transaction `connection` holds, which is not to be kept when this answers
+/// `false`; what they leave with no grant is the caller's to [`settle`].
+pub(super) fn change_in(
+    connection: &Connection,
+    changes: &[GrantChange<'_>],
+) -> rusqlite::Result<bool> {
     for change in changes {
         match change {
             GrantChange::Give { address, grant } => {
                 let Some((blob, _)) = kept_at(connection, address)? else {
                     return Ok(false);
                 };
-                left.extend(give(connection, blob, grant)?);
+                give(connection, blob, grant)?;
             }
             GrantChange::End { holder, handle } => {
-                left.extend(end(connection, holder.kind.number(), holder.id, handle)?);
+                end(connection, holder.kind.number(), holder.id, handle)?;
             }
             GrantChange::EndAll { holder } => {
-                for handle in handles_of(connection, *holder)? {
-                    left.extend(end(connection, holder.kind.number(), holder.id, &handle)?);
-                }
+                put_down(connection, holder.kind, holder.id, holder.id)?;
             }
         }
-    }
-    for blob in left {
-        collect(connection, blob)?;
     }
     Ok(true)
 }
@@ -429,10 +497,9 @@ fn sweep_in(connection: &Connection, now_ms: u64, limit: usize) -> rusqlite::Res
         })?
         .collect::<rusqlite::Result<_>>()?;
     for (kind, holder, handle) in &ended {
-        if let Some(blob) = end(connection, *kind, holder, handle)? {
-            collect(connection, blob)?;
-        }
+        end(connection, *kind, holder, handle)?;
     }
+    settle(connection)?;
     left -= ended.len();
     for (of, delete) in [
         (
@@ -498,6 +565,7 @@ impl SqliteStore {
 
 impl BlobStore for SqliteStore {
     fn stage_blob(&self, holder: Holder<'_>, bound: u64, until_ms: u64) -> Result<u64, Failure> {
+        rules::admit_holder(holder.kind)?;
         let mut connection = self.writing()?;
         let transaction = begin(&mut connection)?;
         let upload = next_number(&transaction)?;
@@ -551,11 +619,19 @@ impl BlobStore for SqliteStore {
     }
 
     fn finish_blob(&self, finishing: &Finishing<'_>) -> Result<bool, Failure> {
+        rules::admit_holder(finishing.grant.holder.kind)?;
         self.write_blobs(|connection| finish_in(connection, finishing))
     }
 
     fn change_grants(&self, changes: &[GrantChange<'_>]) -> Result<bool, Failure> {
-        self.write_blobs(|connection| change_in(connection, changes))
+        rules::admit_changes(changes)?;
+        self.write_blobs(|connection| {
+            let made = change_in(connection, changes)?;
+            if made {
+                settle(connection)?;
+            }
+            Ok(made)
+        })
     }
 
     fn held_blob(
@@ -784,6 +860,17 @@ impl BlobStore for SqliteStore {
                  ORDER BY kind, holder, handle LIMIT ?4"
             ))?
             .query_map((kind, holder, handle, at_most(limit)), grant_columns)?
+            .collect::<rusqlite::Result<Vec<GrantColumns>>>()?;
+        rows.into_iter().map(grant_row).collect()
+    }
+
+    fn blob_grants_of(&self, holder: Holder<'_>) -> Result<Vec<GrantRow>, Failure> {
+        let connection = self.reading()?;
+        let rows = connection
+            .prepare_cached(&format!(
+                "{GRANT_ROWS} WHERE kind = ?1 AND holder = ?2 ORDER BY handle"
+            ))?
+            .query_map((holder.kind.number(), holder.id), grant_columns)?
             .collect::<rusqlite::Result<Vec<GrantColumns>>>()?;
         rows.into_iter().map(grant_row).collect()
     }

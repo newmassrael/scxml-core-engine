@@ -47,6 +47,7 @@ use std::error::Error;
 use std::fmt;
 
 use crate::journal::FactData;
+use crate::values::Address;
 use crate::{Failure, SessionStore};
 
 /// What names a queue: the machine whose sessions send on it and the machine whose sessions
@@ -99,6 +100,9 @@ pub struct Enqueue<'a> {
     /// The envelope's bytes, or what makes them once the row's position is known, as a fact's are
     /// made (a store that seals what it keeps binds a row to its queue and its position).
     pub envelope: FactData<'a>,
+    /// The addresses of the blobs the envelope names (ADR 0153, D3): its row holds a grant of each
+    /// until the reader has kept what it read.
+    pub blobs: &'a [Address],
 }
 
 /// Where an [`Enqueue`] was kept: its receiving machine and key, and its position in the queue.

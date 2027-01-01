@@ -57,6 +57,7 @@ fn appends<'a>(
             under: None,
             addressed: Addressee::Incarnation,
             envelope,
+            blobs: &[],
         })
         .collect()
 }
@@ -181,6 +182,7 @@ pub fn an_outbox_is_appended_to_by_its_sessions_write_or_not_at_all(harness: &im
                         under: None,
                         addressed: Addressee::Incarnation,
                         envelope: b"three",
+                        blobs: &[],
                     },
                     other,
                 ],
@@ -232,6 +234,7 @@ const SECOND_APPEND: Append<'static> = Append {
     under: None,
     addressed: Addressee::Incarnation,
     envelope: b"four",
+    blobs: &[],
 };
 
 /// An outbox opened by an exchange keeps the incarnation it was opened in, whatever another
@@ -265,6 +268,7 @@ pub fn an_outbox_is_opened_once_and_numbers_on(harness: &impl Harness) {
                 under: None,
                 addressed: Addressee::Incarnation,
                 envelope: b"by no session",
+                blobs: &[],
             }],
             700,
         )
@@ -493,6 +497,7 @@ pub fn an_old_entry_expires_and_its_sender_is_noted(harness: &impl Harness) {
                 under: None,
                 addressed: Addressee::Incarnation,
                 envelope: b"anew",
+                blobs: &[],
             }],
             30_000,
         )

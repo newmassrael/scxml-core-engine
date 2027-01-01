@@ -17,6 +17,7 @@ use crate::audit::{
     NoCheckpointAt,
 };
 use crate::batch::{Batched, Committed, Decided};
+use crate::blob::{journal_entry, rules as blob_rules, CollectedBlob, HolderKind};
 use crate::exchanges::{ExchangeStore, Keeping, KeptIdentity, KeptRequest, OperationIdentity};
 use crate::journal::{
     recorded, Actor, AsOf, AsOfCursor, AsOfError, Fact, Journal, JournalEntry, JournalPage,
@@ -50,8 +51,8 @@ use crate::values::{
     RowPlace, SealedRow, ValueRow, ValueStore, ValueWrite,
 };
 use crate::{
-    moment, AcquireError, Due, Failure, HeldLease, Lease, LeaseError, SessionStore, Stored,
-    WriteError,
+    moment, AcquireError, Conflict, Due, Failure, HeldLease, Lease, LeaseError, SessionStore,
+    Stored, WriteError,
 };
 
 /// Every position there is: none is `0`.
@@ -407,6 +408,11 @@ impl Records {
                         envelope: append.envelope.to_vec(),
                     },
                 );
+                self.blobs.carry(
+                    HolderKind::OutboxEnvelope,
+                    &blob_rules::outbox_envelope(append.client, number),
+                    append.blobs,
+                );
                 Some(Appended {
                     client: append.client.to_string(),
                     incarnation,
@@ -466,6 +472,14 @@ impl Records {
         self.entries.range(from..=to).map(|(_, entry)| entry)
     }
 
+    /// End the grants of the envelope `number` of `client`'s outbox, which is deleted.
+    fn put_down_envelope(&mut self, client: &str, number: u64) {
+        self.blobs.put_down(
+            HolderKind::OutboxEnvelope,
+            &blob_rules::outbox_envelope(client, number),
+        );
+    }
+
     /// What [`SessionStore::expire`] does to the outbox of `client`.
     fn expire(&mut self, client: &str, before_ms: u64, limit: usize) -> Expiry {
         let old: Vec<OutboxEntry> = self
@@ -478,6 +492,7 @@ impl Records {
         for entry in old {
             let place = (client.to_string(), entry.number);
             self.entries.remove(&place);
+            self.put_down_envelope(client, entry.number);
             let machine = self.senders.remove(&place).unwrap_or_default();
             self.let_go(&machine, client, &entry);
             expiry.expired.push(Expired {
@@ -485,6 +500,7 @@ impl Records {
                 entry,
             });
         }
+        self.blobs.settle();
         let empty = self.entries_of(client).next().is_none();
         let untouched = self
             .heads
@@ -584,6 +600,13 @@ impl Records {
                 write.now_ms,
             )?;
         }
+        blob_rules::admit_changes(write.blobs)?;
+        if write
+            .named_blobs()
+            .any(|address| !self.blobs.keeps(address))
+        {
+            return Err(WriteError::Conflict(Conflict::Collected));
+        }
         let held: Vec<bool> = write
             .values
             .iter()
@@ -671,13 +694,32 @@ impl Records {
             self.exchange_requests.remove(operation);
         }
         let appended = self.append(machine, write.outbox, write.now_ms);
+        for (observation, each) in observed.iter().zip(write.observed) {
+            if let Observation::Kept { position } = observation {
+                self.carry_journaled(*position, each.fact.blobs);
+            }
+        }
+        let facts = write.journal.map_or(&[][..], |journal| journal.facts);
+        for (entry, fact) in journaled.iter().zip(facts) {
+            self.carry_journaled(entry.position, fact.blobs);
+        }
         for entry in observed_entries.into_iter().chain(journaled) {
             self.keep_journaled(entry);
         }
         let queued = queued
             .into_iter()
-            .map(|(queue, entry)| self.keep_queued(queue, entry))
+            .zip(write.queue)
+            .map(|((queue, entry), enqueue)| {
+                self.blobs.carry(
+                    HolderKind::SessionEnvelope,
+                    &blob_rules::queue_row(&queue.sender, &queue.receiver, entry.position),
+                    enqueue.blobs,
+                );
+                self.keep_queued(queue, entry)
+            })
             .collect();
+        self.blobs.change(write.blobs);
+        self.blobs.settle();
         for under in write.under {
             if let Some(member) = self.members.get_mut(under.member) {
                 *member = judge::kept(member, write.now_ms);
@@ -911,6 +953,12 @@ impl Records {
         })
     }
 
+    /// Give the entry of the journal at `position` its grants of `blobs`.
+    fn carry_journaled(&mut self, position: u64, blobs: &[Address]) {
+        self.blobs
+            .carry(HolderKind::JournalEntry, &journal_entry(position), blobs);
+    }
+
     /// Keep `entry`, whose position is then the last one given.
     fn keep_journaled(&mut self, entry: JournalEntry) {
         self.journal_last = entry.position;
@@ -976,7 +1024,9 @@ impl Records {
         for key in &covered {
             self.entries.remove(key);
             self.senders.remove(key);
+            self.put_down_envelope(client, key.1);
         }
+        self.blobs.settle();
         if !covered.is_empty() {
             if let Some(head) = self.heads.get_mut(client) {
                 head.touched_ms = moment(now_ms);
@@ -1099,6 +1149,11 @@ impl Records {
             self.value_versions
                 .remove(&(log, held.version, row.key.to_vec()));
         }
+        let holder = blob_rules::changelog_row(log, row.key);
+        self.blobs.put_down(HolderKind::ChangelogRow, &holder);
+        self.blobs
+            .carry(HolderKind::ChangelogRow, &holder, row.blobs);
+        let blobs: BTreeSet<Address> = row.blobs.iter().copied().collect();
         self.value_versions.insert((log, version, row.key.to_vec()));
         self.value_rows.insert(
             place,
@@ -1107,7 +1162,7 @@ impl Records {
                 sealed_key: row.sealed_key.to_vec(),
                 kept: Kept::Row {
                     bytes: row.bytes.to_vec(),
-                    blobs: row.blobs.to_vec(),
+                    blobs: blobs.into_iter().collect(),
                     sealed: row.sealed.to_vec(),
                 },
             },
@@ -1132,6 +1187,10 @@ impl Records {
         };
         self.value_versions.remove(&(log, held, key.to_vec()));
         self.value_versions.insert((log, version, key.to_vec()));
+        self.blobs.put_down(
+            HolderKind::ChangelogRow,
+            &blob_rules::changelog_row(log, key),
+        );
         true
     }
 
@@ -1168,6 +1227,13 @@ impl Records {
 
     /// Drop every key of the changelog `log`, its rows, its markers and its grants.
     fn drop_log(&mut self, log: u64) {
+        let rows = self.value_rows.range((log, Vec::new())..);
+        for ((_, key), _) in rows.take_while(|((held, _), _)| *held == log) {
+            self.blobs.put_down(
+                HolderKind::ChangelogRow,
+                &blob_rules::changelog_row(log, key),
+            );
+        }
         self.value_rows.retain(|(held, _), _| *held != log);
         self.value_versions.retain(|(held, _, _)| *held != log);
     }
@@ -1651,7 +1717,12 @@ impl SessionStore for MemoryStore {
         appends: &[Append<'_>],
         now_ms: u64,
     ) -> Result<Vec<Option<Appended>>, Failure> {
-        Ok(self.records().append(&self.machine, appends, now_ms))
+        let mut records = self.records();
+        let mut named = appends.iter().flat_map(|append| append.blobs);
+        if named.any(|address| !records.blobs.keeps(address)) {
+            return Err(Failure::refused(CollectedBlob));
+        }
+        Ok(records.append(&self.machine, appends, now_ms))
     }
 
     fn outbox(&self, client: &str) -> Result<Option<Outbox>, Failure> {
@@ -2579,9 +2650,13 @@ impl JournalStore for MemoryStore {
             fact: *fact,
         };
         let mut records = self.records();
+        if fact.blobs.iter().any(|blob| !records.blobs.keeps(blob)) {
+            return Err(Failure::refused(CollectedBlob));
+        }
         let after = records.journal_last;
         let (observation, entry) = records.observation(&observed, after, now_ms)?;
         if let Some(entry) = entry {
+            records.carry_journaled(entry.position, fact.blobs);
             records.keep_journaled(entry);
         }
         Ok(observation)
@@ -2668,7 +2743,12 @@ impl QueueStore for MemoryStore {
             .collect();
         for row in &passed {
             records.queue_rows.remove(row);
+            records.blobs.put_down(
+                HolderKind::SessionEnvelope,
+                &blob_rules::queue_row(queue.sender, queue.receiver, row.1),
+            );
         }
+        records.blobs.settle();
         Ok(mark)
     }
 
@@ -2897,15 +2977,6 @@ impl ValueStore for MemoryStore {
                 )
             })
             .collect())
-    }
-
-    fn held(&self, address: &Address) -> Result<u64, Failure> {
-        Ok(self
-            .records()
-            .value_rows
-            .values()
-            .filter(|row| matches!(&row.kept, Kept::Row { blobs, .. } if blobs.contains(address)))
-            .count() as u64)
     }
 
     /// In the order of the sessions' keys, the values, the viewers and the keys.

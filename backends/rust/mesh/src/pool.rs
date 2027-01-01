@@ -4089,6 +4089,7 @@ where
                 under: unreleased.under,
                 addressed: self.addressee(unreleased),
                 envelope: &unreleased.envelope,
+                blobs: &[],
             })
             .collect();
         match self.store.append(&appends, now) {
@@ -4973,6 +4974,7 @@ where
                     under: unreleased.under,
                     addressed: self.addressee(unreleased),
                     envelope: &unreleased.envelope,
+                    blobs: &[],
                 })
                 .collect();
             let enqueues = enqueues_of(&outgoing);
@@ -5008,6 +5010,7 @@ where
                 queue: &enqueues,
                 revoked: &revoked,
                 tables: &tables,
+                blobs: &[],
                 bound: &session.bound,
             };
             // docs/adr/0238, step 8, item 18: a write that would make nothing durable that is not
@@ -5287,6 +5290,7 @@ where
                             under: unreleased.under,
                             addressed: self.addressee(unreleased),
                             envelope: &unreleased.envelope,
+                            blobs: &[],
                         })
                         .collect();
                     let enqueues = enqueues_of(&outgoing);
@@ -5602,6 +5606,7 @@ where
                 under: answer.under,
                 addressed: Addressee::Incarnation,
                 envelope: &answer.bytes,
+                blobs: &[],
             })
             .collect();
         let appended = self
@@ -5752,6 +5757,7 @@ fn observations_of<'a>(
                 valid_ms: observed.change.entry.valid_ms,
                 actor: None,
                 read: &[],
+                blobs: &[],
             },
         })
         .collect()
@@ -5776,6 +5782,7 @@ fn facts_of(said: &[Said]) -> Vec<Fact<'_>> {
             }),
             // docs/adr/0116, D5: what the decision had read of the journals the session follows.
             read: read.as_slice(),
+            blobs: &[],
         })
         .collect()
 }
@@ -5946,6 +5953,7 @@ fn enqueues_of(outgoing: &[checkpoint::Append]) -> Vec<Enqueue<'_>> {
             receiver: &outgoing.receiver,
             key: &outgoing.key,
             envelope: FactData::Bytes(&outgoing.envelope),
+            blobs: &[],
         })
         .collect()
 }
@@ -10401,6 +10409,7 @@ mod tests {
                     under: None,
                     envelope: FOR_THE_NEXT,
                     addressed: Addressee::Incarnation,
+                    blobs: &[],
                 };
                 inner.append(&[sent], since.at()).expect("an envelope kept");
             }));

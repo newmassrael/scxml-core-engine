@@ -974,3 +974,24 @@ fn the_rows_of_blobs_to_sweep_are_found_by_an_index() {
     let looks = steps.iter().filter(|step| step.contains("blob"));
     assert_eq!(looks.count(), 3, "{steps:?}");
 }
+
+/// Every write of a session asks for the blobs it left with no grant, so those are found by their
+/// index and never by a look at every blob. Red if the condition is not in the words of the index.
+#[test]
+fn the_blobs_a_write_left_with_no_grant_are_found_by_an_index() {
+    let scratch = Scratch::new("settle-plan");
+    let (store, ..) = holding_one(&scratch);
+    let connection = store.reading().expect("a read");
+    let mut statement = connection
+        .prepare(&format!("EXPLAIN QUERY PLAN {}", super::blobs::SETTLE))
+        .expect("the statement");
+    let steps: Vec<String> = statement
+        .query_map((), |row| row.get(3))
+        .expect("the plan")
+        .collect::<rusqlite::Result<_>>()
+        .expect("its steps");
+    assert!(
+        steps.iter().all(|step| step.contains("blobs_unheld")),
+        "{steps:?}"
+    );
+}

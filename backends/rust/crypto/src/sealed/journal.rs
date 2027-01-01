@@ -42,9 +42,9 @@ use sce_forge_runtime::cbor::{
 };
 use sce_forge_runtime::codec::{CodecError, SceCursor, VecSink};
 use sce_rust_session_store::{
-    Actor, ActorName, AsOf, AsOfCursor, AsOfError, AtPosition, Fact, FactData, Failure, Journal,
-    JournalEntry, JournalPage, JournalStore, Observation, Observed, Person, Read, SessionStore,
-    Stream, StreamName,
+    Actor, ActorName, Address, AsOf, AsOfCursor, AsOfError, AtPosition, Fact, FactData, Failure,
+    Journal, JournalEntry, JournalPage, JournalStore, Observation, Observed, Person, Read,
+    SessionStore, Stream, StreamName,
 };
 use zeroize::Zeroizing;
 
@@ -290,6 +290,7 @@ pub(super) struct SealedFact<'a, S> {
     named: Named<'a>,
     stream: StreamName,
     fact: Fact<'a>,
+    blobs: Vec<Address>,
 }
 
 impl<S: SessionStore> AtPosition for SealedFact<'_, S> {
@@ -321,6 +322,7 @@ impl<S: SessionStore> SealedFact<'_, S> {
             valid_ms: None,
             actor: None,
             read: &[],
+            blobs: &self.blobs,
         }
     }
 }
@@ -409,6 +411,7 @@ impl<S> Sealed<S> {
                 },
                 stream: self.kept_stream(stream),
                 fact: observed.fact,
+                blobs: self.blob_entries(observed.fact.blobs),
             },
         })
     }
@@ -439,6 +442,7 @@ impl<S> Sealed<S> {
                     named: Named::Session { machine, key },
                     stream: stream.clone(),
                     fact: *fact,
+                    blobs: self.blob_entries(fact.blobs),
                 })
                 .collect(),
         }

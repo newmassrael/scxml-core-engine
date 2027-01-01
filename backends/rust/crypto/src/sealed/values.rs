@@ -144,6 +144,13 @@ fn value_of(plaintext: &[u8]) -> Result<OpenedValue, SealError> {
     })
 }
 
+/// `addresses`, each once in the order of their bytes, as a store answers what a row names.
+fn each_once(mut addresses: Vec<Address>) -> Vec<Address> {
+    addresses.sort_unstable();
+    addresses.dedup();
+    addresses
+}
+
 /// A row as the wrapped store is given it: its key's entry, its bytes' digest, the entries of the
 /// addresses it names and its two records.
 struct KeptRow {
@@ -256,6 +263,14 @@ impl<S> Sealed<S> {
         }))
     }
 
+    /// What each of the blobs at `addresses` is kept under, in their order.
+    pub(super) fn blob_entries(&self, addresses: &[Address]) -> Vec<Address> {
+        addresses
+            .iter()
+            .map(|address| self.blob_entry(address))
+            .collect()
+    }
+
     /// The record of the key `key`, with the bytes given beside it, bound to `bound`.
     fn key_record(&self, bound: &[u8], key: &[u8], sealed: &[u8]) -> Result<Vec<u8>, Failure> {
         self.seal(STORE_VALUE_KEYS, bound, &key_payload(key, sealed))
@@ -283,11 +298,7 @@ impl<S> Sealed<S> {
         let bound = log.naming(&[&entry]);
         Ok(KeptRow {
             digest: self.bytes_digest(log, row.key, row.bytes),
-            blobs: row
-                .blobs
-                .iter()
-                .map(|address| self.blob_entry(address))
-                .collect(),
+            blobs: self.blob_entries(row.blobs),
             key: self.key_record(&bound, row.key, row.sealed_key)?,
             value: self.value_record(&bound, row.bytes, row.blobs, row.sealed)?,
             entry,
@@ -315,9 +326,9 @@ impl<S> Sealed<S> {
         let key = self.open_value_key(log, &held.key, &held.sealed_key)?;
         let value =
             value_of(&self.open(STORE_VALUE_ROWS, &log.naming(&[&held.key]), &held.sealed)?)?;
-        let granted = value.blobs.iter().map(|address| self.blob_entry(address));
+        let blobs = each_once(value.blobs);
         if self.bytes_digest(log, &key.key, &value.bytes) != held.bytes.as_slice()
-            || !granted.eq(held.blobs)
+            || each_once(self.blob_entries(&blobs)) != held.blobs
         {
             return Err(SealError::Refused.into());
         }
@@ -325,7 +336,7 @@ impl<S> Sealed<S> {
             key: key.key,
             version: held.version,
             bytes: value.bytes,
-            blobs: value.blobs,
+            blobs,
             sealed_key: key.sealed,
             sealed: value.sealed,
         })
@@ -601,10 +612,6 @@ impl<S: ValueStore> ValueStore for Sealed<S> {
                     .transpose()
             })
             .collect()
-    }
-
-    fn held(&self, address: &Address) -> Result<u64, Failure> {
-        self.inner.held(&self.blob_entry(address))
     }
 
     /// The rows by the names the wrapped store keeps them under, their entries.
