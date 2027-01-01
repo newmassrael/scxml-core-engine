@@ -45,7 +45,13 @@
   "Amendment, 2026-12-22, step 6". A kept request deleted by the write that keeps its invocation's end (2026-12-27),
   on Rust, whose session store alone keeps one; see "Amendment, 2026-12-27". The credentials of a generated server
   (2026-12-27): its deployment states them and each start provisions them from the places its configuration names
-  (D5, "A start takes no rotation back"; ADR 0243, step 7). Steps 7 to 9 are not built.
+  (D5, "A start takes no rotation back"; ADR 0243, step 7). Steps 7 to 9
+  (2027-01-02), on Rust: `sce-host-blob-put`, `sce-host-blob-read` and `sce-host-blob-release`, an exchange that
+  streams its body from a blob and its response into one, and a multipart form (`sce:form`), over the store of ADR 0153,
+  in a host given its blobs and in a generated server (`servers.<name>.blob_bytes`); see "Amendment, 2027-01-02".
+- Amended by: ADR 0153 (D1 to D5 and D7), in D2, D3 and Open question 2, as its "What ADR 0150 must change" says,
+  which D2 here is written in; and by its step 7, in D2: what an invocation that made a blob completed with is kept,
+  and a repeat is answered with it. See "Amendment, 2027-01-02".
 - Amended by: ADR 0243 (accepted 2026-12-21, step 6 of its order of work), D6: an exchange a call of a seam makes for
   the entry of a journal (`sce:for`) is identified by the entry, the array `["fact", store identity, position, machine,
   seam, operation]`, in place of the identity of its invocation, and its `Idempotency-Key` is drawn from that array.
@@ -274,6 +280,42 @@ nobody to tell its host when an end is durable, so what it keeps is kept as item
 something under an invocation's identity, a put-if's first result (section 3) and an audit append's sequence (section
 15), keep it until their session is removed, as before.
 
+## Amendment, 2027-01-02, steps 7 to 9: what an invocation made is kept, and a form says its parts
+
+What building D2, D3's streaming and D4 on the store of ADR 0153 decided beyond the text of those decisions. What is of
+the store, the door of a session and a server is told in ADR 0153, "Decided while building", step 7.
+
+1. **A repeat is answered with the result the first start kept**, which replaces "with nothing kept to make it so" of
+   D2. A response asked for again may hold other bytes, and a document that puts a value may have moved on: either
+   would make a second blob and a second answer. So the result of an operation that made a blob is written under the
+   invocation's identity, with the grant of the blob, in one transaction (`ExchangeStore::keep_result`), and the write
+   that keeps the session past the invocation deletes it, by the rule of "Amendment, 2026-12-27". A put keeps its
+   result alone; an exchange keeps it beside its request.
+2. **The kept request holds the blobs it names.** Every attempt and every repeat streams the blob the first start
+   named, whatever the session let go of since.
+3. **`response_to_blob` has no default**: a document says whether it reads the body or keeps it. The body is streamed
+   whatever the status of the response, since a document asks for the bytes of an answer and not of a success; a
+   response to `HEAD` names no blob.
+4. **What a session may have counts what it was given.** `blob_bytes` is held against the blobs the session holds by
+   any way, those of its clients and of other sessions among them, each once, with those a host answered with that the
+   session has not taken in yet. The number is asked of a deployment exactly where a machine makes a blob
+   (docs/SCE_SERVER_DEPLOY.md, section 2.6).
+5. **A release ends the hold of a content**, with the write that keeps the session's next state. Two references of one
+   content are one grant (ADR 0153, D3), so a variable left behind names nothing from then on.
+6. **A form crosses as two fields of the request**: `form`, the record's JSON with its references in transit, and
+   `form_parts`, which the build writes, each field's name and what its part is (`title=text;photo=blob;pages=blobs`).
+   D4 had the build write the schema's id, which a host could read only with the schema beside it, and no host is
+   handed one. Both have a named bound (`http_form`, `http_form_parts`).
+7. **The parts are texts, integers, decimals, references and lists of references**, each of the first four also
+   `optional`. A field that is absent and a reference that names nothing are no part. A real is refused, since it has
+   no one spelling in decimal digits. A file whose reference names no media type is `application/octet-stream`, and
+   one whose reference names no file name has the field's.
+8. **The boundary is drawn before the request is kept**, so every attempt and every repeat sends one body. The host
+   writes the `Content-Type`, and refuses a request whose headers write another, as it refuses a media type or a file
+   name that would end the header it stands in.
+9. **Every other lane refuses the three operations by name** (D7), as it refuses the exchange and the reference
+   itself: `codegen/standard-host-type-not-served`.
+
 ## Context
 
 An adapter that speaks to a service over HTTPS needs four things the standard HTTP operation does not give.
@@ -431,8 +473,9 @@ that moves a record's bound and not the transport's is refused, not served with 
   blob the store already held is charged as a new one (ADR 0153 D2, D7), so the putter learns nothing of another
   holder.
 - **A blob made under an identity is made once.** The same bytes make no second blob and the same holder gets the same
-  handle (ADR 0153 D2, D3), so a put or a streamed response repeated under one identity answers the first one's
-  reference with nothing kept to make it so. The invocation's grant holds the blob until its result is taken in.
+  handle (ADR 0153 D2, D3), and a put or a streamed response repeated under one identity is answered with the first
+  one's result, which is kept until the session is past the invocation ("Amendment, 2027-01-02", item 1). The
+  invocation's grant holds the blob until then.
 
 ### D3. `sce-host-http-exchange`: one exchange that may stream
 
@@ -463,9 +506,9 @@ A new operation beside `sce-host-http-fetch`, which keeps its contract on every 
 - `<invoke type="sce-host-http-exchange" sce:form="UploadForm">` names an imported event schema, and
   `<param name="form" expr="upload"/>` hands it the machine's value of that record. A request is text (SCE Accepted
   Subset §2.12), so the build writes the record's JSON into the request's `form` field (bounded by the named bound
-  `http_form`) with the writer the composed lowering already has for a record, and the schema's id into a field the
-  build writes and the document does not, as it writes `answer_schema` (`written_by_build`,
-  `sce-build/src/forge/standard_host.rs`).
+  `http_form`) with the writer the composed lowering already has for a record, and the parts of the schema into a
+  field the build writes and the document does not, as it writes `answer_schema` (`written_by_build`,
+  `sce-build/src/forge/standard_host.rs`; "Amendment, 2027-01-02", item 6).
 - **Each field is one part, in declaration order** (RFC 7578): a text or a number is a part of its decimal or UTF-8
   text, named by the field's id; a `record:BlobRef` is a file part with the blob's name and media type, its bytes
   streamed from the store; a `list<record:BlobRef>[N]` is several parts of one name (RFC 7578 section 4.3). A field of

@@ -48,6 +48,8 @@
   `algorithm_text_order` holds every generated lane and the Interpreter to one answer: U+E000 against U+10000 both
   ways, a prefix, the same text under each operator, and a letter's precomposed and decomposed spellings, which are
   two texts.
+- Amended by: ADR 0153 (D4), in D9: a view's value whose rows name blobs holds them, as it is published, by the rows
+  of its changelog (ADR 0152, D2), and not by the view.
 - Date: 2026-11-27 (proposed); 2026-11-28 (accepted).
 - Written under the owner's standing rule (the most long-term correct structure, textbook in its foundations, cost
   ignored) and the owner's scope rule of 2026-11-22: a new facility is built only on the backends a consumer needs,

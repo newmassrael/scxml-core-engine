@@ -44,6 +44,11 @@
 - Amended 2026-12-17 at a downstream consumer's question: D5, a valid time keeps its `int64` and the turn's instant
   (`_x.now_ms`, ADR 0172 D3) its `uint64`, and a document gives the instant to the field its schema marks as it is,
   held to the field's range where the entry is made ("Amended: a valid time from the turn's instant (2026-12-17)").
+- Amended by: ADR 0153 (D3 and D4), in D1 and D8: an entry's data may name blobs. The entry keeps each reference in
+  transit, without a handle, and holds the blob by a grant of its own, which the store gives in the write that keeps
+  the entry; the event the send puts on the internal queue keeps the session's handle; and a follower is given a
+  handle of its own as it takes the entry in. A blob so held is kept as long as its entry, so the record that erases
+  or cuts entries ends their grants.
 - Date: 2026-11-22
 - Written under the owner's standing rule (the most long-term correct structure, textbook in its foundations, cost
   ignored) and the owner's scope rule of 2026-11-22: built on the backend a consumer needs, Rust first; the contract is

@@ -17,6 +17,9 @@
   where a value leaves the machine, so one that depends on a filtered table is refused there, and `audience: viewer`
   on a view with a viewer is the one way a subscriber is given a filtered table's rows; D8, `max_viewers` counts the
   viewers a host holds with those its subscriptions keep, and is the bound of the table of viewers.
+- Amended by: ADR 0153 (D3 and D4; "Decided while building", step 5, items 1 and 8), in D2: the grant of a changelog's
+  row is one of the store's, given and ended by the write that keeps or replaces the row, and a subscriber that says
+  it holds a value leases again every blob the value names now.
 - Written under the owner's standing rule (the most long-term correct structure, textbook in its foundations, cost
   ignored) and the owner's scope rule of 2026-11-22: built on the backend a consumer needs, Rust first; the contract
   is general; what is special to one application stays in the application.

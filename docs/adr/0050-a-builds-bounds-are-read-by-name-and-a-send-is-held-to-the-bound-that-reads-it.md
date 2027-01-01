@@ -26,6 +26,10 @@
 - Amended (2026-12-08): a build writes its limits once, in a limits file every command of the
   build is given (`sce-codegen --limits FILE`), with the command line's `--limit` laid over it by
   name (section "Amended: a build writes its limits once")
+- Amended by: ADR 0153 (D7), in section 4: a reference to a blob is held to the bound of the
+  field that reads it as a text is, by the size the store wrote into it. The bound stands on the
+  reference's place (`sce:max-size` and `sce:limit`); a place of a smaller one refuses a
+  reference from a place of a larger one where it is sent, and an assignment narrows it
 
 ## Context
 

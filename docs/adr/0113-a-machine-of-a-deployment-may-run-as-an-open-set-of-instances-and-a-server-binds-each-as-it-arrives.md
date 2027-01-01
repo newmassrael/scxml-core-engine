@@ -28,6 +28,9 @@
 - Amended by: ADR 0117's amendment of 2026-12-27, whose order of work lands it, in D4 and D6: an instance may end its own
   incarnation (a `DELETE` under it), and the configuration of a server chooses `lease_ms` and `max_instances` under what
   the deployment states.
+- Amended by: ADR 0153 (D3, D4 and D6), in D4 and D5: an instance holds blobs by grants of its own, each leased, and
+  the write that ends its membership ends them, as it ends its outbox. The completion record of a request holds the
+  blobs its answer names, so a repeat is answered with a reference that still reads.
 - Amended 2026-12-31, in D4: one of the machines a store keeps binds an open machine; told in "D4, amended 2026-12-31".
 - Date: 2026-11-22
 - Written under the owner's standing rule (the most long-term correct structure, textbook in its foundations, cost

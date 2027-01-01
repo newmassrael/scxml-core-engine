@@ -753,6 +753,49 @@ What building the order of work decided that the decisions above leave open, eac
     and changes a download on its way. `a_photo_is_uploaded_to_an_album_and_downloaded_from_its_cover`, of the server
     suite, has a generated server in place of both.
 
+**Step 7, the operations** (`blobs.rs`, `exchange.rs` and `form.rs` of `sce-rust-host-features`; `exchange_streaming`
+of `sce-rust-host-http`; `ExchangeStore::keep_result` of `sce-rust-session-store`; `BlobDoor` and `BlobRef` of
+`sce-rust-runtime`; `pool/blobs.rs` of `sce-rust-mesh`; `http_form.rs` of `sce-build`; `Stores::host_blobs` of
+`sce-rust-server`; ADR 0150, "Amendment, 2027-01-02"):
+
+1. **A host is asked in transit and answers in transit**, as every carrier is (step 5, item 4). The engine holds the
+   reference a `<param>` names to its session before the host is asked, so a handle the session was not given starts
+   nothing (`error.execution`), and no host is ever handed a handle it could ask by. What a completion names is the
+   session's to take in with the event, and nobody else's (`BlobDoor::brought`).
+2. **What an invocation names it holds by a grant of the store's** (`HolderKind::Invocation`), one holder for the
+   request and the result kept under its identity. The transaction that keeps either gives the grants, and the one
+   that deletes them ends the grants. A host cannot give one apart from what it keeps, so a process that lost its
+   session leaves none that nobody ends. The write that keeps the session past the invocation gives the session its
+   own grant in the same transaction.
+3. **What a host makes or reads is held by a lease until something keeps it** (`HolderKind::Upload`). Between an
+   upload's last chunk and the write that keeps the result, and while a read is made for a session whose grant no
+   write has kept yet, the holder is the host's and ends by itself. A generated server states the lease as the length
+   of its sessions' leases and the longest an exchange may take.
+4. **The arguments in flight are roots of the walk**, which step 4 left to this one (its item 9). A saved state holds
+   what a running invocation was asked with, in transit, and the build prints those places with the rest, so an
+   invocation a restore starts again names what the first start named. A place is printed for what a host answers only
+   where the document lets the host name a blob there.
+5. **A blob is charged to its session from the answer that brought it**, and not from the write that grants it: two
+   operations of one run would otherwise both take the last of what the session may have. Two processes never run one
+   session, so this bound is exact.
+6. **What a session releases is gone with its next write**, though its state still says the handle. A state is not a
+   proof that its session wants a blob, once the document said that it does not; the walk of D4 stays the rule for
+   every blob nobody released.
+7. **A file part of a form is a `body_blob` among texts.** The body of an exchange is a list of stretches, each bytes
+   or a blob, whose length is known before the first is sent, so one path streams both and one rule keeps both for a
+   repeat.
+8. **The store of a generated server gives its host the blobs** of the machine whose sessions it serves, under the
+   handle key its pool uses. An exchange the world of a seam makes is given none: a call of a seam is asked through no
+   door of a session, so it has nothing to name one by.
+9. **Where the tests stand.** ADR 0150 names them:
+   `a_response_larger_than_a_record_streams_to_a_blob_within_its_bound`,
+   `a_blob_put_repeated_under_one_identity_is_stored_once` and
+   `a_form_is_sent_as_rfc_7578_multipart_with_its_blob_streamed` are of `backends/rust/host-features/tests/blobs.rs`,
+   over a store in memory. That a handle is its holder's alone is held at the door, where a handle is read:
+   `sce-rust-scenarios` has a generated machine name a handle it was not given. The server suite's
+   `a_servers_host_keeps_what_its_sessions_make` has a generated server keep, stream, send, read and release blobs
+   (`tests/server/deployments/darkroom`), and kills it between.
+
 ## Open questions
 
 Decided here, each with its reason, and settled on acceptance as "Amended on acceptance" lists.

@@ -58,6 +58,11 @@
   reads its deadline before each transaction.
 - Amended by: ADR 0248 (D1), in D16: what the readiness check reads of the store waits for no write, and the liveness
   check calls no part of the server.
+- Amended by: ADR 0153 (D3 to D8): in D1, what a client may upload and how many blobs it may hold are bounds of its
+  binding (`blobs.uploads`), and a run that is never written ends the grants it was given; in D8, a blob is sealed by
+  chunks, each bound to its place, with a re-seal pass of its own; in D10, an envelope in an outbox holds the blobs it
+  names until it is acknowledged or let go of; and the blob the host stores, which Open question 7 would sign over,
+  exists now.
 - Date: 2026-11-19
 - Amends, once accepted (each amended document gains an "Amended by: ADR 0109" line in the landing that moves it):
   - `SCE_MESH.md` §10.5 (the windows an endpoint keeps are bounded by its links, D1), §10.11 (`persistence:` and
@@ -924,7 +929,8 @@ Each has a recommendation; the owner's acceptance decides them as recommended un
 6. The default `retain_ms` of D10. Recommended: 30 days, required to be at least `absence_ms`; no unbounded default,
    since a server that runs for years would keep every vanished client's outbox.
 7. Signing a payload of megabytes. Recommended: a record of its own, a detached payload (RFC 9052: a `nil`
-   payload) over a blob the host stores, once a consumer measures the need.
+   payload) over a blob the host stores, once a consumer measures the need. (2027-01-02: a host stores blobs, and a
+   document names one it may ask for, ADR 0150 D2 and ADR 0153. Signing one stays the record this item says.)
 8. Trace context (W3C Trace Context) in an envelope. Recommended: a record of its own: it is a field of the envelope,
    an ADR 0044 revision of a surface every Mesh core shares (D0, exception 1).
 9. Whether `<log>` honours `sce:sensitivity`. Recommended: yes, as a later step of this record, so a mark declared for

@@ -438,9 +438,10 @@ and refuses a machine that breaks one (`codegen/standard-host-bound-relation`,
 naming the `--limit` that repairs it): `http_response_headers` is at most
 `http_response_head`, since the header lines are made from the head; and
 `http_response_body` is at most `http_stream_body`, which is at most 2^30, the
-largest blob (docs/adr/0153, D7). An exchange names two more: `blob_named`, of
-every request record that names a blob, and `http_stream_body` itself, of the
-reference its result holds.
+largest blob (docs/adr/0153, D7). An exchange names more: `blob_named`, of
+every request record that names a blob; `http_stream_body` itself, of the
+reference its result holds; and `http_form` and `http_form_parts`, of the two
+fields a form crosses in.
 
 Refusal (`invalid_argument`): a `url`, `headers` or `body` past its named bound,
 counted in UTF-8 bytes; a `method` that is not one of `GET`, `HEAD`, `POST`,
@@ -1067,7 +1068,10 @@ These are not built, and nothing here stands in for them:
     credentials its exchanges present and `set_outbound_credential_store` the
     store of their secrets, in memory until given, which the operator
     provisions (`provision_credential`, or `keep_credential_provisioned` at
-    each start, section 5). A
+    each start, section 5); `set_blobs` the blobs of the store its sessions
+    are kept in and the most bytes those of one may have, without which it
+    serves no operation of section 18 and completes an exchange that names a
+    blob `unavailable`. A
     server's transport is `NetworkTransport` of `sce-rust-host-http`, built
     with a destination policy (section 5). The audit log's passes are the
     program's to call: `audit_retain` on its schedule and `audit_stop` at the

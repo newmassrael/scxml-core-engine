@@ -1750,6 +1750,10 @@ Nothing else of a server outlives its process: its mailboxes under `receipt: tra
 in a store of its own in memory (`MemoryCredentials`, the key-value store of `ReferenceHost::new`, a key ring of
 `Keyring::in_memory`, the audit log a host was given no store for) are in memory (section 4).
 
+The file does not shrink by itself. A blob nothing holds any more leaves it at the next sweep, and SQLite writes what
+comes next into the pages it freed, but gives none back to the file system. After a large amount of blobs went, run
+`VACUUM` on the file while no process has it open; it needs as much free space as the file has content.
+
 A store sealed at rest (section 3) keeps its sealing keys and its index key in its own `keys` table, so a backup of
 the file carries the keys its rows were sealed under, wrapped, whatever was rotated since: what restores it is that
 file and the key-encryption key it was wrapped under, never one without the other. A rotation of the key-encryption

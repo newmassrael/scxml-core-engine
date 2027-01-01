@@ -29,6 +29,10 @@
   judged alone (D3 and D6 there), and a failure says whether the store was away or refused what it was asked (D4).
 - Amended by: ADR 0248 (D5), in D5 and D6: over `https` a request for a key another process holds is answered `503`, and
   its client is told of no failure, since its binding brings the request again.
+- Amended by: ADR 0153 (D3 and D4), in D4 and D5: the replies kept for repeats and the delayed sends of a checkpoint
+  each hold the blobs they name, by grants the write of that checkpoint changes. An invocation that made a blob keeps
+  its result beside the request of an exchange, and a repeat of it is answered with that one
+  (`ExchangeStore::keep_result`).
 - Amended 2026-12-27 (D3): a pool is made by one constructor, given its one store as each part of it the machine needs,
   and no combination of the parts is refused.
 - Amends, once accepted (each amended document gains an "Amended by: ADR 0107" line in the landing that moves it):
