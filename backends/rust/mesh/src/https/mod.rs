@@ -33,6 +33,7 @@
 
 #[cfg(feature = "https")]
 pub mod adapter;
+pub mod blobs;
 #[cfg(feature = "browser")]
 pub mod browser;
 pub mod client;

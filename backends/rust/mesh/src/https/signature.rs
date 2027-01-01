@@ -36,6 +36,10 @@
 //! offered (`ETag`) in a response, and the fence's `412` signed as a `200` is, over its status and the request it answers. The structured fields (RFC 8941) are read and written here as far as the profile
 //! needs, and the signature base is RFC 9421's, so that any implementation of the RFC makes and
 //! checks the same bytes (Appendix B.2.6 is held below).
+//!
+//! **The blob routes** (SCE_MESH.md section 22.10; docs/adr/0153, D6) carry other fields, so they
+//! are signed by a table of their own ([`BLOB_TABLE`]) under a tag of their own ([`BLOB_TAG`]):
+//! neither kind of message is ever read as the other. A request of them is a [`BlobAsk`].
 
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
@@ -51,6 +55,9 @@ use sce_rust_crypto::cose::{
 use sce_rust_crypto::ed25519::{self, KeyPair, PUBLIC_KEY_BYTES};
 use sce_rust_crypto::random::RandomSource;
 
+use super::blobs::{
+    BlobMethod, CONTENT_LENGTH_HEADER, CONTENT_RANGE_HEADER, RANGE_HEADER, REPR_DIGEST_HEADER,
+};
 use super::freshness::FRESH_HEADER;
 use super::{
     RequestMethod, ACK_HEADER, EPOCH_HEADER, ETAG_HEADER, FIRST_HEADER, HOLD_HEADER,
@@ -75,6 +82,9 @@ pub const ALGORITHM: &str = "ed25519";
 /// The application tag of RFC 9421 section 2.3, which keeps a signature this profile makes from
 /// being taken for one another application of the same key makes.
 pub const TAG: &str = "sce-mesh-1";
+/// The application tag of a message of the blob routes (SCE_MESH.md section 22.10), so that no
+/// signature of one is taken for an exchange's.
+pub const BLOB_TAG: &str = "sce-mesh-blob-1";
 /// The random bytes of a nonce.
 pub const NONCE_BYTES: usize = 16;
 /// The authentication scheme a `401` of the `key` authenticator names.
@@ -481,22 +491,32 @@ pub fn field_value(headers: &[(String, String)], name: &str) -> Option<String> {
 
 /// The `Content-Digest` of a body (RFC 9530): its SHA-256, as the dictionary member `sha-256`.
 pub fn content_digest(body: &[u8]) -> String {
+    digest_field(&Sha256::digest(body).into())
+}
+
+/// The `Content-Digest` or the `Repr-Digest` (RFC 9530) of bytes whose SHA-256 is `sha256`.
+pub fn digest_field(sha256: &[u8; 32]) -> String {
     let mut value = String::from("sha-256=");
-    serialize_bare_item(&BareItem::Bytes(Sha256::digest(body).to_vec()), &mut value);
+    serialize_bare_item(&BareItem::Bytes(sha256.to_vec()), &mut value);
     value
 }
 
-/// Whether `field`, a `Content-Digest` value, holds the SHA-256 of `body`. Another algorithm
-/// beside it is passed over; a value without `sha-256` is not one the profile takes.
+/// The SHA-256 a `Content-Digest` or a `Repr-Digest` holds. Another algorithm beside it is passed
+/// over; a value without `sha-256` is not one the profile takes.
+pub fn sha256_of_field(field: &str) -> Option<[u8; 32]> {
+    parse_dictionary(field)?
+        .into_iter()
+        .find_map(|(key, member)| match member {
+            Member::Item((BareItem::Bytes(digest), _)) if key == "sha-256" => {
+                digest.try_into().ok()
+            }
+            _ => None,
+        })
+}
+
+/// Whether `field`, a `Content-Digest` value, holds the SHA-256 of `body` ([`sha256_of_field`]).
 pub fn digest_matches(field: &str, body: &[u8]) -> bool {
-    let Some(members) = parse_dictionary(field) else {
-        return false;
-    };
-    members.iter().any(|(key, member)| {
-        key == "sha-256"
-            && matches!(member, Member::Item((BareItem::Bytes(digest), _))
-                if digest.as_slice() == Sha256::digest(body).as_slice())
-    })
+    sha256_of_field(field).is_some_and(|digest| digest == <[u8; 32]>::from(Sha256::digest(body)))
 }
 
 /// A fresh nonce of [`NONCE_BYTES`] from `random`, in base64url without padding; `None` when the
@@ -667,6 +687,14 @@ pub enum Field {
     Partial,
     /// `Sce-Mesh-Untaken`: what of the request it answers was not taken in (docs/adr/0248, D5).
     Untaken,
+    /// `Content-Length`: the size an upload of a blob declares (docs/adr/0153, D6).
+    ContentLength,
+    /// `Repr-Digest`: the address of the blob a download hands on, the whole or a range of it.
+    ReprDigest,
+    /// `Range`: the bytes of a blob a download asks for.
+    Range,
+    /// `Content-Range`: those it is answered with.
+    ContentRange,
 }
 
 impl Field {
@@ -690,6 +718,10 @@ impl Field {
             Field::Joining => "sce-mesh-joining",
             Field::Partial => "sce-mesh-partial",
             Field::Untaken => "sce-mesh-untaken",
+            Field::ContentLength => "content-length",
+            Field::ReprDigest => "repr-digest",
+            Field::Range => "range",
+            Field::ContentRange => "content-range",
         }
     }
 
@@ -710,6 +742,10 @@ impl Field {
             Field::Joining => Some(JOINING_HEADER),
             Field::Partial => Some(PARTIAL_HEADER),
             Field::Untaken => Some(UNTAKEN_HEADER),
+            Field::ContentLength => Some(CONTENT_LENGTH_HEADER),
+            Field::ReprDigest => Some(REPR_DIGEST_HEADER),
+            Field::Range => Some(RANGE_HEADER),
+            Field::ContentRange => Some(CONTENT_RANGE_HEADER),
         }
     }
 
@@ -910,38 +946,242 @@ pub const TABLE: &[Row] = &[
     },
 ];
 
+/// Every field the blob routes define and a party acts on (SCE_MESH.md section 22.10;
+/// docs/adr/0153, D6), in the order each signature covers them. A request is signed over its method
+/// and target, the digest and the length of what it uploads, the range it asks for, the freshness
+/// value, the incarnation it is made under and its nonce; an answer over its status, the digest of
+/// its own body or of the blob whose bytes follow, the range they are, and the request it answers.
+pub const BLOB_TABLE: &[Row] = &[
+    Row {
+        signer: Signer::Response,
+        field: Field::Status,
+        of_request: false,
+        when: When::Always,
+    },
+    Row {
+        signer: Signer::Response,
+        field: Field::ContentDigest,
+        of_request: false,
+        when: When::Carried,
+    },
+    Row {
+        signer: Signer::Response,
+        field: Field::ReprDigest,
+        of_request: false,
+        when: When::Carried,
+    },
+    Row {
+        signer: Signer::Response,
+        field: Field::ContentRange,
+        of_request: false,
+        when: When::Carried,
+    },
+    Row {
+        signer: Signer::Response,
+        field: Field::ETag,
+        of_request: false,
+        when: When::Carried,
+    },
+    Row {
+        signer: Signer::Response,
+        field: Field::Fresh,
+        of_request: false,
+        when: When::Carried,
+    },
+    Row {
+        signer: Signer::Response,
+        field: Field::Method,
+        of_request: true,
+        when: When::Always,
+    },
+    Row {
+        signer: Signer::Response,
+        field: Field::TargetUri,
+        of_request: true,
+        when: When::Always,
+    },
+    Row {
+        signer: Signer::Response,
+        field: Field::ContentDigest,
+        of_request: true,
+        when: When::Carried,
+    },
+    Row {
+        signer: Signer::Response,
+        field: Field::Range,
+        of_request: true,
+        when: When::Carried,
+    },
+    Row {
+        signer: Signer::Response,
+        field: Field::Nonce,
+        of_request: true,
+        when: When::Always,
+    },
+    Row {
+        signer: Signer::Response,
+        field: Field::IfMatch,
+        of_request: true,
+        when: When::Carried,
+    },
+    Row {
+        signer: Signer::Request,
+        field: Field::Method,
+        of_request: false,
+        when: When::Always,
+    },
+    Row {
+        signer: Signer::Request,
+        field: Field::TargetUri,
+        of_request: false,
+        when: When::Always,
+    },
+    Row {
+        signer: Signer::Request,
+        field: Field::ContentDigest,
+        of_request: false,
+        when: When::Carried,
+    },
+    Row {
+        signer: Signer::Request,
+        field: Field::ContentLength,
+        of_request: false,
+        when: When::Carried,
+    },
+    Row {
+        signer: Signer::Request,
+        field: Field::Range,
+        of_request: false,
+        when: When::Carried,
+    },
+    Row {
+        signer: Signer::Request,
+        field: Field::Fresh,
+        of_request: false,
+        when: When::Carried,
+    },
+    Row {
+        signer: Signer::Request,
+        field: Field::Nonce,
+        of_request: false,
+        when: When::Always,
+    },
+    Row {
+        signer: Signer::Request,
+        field: Field::IfMatch,
+        of_request: false,
+        when: When::Carried,
+    },
+];
+
+/// One kind of message the binding signs: the tag its signatures name, and the table of what they
+/// cover.
+#[derive(Clone, Copy)]
+struct Profile {
+    tag: &'static str,
+    table: &'static [Row],
+}
+
+/// An exchange and its answer.
+const EXCHANGE: Profile = Profile {
+    tag: TAG,
+    table: TABLE,
+};
+
+/// A request of a blob route and its answer.
+const BLOBS: Profile = Profile {
+    tag: BLOB_TAG,
+    table: BLOB_TABLE,
+};
+
 /// The statuses a response is signed with: the answers that change what the client holds
 /// (docs/adr/0113, D4). Any other is to a client that verifies no more than an exchange that
 /// failed at the transport.
 pub const SIGNED_STATUSES: [u16; 3] = [200, 401, 412];
 
-/// The components `signer`'s signature covers, in the table's order; `carried` says whether the
-/// message carries a field, or, of a row read from the request a response answers, whether that
-/// request does.
-fn components(signer: Signer, carried: &dyn Fn(Field, bool) -> bool) -> Vec<Component> {
-    TABLE
-        .iter()
-        .filter(|row| row.signer == signer)
-        .filter(|row| match row.when {
-            When::Always => true,
-            When::Carried => carried(row.field, row.of_request),
-        })
-        .map(|row| {
-            if row.of_request {
-                Component::of_request(row.field.name())
+impl Profile {
+    /// The components `signer`'s signature covers, in the table's order; `carried` says whether the
+    /// message carries a field, or, of a row read from the request a response answers, whether that
+    /// request does.
+    fn components(self, signer: Signer, carried: &dyn Fn(Field, bool) -> bool) -> Vec<Component> {
+        self.table
+            .iter()
+            .filter(|row| row.signer == signer)
+            .filter(|row| match row.when {
+                When::Always => true,
+                When::Carried => carried(row.field, row.of_request),
+            })
+            .map(|row| {
+                if row.of_request {
+                    Component::of_request(row.field.name())
+                } else {
+                    Component::of(row.field.name())
+                }
+            })
+            .collect()
+    }
+
+    /// The field of the table whose component name is `name`.
+    fn field_named(self, name: &str) -> Option<Field> {
+        self.table
+            .iter()
+            .map(|row| row.field)
+            .find(|field| field.name() == name)
+    }
+
+    /// The components a response covers, given what it carries (`field`) and what the request it
+    /// answers does (`asked`).
+    fn response_components(
+        self,
+        field: &dyn Fn(&str) -> Option<String>,
+        asked: &dyn Fn(Field) -> Option<String>,
+    ) -> Vec<Component> {
+        self.components(Signer::Response, &|row, of_request| {
+            if of_request {
+                asked(row).is_some()
             } else {
-                Component::of(row.field.name())
+                row.read(field).is_some()
             }
         })
-        .collect()
-}
+    }
 
-/// The field of the table whose component name is `name`.
-fn field_named(name: &str) -> Option<Field> {
-    TABLE
-        .iter()
-        .map(|row| row.field)
-        .find(|field| field.name() == name)
+    /// The values of a response's `components`: its status, its fields as `field` reads them, and
+    /// those of the request it answers. `None` when one is absent.
+    fn response_values(
+        self,
+        components: Vec<Component>,
+        status: u16,
+        field: &dyn Fn(&str) -> Option<String>,
+        asked: &dyn Fn(Field) -> Option<String>,
+    ) -> Option<Vec<(Component, String)>> {
+        components
+            .into_iter()
+            .map(|component| {
+                let named = self.field_named(&component.name)?;
+                let value = match (named, component.req) {
+                    (Field::Status, false) => Some(status.to_string()),
+                    (named, true) => asked(named),
+                    (named, false) => named.read(field),
+                }?;
+                Some((component, value))
+            })
+            .collect()
+    }
+
+    /// The components a request covers, each with its value, given what the request carries
+    /// (`value`): `None` when it lacks one its signature always covers.
+    fn request_values(
+        self,
+        value: &dyn Fn(Field) -> Option<String>,
+    ) -> Option<Vec<(Component, String)>> {
+        self.components(Signer::Request, &|row, _| value(row).is_some())
+            .into_iter()
+            .map(|component| {
+                let value = value(self.field_named(&component.name)?)?;
+                Some((component, value))
+            })
+            .collect()
+    }
 }
 
 /// The value of a component of the request `answered` sums up: `@method` and `@target-uri`
@@ -958,45 +1198,43 @@ fn answered_value(answered: &Answered, field: Field) -> Option<String> {
     }
 }
 
-/// The components a response covers, given what it carries (`field`) and the request it answers.
-fn response_components(
+/// The value of a component of an exchange's request of `method` to `target_uri` whose fields
+/// `field` reads.
+fn exchange_value(
+    method: RequestMethod,
+    target_uri: &str,
     field: &dyn Fn(&str) -> Option<String>,
-    answered: &Answered,
-) -> Vec<Component> {
-    components(Signer::Response, &|row, of_request| {
-        if of_request {
-            answered_value(answered, row).is_some()
-        } else {
-            row.read(field).is_some()
+    of: Field,
+) -> Option<String> {
+    match of {
+        Field::Method => Some(method.name().to_string()),
+        Field::TargetUri => Some(target_uri.to_string()),
+        of => of.read(field),
+    }
+}
+
+/// A request of a blob route as its signature and that of its answer cover it (docs/adr/0153, D6):
+/// what its method, its target and its headers say of it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BlobAsk {
+    pub method: BlobMethod,
+    /// The request's target URI, normalized ([`normalize_target_uri`]).
+    pub target_uri: String,
+    /// Its headers; one that [`BLOB_TABLE`] does not name is not read.
+    pub headers: Vec<(String, String)>,
+}
+
+impl BlobAsk {
+    /// What the request says in `field`. The length is an upload's alone: what stands between the
+    /// two ends may write `Content-Length: 0` on a request that has no body.
+    pub fn value(&self, field: Field) -> Option<String> {
+        match field {
+            Field::Method => Some(self.method.name().to_string()),
+            Field::TargetUri => Some(self.target_uri.clone()),
+            Field::ContentLength if self.method != BlobMethod::Upload => None,
+            field => field.read(&|name| field_value(&self.headers, name)),
         }
-    })
-}
-
-/// The components a request covers, given what it carries (`field`).
-fn request_components(field: &dyn Fn(&str) -> Option<String>) -> Vec<Component> {
-    components(Signer::Request, &|row, _| row.read(field).is_some())
-}
-
-/// The values of a response's `components`: its status, its fields as `field` reads them, and
-/// those of the request it answers. `None` when one is absent.
-fn response_values(
-    components: Vec<Component>,
-    status: u16,
-    field: &dyn Fn(&str) -> Option<String>,
-    answered: &Answered,
-) -> Option<Vec<(Component, String)>> {
-    components
-        .into_iter()
-        .map(|component| {
-            let named = field_named(&component.name)?;
-            let value = match (named, component.req) {
-                (Field::Status, false) => Some(status.to_string()),
-                (named, true) => answered_value(answered, named),
-                (named, false) => named.read(field),
-            }?;
-            Some((component, value))
-        })
-        .collect()
+    }
 }
 
 /// The two fields that carry a signature of `base` by `key` under [`LABEL`]: `Signature-Input`
@@ -1022,26 +1260,6 @@ fn carrying(signature_params: &str, signature: &[u8]) -> [(String, String); 2] {
         ),
         (SIGNATURE_HEADER.to_string(), value),
     ]
-}
-
-/// The values of `components` read from a message: a derived component by `derived`, a field of
-/// the message by `field`, one of the request by `request_field`. `None` when one is absent.
-fn values_of(
-    components: Vec<Component>,
-    derived: &dyn Fn(&Component) -> Option<String>,
-    field: &dyn Fn(&str) -> Option<String>,
-) -> Option<Vec<(Component, String)>> {
-    components
-        .into_iter()
-        .map(|component| {
-            let value = if component.name.starts_with('@') {
-                derived(&component)
-            } else {
-                field(component.name.as_str())
-            }?;
-            Some((component, value))
-        })
-        .collect()
 }
 
 /// A signature as a message carries it under [`LABEL`]: what its inner list covers, its
@@ -1096,13 +1314,13 @@ impl Carried {
             .map(|(_, value)| value)
     }
 
-    /// Whether its parameters are exactly `names`, in any order, with `alg` and `tag` the
-    /// profile's.
-    fn parameters_are(&self, names: &[&str]) -> bool {
+    /// Whether its parameters are exactly `names`, in any order, with `alg` the one algorithm and
+    /// `tag` the one of `profile`.
+    fn parameters_are(&self, profile: Profile, names: &[&str]) -> bool {
         self.parameters.len() == names.len()
             && names.iter().all(|name| self.parameter(name).is_some())
             && self.parameter("alg") == Some(&BareItem::String(ALGORITHM.to_string()))
-            && self.parameter("tag") == Some(&BareItem::String(TAG.to_string()))
+            && self.parameter("tag") == Some(&BareItem::String(profile.tag.to_string()))
     }
 
     /// The `keyid` parameter's text.
@@ -1226,9 +1444,36 @@ impl ResponseSigner {
         if !SIGNED_STATUSES.contains(&status) {
             return None;
         }
+        self.sign_response(EXCHANGE, status, headers, &|field| {
+            answered_value(answered, field)
+        })
+    }
+
+    /// The `Signature-Input` and `Signature` of an answer of `status` whose fields are `headers`
+    /// to the request `asked` of a blob route (docs/adr/0153, D6): the components are
+    /// [`BLOB_TABLE`]'s, built from what the answer carries. `None` for a request without a nonce,
+    /// whose answer would be one to any request.
+    pub fn sign_blob_answer(
+        &self,
+        status: u16,
+        headers: &[(String, String)],
+        asked: &BlobAsk,
+    ) -> Option<[(String, String); 2]> {
+        // Every answer to a request whose client was proved is signed, whatever it says, since the
+        // client tells who asked for the transfer what it was answered.
+        self.sign_response(BLOBS, status, headers, &|field| asked.value(field))
+    }
+
+    fn sign_response(
+        &self,
+        profile: Profile,
+        status: u16,
+        headers: &[(String, String)],
+        asked: &dyn Fn(Field) -> Option<String>,
+    ) -> Option<[(String, String); 2]> {
         let field = |name: &str| field_value(headers, name);
-        let expected = response_components(&field, answered);
-        let covered = response_values(expected, status, &field, answered)?;
+        let expected = profile.response_components(&field, asked);
+        let covered = profile.response_values(expected, status, &field, asked)?;
         let items: Vec<Item> = covered
             .iter()
             .map(|(component, _)| component.identifier())
@@ -1236,7 +1481,7 @@ impl ResponseSigner {
         let parameters: Parameters = alloc::vec![
             ("keyid".to_string(), BareItem::String(self.key_id.clone())),
             ("alg".to_string(), BareItem::String(ALGORITHM.to_string())),
-            ("tag".to_string(), BareItem::String(TAG.to_string())),
+            ("tag".to_string(), BareItem::String(profile.tag.to_string())),
         ];
         Some(signature_fields(
             &self.key,
@@ -1286,7 +1531,7 @@ pub fn verify_refusal(
 
 /// Whether a response of `status` with the fields `field` reads and the body `body` carries a
 /// signature over exactly what [`TABLE`] covers of what it carries, by a key of `trusted` chosen
-/// by `keyid`, answering `answered`.
+/// by `keyid`, answering `answered`, and has the body its `Content-Digest` says.
 fn verify_answer(
     trusted: &[TrustedKey],
     status: u16,
@@ -1298,9 +1543,36 @@ fn verify_answer(
     if !digest_matches(&digest, body) {
         return Err(Refusal::Digest);
     }
+    verify_signed(EXCHANGE, trusted, status, field, &|of| {
+        answered_value(answered, of)
+    })
+}
+
+/// Whether the head of a response of `status`, whose fields `field` reads, is an answer a key of
+/// `trusted` signed for the request `asked` of a blob route (docs/adr/0153, D6). Its body is held to
+/// the digest the head states by who takes it, as its bytes come.
+pub fn verify_blob_answer(
+    trusted: &[TrustedKey],
+    status: u16,
+    field: &dyn Fn(&str) -> Option<String>,
+    asked: &BlobAsk,
+) -> Result<(), Refusal> {
+    verify_signed(BLOBS, trusted, status, field, &|of| asked.value(of))
+}
+
+/// Whether a response of `status` with the fields `field` reads carries a signature over exactly
+/// what the table of `profile` covers of what it carries, by a key of `trusted` chosen by `keyid`,
+/// answering the request `asked` reads.
+fn verify_signed(
+    profile: Profile,
+    trusted: &[TrustedKey],
+    status: u16,
+    field: &dyn Fn(&str) -> Option<String>,
+    asked: &dyn Fn(Field) -> Option<String>,
+) -> Result<(), Refusal> {
     let carried = Carried::read(field)?;
-    let expected = response_components(field, answered);
-    if !carried.covers(&expected) || !carried.parameters_are(&["keyid", "alg", "tag"]) {
+    let expected = profile.response_components(field, asked);
+    if !carried.covers(&expected) || !carried.parameters_are(profile, &["keyid", "alg", "tag"]) {
         return Err(Refusal::Profile);
     }
     let key_id = carried.key_id()?;
@@ -1308,7 +1580,9 @@ fn verify_answer(
         .iter()
         .find(|key| key.id == key_id)
         .ok_or(Refusal::UnknownKey)?;
-    let covered = response_values(expected, status, field, answered).ok_or(Refusal::Profile)?;
+    let covered = profile
+        .response_values(expected, status, field, asked)
+        .ok_or(Refusal::Profile)?;
     if carried.verifies(&signer.public_key, &covered) {
         Ok(())
     } else {
@@ -1360,8 +1634,18 @@ impl RequestSigner {
         created: i64,
     ) -> Option<[(String, String); 3]> {
         let unsigned = self.public.prepare(method, target_uri, headers, created)?;
+        Some(self.signed(unsigned))
+    }
+
+    /// The fields that sign the request `asked` of a blob route, made at `created`
+    /// ([`RequestKey::prepare_blob`]).
+    pub fn sign_blob(&self, asked: &BlobAsk, created: i64) -> Option<[(String, String); 3]> {
+        Some(self.signed(self.public.prepare_blob(asked, created)?))
+    }
+
+    fn signed(&self, unsigned: UnsignedRequest) -> [(String, String); 3] {
         let signature = self.key.sign(unsigned.base());
-        Some(unsigned.fields(&signature))
+        unsigned.fields(&signature)
     }
 }
 
@@ -1403,15 +1687,24 @@ impl RequestKey {
         // §mesh-22.9: the `key` authenticator's request signature, over the request's method,
         // target, body digest, numbering, hold and nonce, made at `created`.
         let field = |name: &str| field_value(headers, name);
-        let expected = request_components(&field);
-        let derived = |component: &Component| -> Option<String> {
-            match component.name.as_str() {
-                "@method" => Some(method.name().to_string()),
-                "@target-uri" => Some(target_uri.to_string()),
-                _ => None,
-            }
-        };
-        let covered = values_of(expected, &derived, &field)?;
+        self.prepare_as(EXCHANGE, created, &|of| {
+            exchange_value(method, target_uri, &field, of)
+        })
+    }
+
+    /// What the key signs for the request `asked` of a blob route (docs/adr/0153, D6), made at
+    /// `created` (seconds since the Unix epoch); `None` when it carries no nonce.
+    pub fn prepare_blob(&self, asked: &BlobAsk, created: i64) -> Option<UnsignedRequest> {
+        self.prepare_as(BLOBS, created, &|of| asked.value(of))
+    }
+
+    fn prepare_as(
+        &self,
+        profile: Profile,
+        created: i64,
+        value: &dyn Fn(Field) -> Option<String>,
+    ) -> Option<UnsignedRequest> {
+        let covered = profile.request_values(value)?;
         let items: Vec<Item> = covered
             .iter()
             .map(|(component, _)| component.identifier())
@@ -1420,7 +1713,7 @@ impl RequestKey {
             ("created".to_string(), BareItem::Integer(created)),
             ("keyid".to_string(), BareItem::String(self.key_id.clone())),
             ("alg".to_string(), BareItem::String(ALGORITHM.to_string())),
-            ("tag".to_string(), BareItem::String(TAG.to_string())),
+            ("tag".to_string(), BareItem::String(profile.tag.to_string())),
         ];
         let signature_params = serialize_inner_list(&items, &parameters);
         Some(UnsignedRequest {
@@ -1457,6 +1750,7 @@ impl UnsignedRequest {
 /// A request signature as a server reads it before the request's body: the signature itself, and
 /// the `keyid` that says which key made it.
 pub struct RequestSignature {
+    profile: Profile,
     carried: Carried,
     key_id: String,
     created: i64,
@@ -1466,10 +1760,25 @@ impl RequestSignature {
     /// The signature the fields `field` reads carry, held to the profile's list of components
     /// and parameters.
     pub fn read(field: &dyn Fn(&str) -> Option<String>) -> Result<Self, Refusal> {
+        Self::read_as(EXCHANGE, field, &|row| row.read(field).is_some())
+    }
+
+    /// The signature the request `asked` of a blob route carries, held to the list and the
+    /// parameters of those routes.
+    pub fn read_blob(asked: &BlobAsk) -> Result<Self, Refusal> {
+        let field = |name: &str| field_value(&asked.headers, name);
+        Self::read_as(BLOBS, &field, &|row| asked.value(row).is_some())
+    }
+
+    fn read_as(
+        profile: Profile,
+        field: &dyn Fn(&str) -> Option<String>,
+        carries: &dyn Fn(Field) -> bool,
+    ) -> Result<Self, Refusal> {
         let carried = Carried::read(field)?;
-        let expected = request_components(field);
+        let expected = profile.components(Signer::Request, &|row, _| carries(row));
         if !carried.covers(&expected)
-            || !carried.parameters_are(&["created", "keyid", "alg", "tag"])
+            || !carried.parameters_are(profile, &["created", "keyid", "alg", "tag"])
         {
             return Err(Refusal::Profile);
         }
@@ -1478,6 +1787,7 @@ impl RequestSignature {
             return Err(Refusal::Profile);
         };
         Ok(RequestSignature {
+            profile,
             carried,
             key_id,
             created,
@@ -1501,6 +1811,29 @@ impl RequestSignature {
         now_s: i64,
         max_skew_s: u64,
     ) -> Result<(), Refusal> {
+        self.verify_as(public_key, now_s, max_skew_s, &|of| {
+            exchange_value(method, target_uri, field, of)
+        })
+    }
+
+    /// [`Self::verify`] of the request `asked` of a blob route, which [`Self::read_blob`] read.
+    pub fn verify_blob(
+        &self,
+        public_key: &[u8; PUBLIC_KEY_BYTES],
+        asked: &BlobAsk,
+        now_s: i64,
+        max_skew_s: u64,
+    ) -> Result<(), Refusal> {
+        self.verify_as(public_key, now_s, max_skew_s, &|of| asked.value(of))
+    }
+
+    fn verify_as(
+        &self,
+        public_key: &[u8; PUBLIC_KEY_BYTES],
+        now_s: i64,
+        max_skew_s: u64,
+        value: &dyn Fn(Field) -> Option<String>,
+    ) -> Result<(), Refusal> {
         // §mesh-22.9: the key the name is held to, and a `created` within the server's skew.
         if self.key_id != key_id_of(public_key) {
             return Err(Refusal::UnknownKey);
@@ -1508,15 +1841,7 @@ impl RequestSignature {
         if now_s.abs_diff(self.created) > max_skew_s {
             return Err(Refusal::Skew);
         }
-        let expected = request_components(field);
-        let derived = |component: &Component| -> Option<String> {
-            match component.name.as_str() {
-                "@method" => Some(method.name().to_string()),
-                "@target-uri" => Some(target_uri.to_string()),
-                _ => None,
-            }
-        };
-        let covered = values_of(expected, &derived, field).ok_or(Refusal::Profile)?;
+        let covered = self.profile.request_values(value).ok_or(Refusal::Profile)?;
         if self.carried.verifies(public_key, &covered) {
             Ok(())
         } else {
@@ -2248,7 +2573,7 @@ mod tests {
         let headers = request_headers(&[], Some(EPOCH));
         let field = |name: &str| field_value(&headers, name);
         assert_eq!(
-            names(request_components(&field)),
+            names(EXCHANGE.components(Signer::Request, &|row, _| row.read(&field).is_some())),
             [
                 "@method",
                 "@target-uri",
@@ -2266,7 +2591,9 @@ mod tests {
         ];
         let response_field = |name: &str| field_value(&response, name);
         assert_eq!(
-            names(response_components(&response_field, &answered())),
+            names(EXCHANGE.response_components(&response_field, &|field| {
+                answered_value(&answered(), field)
+            })),
             [
                 ("@status", false),
                 ("content-digest", false),
@@ -2279,14 +2606,206 @@ mod tests {
             ]
             .map(|(name, req)| (name.to_string(), req))
         );
-        for row in TABLE {
-            assert_eq!(field_named(row.field.name()), Some(row.field));
+        for profile in [EXCHANGE, BLOBS] {
+            for row in profile.table {
+                assert_eq!(profile.field_named(row.field.name()), Some(row.field));
+                assert_eq!(
+                    row.field.header().is_none(),
+                    row.field.name().starts_with('@'),
+                    "{:?}",
+                    row.field
+                );
+            }
+        }
+    }
+
+    const BLOB_TARGET: &str = "https://cal.example/sce-mesh/2/desk/a1/blobs";
+
+    /// The request of an upload under an incarnation, with every field a blob route signs but a
+    /// range, which an upload has none of.
+    fn upload() -> BlobAsk {
+        BlobAsk {
+            method: BlobMethod::Upload,
+            target_uri: BLOB_TARGET.to_string(),
+            headers: alloc::vec![
+                (CONTENT_LENGTH_HEADER.to_string(), "3".to_string()),
+                (
+                    CONTENT_DIGEST_HEADER.to_string(),
+                    content_digest(&[1, 2, 3])
+                ),
+                (IF_MATCH_HEADER.to_string(), super::super::entity_tag(7)),
+                (FRESH_HEADER.to_string(), FRESH.to_string()),
+                (NONCE_HEADER.to_string(), answered().nonce),
+            ],
+        }
+    }
+
+    /// The request of a download from a byte on.
+    fn download() -> BlobAsk {
+        BlobAsk {
+            method: BlobMethod::Download,
+            target_uri: alloc::format!("{BLOB_TARGET}/blob:00112233445566778899aabbccddeeff"),
+            headers: alloc::vec![
+                (RANGE_HEADER.to_string(), "bytes=4-".to_string()),
+                (IF_MATCH_HEADER.to_string(), super::super::entity_tag(7)),
+                (FRESH_HEADER.to_string(), FRESH.to_string()),
+                (NONCE_HEADER.to_string(), answered().nonce),
+            ],
+        }
+    }
+
+    /// `asked` with the value of `name` changed.
+    fn with_changed(asked: &BlobAsk, name: &str) -> BlobAsk {
+        let mut changed = asked.clone();
+        let value = &mut changed
+            .headers
+            .iter_mut()
+            .find(|(held, _)| held == name)
+            .expect("the field")
+            .1;
+        *value = alloc::format!("{value}0");
+        changed
+    }
+
+    /// docs/adr/0153, D6: a request of a blob route is signed over each field it is acted on by, so
+    /// one that is changed or taken off on the way is refused, and so is the request made to
+    /// another target or by another method. Red if a row leaves [`BLOB_TABLE`].
+    #[test]
+    fn a_request_of_a_blob_route_is_signed_over_all_it_asks() {
+        let signer = RequestSigner::new(client_key());
+        let key = client_key().public_key();
+        let judge = |asked: &BlobAsk| {
+            RequestSignature::read_blob(asked)
+                .and_then(|read| read.verify_blob(&key, asked, 1_000_000, 300))
+        };
+        for asked in [upload(), download()] {
+            let mut sent = asked.clone();
+            sent.headers
+                .extend(signer.sign_blob(&asked, 1_000_000).expect("a nonce"));
+            assert_eq!(judge(&sent), Ok(()));
+            for (name, _) in &asked.headers {
+                assert_eq!(
+                    judge(&with_changed(&sent, name)),
+                    Err(Refusal::Signature),
+                    "{name} changed"
+                );
+                let mut without = sent.clone();
+                without.headers.retain(|(held, _)| held != name);
+                assert_eq!(judge(&without), Err(Refusal::Profile), "{name} taken off");
+            }
+            let elsewhere = BlobAsk {
+                target_uri: alloc::format!("{}0", sent.target_uri),
+                ..sent.clone()
+            };
+            assert_eq!(judge(&elsewhere), Err(Refusal::Signature));
             assert_eq!(
-                row.field.header().is_none(),
-                row.field.name().starts_with('@'),
-                "{:?}",
-                row.field
+                RequestSignature::read_blob(&sent)
+                    .expect("signed")
+                    .verify_blob(&key, &sent, 2_000_000, 300),
+                Err(Refusal::Skew),
+                "an old request"
             );
         }
+        let mut released = download();
+        released.headers.retain(|(name, _)| name != RANGE_HEADER);
+        let fields = signer.sign_blob(&released, 1_000_000).expect("a nonce");
+        released.headers.extend(fields);
+        assert_eq!(judge(&released), Ok(()));
+        released
+            .headers
+            .push((CONTENT_LENGTH_HEADER.to_string(), "0".to_string()));
+        assert_eq!(
+            judge(&released),
+            Ok(()),
+            "a length an intermediary writes on a request without a body"
+        );
+        released.method = BlobMethod::Release;
+        assert_eq!(
+            judge(&released),
+            Err(Refusal::Signature),
+            "a download is no release"
+        );
+    }
+
+    /// docs/adr/0153, D6: the answer of a blob route is signed over what it says of the bytes and
+    /// over the request, so neither another range or digest nor the answer to another request is
+    /// taken. Red if a row leaves [`BLOB_TABLE`].
+    #[test]
+    fn an_answer_of_a_blob_route_is_signed_over_what_it_says() {
+        let (signer, trusted) = server();
+        let asked = download();
+        let answer = alloc::vec![
+            (REPR_DIGEST_HEADER.to_string(), content_digest(&[1, 2, 3])),
+            (CONTENT_RANGE_HEADER.to_string(), "bytes 4-9/10".to_string()),
+            (ETAG_HEADER.to_string(), "\"ab\"".to_string()),
+            (FRESH_HEADER.to_string(), FRESH.to_string()),
+        ];
+        let signature = signer
+            .sign_blob_answer(206, &answer, &asked)
+            .expect("a nonce");
+        let judge = |status: u16, answer: &[(String, String)], asked: &BlobAsk| {
+            let mut headers = answer.to_vec();
+            headers.extend(signature.clone());
+            verify_blob_answer(&trusted, status, &|name| field_value(&headers, name), asked)
+        };
+        assert_eq!(judge(206, &answer, &asked), Ok(()));
+        assert_eq!(judge(200, &answer, &asked), Err(Refusal::Signature));
+        for at in 0..answer.len() {
+            let mut changed = answer.clone();
+            changed[at].1.push('0');
+            assert_eq!(
+                judge(206, &changed, &asked),
+                Err(Refusal::Signature),
+                "{} changed",
+                answer[at].0
+            );
+            changed.remove(at);
+            assert_eq!(
+                judge(206, &changed, &asked),
+                Err(Refusal::Profile),
+                "{} taken off",
+                answer[at].0
+            );
+        }
+        for name in [RANGE_HEADER, IF_MATCH_HEADER, NONCE_HEADER] {
+            assert_eq!(
+                judge(206, &answer, &with_changed(&asked, name)),
+                Err(Refusal::Signature),
+                "the answer to a request of another {name}"
+            );
+        }
+        let mut silent = asked.clone();
+        silent.headers.retain(|(name, _)| name != NONCE_HEADER);
+        assert_eq!(signer.sign_blob_answer(206, &answer, &silent), None);
+    }
+
+    /// The two kinds of message have a tag each, so that a signature of one is never read as the
+    /// other's whatever fields the message has.
+    #[test]
+    fn a_signature_of_an_exchange_is_none_of_a_blob_route() {
+        let signer = RequestSigner::new(client_key());
+        let mut asked = BlobAsk {
+            method: BlobMethod::Upload,
+            target_uri: TARGET.to_string(),
+            headers: request_headers(&[0x05], None),
+        };
+        let of_an_exchange = signer
+            .sign(RequestMethod::Post, TARGET, &asked.headers, 1_000_000)
+            .expect("a nonce");
+        let of_a_blob = signer.sign_blob(&asked, 1_000_000).expect("a nonce");
+        let bare = asked.headers.clone();
+        asked.headers.extend(of_an_exchange);
+        assert!(RequestSignature::read(&|name| field_value(&asked.headers, name)).is_ok());
+        assert!(matches!(
+            RequestSignature::read_blob(&asked),
+            Err(Refusal::Profile)
+        ));
+        asked.headers = bare;
+        asked.headers.extend(of_a_blob);
+        assert!(RequestSignature::read_blob(&asked).is_ok());
+        assert!(matches!(
+            RequestSignature::read(&|name| field_value(&asked.headers, name)),
+            Err(Refusal::Profile)
+        ));
     }
 }
