@@ -29,7 +29,7 @@
 // most of its algorithm into the code it generates, and a comparison of
 // runtimes alone measured it at 19 sections against the reference's 65. Its
 // runtime directories are the ones the ledger enrols inside the backend's
-// tree (`runtime_tree`); its templates are the ones it writes
+// trees (`runtime_trees`); its templates are the ones it writes
 // (`Language::authors_template`). The citations are recognised by the tool
 // the citation gates run (`migrate_citations.py --list-cited`), in both the
 // token form the runtimes use and the prose form the templates keep, so this
@@ -50,23 +50,31 @@ use sce_build::forge::codegen_matrix::emitting;
 use sce_build::forge::model::ForgeKind;
 use sce_build::generator::Language;
 
-/// The repository tree holding a backend's hand-written runtime.
+/// The repository trees holding a backend's hand-written runtime, its own
+/// first.
 ///
-/// The directories inside it that the W3C citation ledger validates are
+/// The directories inside them that the W3C citation ledger validates are
 /// the enrolment's to name (`docs/spec/scxml/mnemosyne.toml`); this says
 /// only which tree is whose, so a reader asking "which runtime code is
 /// a backend's" takes the directories from the enrolment and the owner
 /// from here, and no list of runtime directories is written twice. C++ is
-/// `sce`, the engine its generated code runs on.
-fn runtime_tree(language: Language) -> &'static str {
+/// `sce`, the engine its generated code runs on, and the one body of Appendix
+/// D over a document's tables, which C and C++ both compile (docs/adr/0242,
+/// the amendment of 2026-12-21): its sections stand on the C units that
+/// include each part.
+fn runtime_trees(language: Language) -> &'static [&'static str] {
     match language {
-        Language::Rust => "backends/rust",
-        Language::Cpp => "sce",
-        Language::Kotlin => "backends/kotlin",
-        Language::Go => "backends/go",
-        Language::Python => "backends/python",
-        Language::C11 => "backends/c",
-        Language::Swift => "backends/swift",
+        Language::Rust => &["backends/rust"],
+        Language::Cpp => &[
+            "sce",
+            "backends/c/runtime/engine",
+            "backends/c/runtime/include/sce/engine",
+        ],
+        Language::Kotlin => &["backends/kotlin"],
+        Language::Go => &["backends/go"],
+        Language::Python => &["backends/python"],
+        Language::C11 => &["backends/c"],
+        Language::Swift => &["backends/swift"],
     }
 }
 
@@ -138,7 +146,11 @@ fn cited_by_backend() -> Cited {
                 .collect(),
             None => compared()
                 .into_iter()
-                .filter(|l| path.starts_with(&format!("{}/", runtime_tree(*l))))
+                .filter(|l| {
+                    runtime_trees(*l)
+                        .iter()
+                        .any(|tree| path.starts_with(&format!("{tree}/")))
+                })
                 .collect(),
         };
         let ids: Vec<String> = ids.collect();
@@ -230,7 +242,7 @@ fn every_backend_has_an_enrolled_runtime() {
         .expect("read the ledger's mnemosyne.toml");
     let unenrolled: Vec<&str> = compared()
         .iter()
-        .filter(|l| !toml.contains(&format!("\"{}/", runtime_tree(**l))))
+        .filter(|l| !toml.contains(&format!("\"{}/", runtime_trees(**l)[0])))
         .map(|l| l.canonical_name())
         .collect();
     assert!(

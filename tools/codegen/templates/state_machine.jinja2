@@ -1352,6 +1352,10 @@ struct {{ model.name }}Policy {
         {{ transition.row }}, /* {{ loop.index0 }}: {{ transition.origin }} */
 {% endfor %}
     } };
+{# §scxml-3.6: a transition, a compound state's initial one among them, may
+   name several descendants, deep ones and one in each region it enters; the
+   engine's entry walk (§scxml-D-addDescendantStatesToEnter) reads them all
+   from this table. #}
 {% if engine.targets %}
 
     // The targets of each transition that names more than one, its count first.
