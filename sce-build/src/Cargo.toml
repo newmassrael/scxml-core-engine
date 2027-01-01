@@ -67,13 +67,12 @@ sce-rust-regexp = { path = "../../backends/rust/regexp", features = ["build"] }
 # The language a message catalog is written in (docs/adr/0158, D2): the reader of a language tag
 # and its canonical form, of the pinned ICU4X.
 icu_locale_core = { workspace = true }
-# The parent locales a catalog inherits along, the languages a tag has another name of, and the
-# plural categories a language has (docs/adr/0158, D2, D3), of the same pinned data.
-icu_locale = { workspace = true }
+# The plural categories a language has (docs/adr/0158, D3), of the same pinned data.
 icu_plurals = { workspace = true }
 fixed_decimal = { workspace = true }
-# What a host writes a message by and a build checks it by (docs/adr/0158, D5): the digits a number
-# is written with, the plural category it then has, and the plan a message is compiled to. Without
+# What a host writes a message by and a build checks it by (docs/adr/0158, D2 and D5): the parent
+# locales a language inherits along, the digits a number is written with, the plural category it
+# then has, and the plan a message is compiled to. Without
 # the crate's `format`, so the generator carries no data of a language's numbers and dates.
 sce-rust-text = { path = "../../backends/rust/text", default-features = false }
 # Where a program of others the generator runs is found: `clang-format`, which formats what is

@@ -125,7 +125,13 @@ pub const UNICODE_VERSION: &str = "17.0.0";
 /// Whether `version` is [`UNICODE_VERSION`]: the constant assertion of a unit that prints an
 /// automaton (docs/adr/0149, D4), evaluated when the unit is compiled.
 pub const fn is_unicode_version(version: &str) -> bool {
-    let (own, theirs) = (UNICODE_VERSION.as_bytes(), version.as_bytes());
+    is_version(version, UNICODE_VERSION)
+}
+
+/// Whether `version` is the version `pinned`, as a constant: what an assertion of a unit on a
+/// version of the pin reads, this crate's or that of a crate which pins another.
+pub const fn is_version(version: &str, pinned: &str) -> bool {
+    let (own, theirs) = (pinned.as_bytes(), version.as_bytes());
     if own.len() != theirs.len() {
         return false;
     }

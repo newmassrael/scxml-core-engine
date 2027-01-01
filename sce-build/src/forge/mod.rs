@@ -127,7 +127,6 @@ pub mod kind_basis;
 pub mod kind_catalog;
 // A type and a value as one language spells them, the imports of a document known.
 pub mod lang_ctx;
-pub mod language_tag;
 pub mod lent;
 pub mod lift;
 pub mod limit_term;
@@ -255,3 +254,7 @@ pub mod value_spelling;
 pub mod value_type;
 pub mod view;
 pub mod xsd_validator;
+
+/// The canonical tag of a language and its parent locales, which a catalog is checked by and a host
+/// chooses a language by: one code of both sides (docs/adr/0158, D2 and D5).
+pub use sce_rust_text::language as language_tag;

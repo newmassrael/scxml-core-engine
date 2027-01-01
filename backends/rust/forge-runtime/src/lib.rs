@@ -179,6 +179,13 @@ pub use sce_portable_bytes as portable;
 #[cfg(feature = "regexp")]
 pub use sce_rust_regexp as regexp;
 
+// Re-export the formatter of a catalog's messages (`sce-rust-text`), which the
+// generated units of an application's languages and of its message sets name as
+// `sce_forge_runtime::message_text` (docs/adr/0158, D5; docs/adr/0053, amendment
+// of 2026-12-07). Only the crate that shows a person text asks for it.
+#[cfg(feature = "message-text")]
+pub use sce_rust_text as message_text;
+
 // Re-export the critical section a generated buffer pool takes its generation
 // word under on a target with no 64-bit atomics (docs/adr/0053, amendment of
 // 2026-12-07), so the pool names it as `sce_forge_runtime::critical_section`.

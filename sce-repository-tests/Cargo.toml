@@ -68,3 +68,5 @@ syn = { version = "2", features = ["parsing", "full", "visit"] }
 sce-rust-runtime = { path = "../backends/rust/runtime" }
 # The growth of a normal form the runtime bounds it by, held to the Unicode pin.
 sce-rust-regexp = { path = "../backends/rust/regexp" }
+# The Unicode and CLDR versions a unit of a message set is held to, held to the same pin.
+sce-rust-text = { path = "../backends/rust/text" }

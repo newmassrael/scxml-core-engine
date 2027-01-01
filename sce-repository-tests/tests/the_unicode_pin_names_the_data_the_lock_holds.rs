@@ -119,6 +119,24 @@ fn the_unicode_pin_names_the_data_the_lock_holds() {
 }
 
 #[test]
+fn the_versions_a_unit_asserts_are_the_ones_the_pin_names() {
+    let pin = table(PIN, "unicode/pin.toml");
+    for (name, asserted) in [
+        ("unicode", sce_rust_text::UNICODE_VERSION),
+        ("cldr", sce_rust_text::CLDR_VERSION),
+    ] {
+        assert_eq!(
+            pin["versions"][name].as_str(),
+            Some(asserted),
+            "sce-rust-text holds a unit to the {name} version unicode/pin.toml names"
+        );
+    }
+    assert!(sce_rust_text::is_cldr_version(sce_rust_text::CLDR_VERSION));
+    assert!(!sce_rust_text::is_cldr_version("48.2.1"));
+    assert!(!sce_rust_text::is_cldr_version("48.2"));
+}
+
+#[test]
 fn the_conformance_data_is_the_file_the_pin_hashes_of_the_version_it_names() {
     let pin = table(PIN, "unicode/pin.toml");
     let conformance = pin["conformance"]

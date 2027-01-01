@@ -29,6 +29,7 @@ rust_library(
     visibility = ["//visibility:public"],
     deps = crate_deps([
         "fixed_decimal",
+        "icu_locale",
         "icu_locale_core",
         "icu_plurals",
     ]),

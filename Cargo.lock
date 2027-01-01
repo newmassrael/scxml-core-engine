@@ -4320,6 +4320,7 @@ dependencies = [
  "sce-json-text",
  "sce-portable-bytes",
  "sce-rust-regexp",
+ "sce-rust-text",
  "serde_json",
 ]
 
@@ -4352,7 +4353,6 @@ name = "sce-gen-core"
 version = "0.1.0"
 dependencies = [
  "fixed_decimal",
- "icu_locale",
  "icu_locale_core",
  "icu_plurals",
  "jsonschema",
@@ -4505,6 +4505,7 @@ dependencies = [
  "sce-gen-toolchain",
  "sce-rust-regexp",
  "sce-rust-runtime",
+ "sce-rust-text",
  "serde",
  "serde_json",
  "sha2 0.10.9",

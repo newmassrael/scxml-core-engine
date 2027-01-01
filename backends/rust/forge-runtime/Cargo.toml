@@ -47,6 +47,13 @@ regexp = ["dep:sce-rust-regexp"]
 # D6), which walks the scanners the build prints with `sce-rust-regexp`, and so
 # turns on `regexp` and asks for the Rust it needs.
 grammar-text = ["regexp"]
+# Re-export `sce-rust-text` as `message_text`: the languages of an application
+# and the messages of a catalog as a person reads them (docs/adr/0158, D5),
+# which a generated unit of a message set names through this crate (docs/adr/0053,
+# amendment of 2026-12-07). Its `icu_*` crates need Rust 1.87 and the standard
+# library and hold the data of every language, so only the crate that shows a
+# person text asks for it.
+message-text = ["std", "dep:sce-rust-text"]
 # The lock of the queue's locked ring (`queue::locked`, docs/adr/0157 D3), and
 # of a generated buffer pool's generation word on a target with no 64-bit
 # atomics, re-exported as `critical_section` for the pool to name: the
@@ -98,6 +105,9 @@ sce-json-text = { path = "../json-text" }
 # longest match, and Reps's table taken up from one token to the next. `no_std`
 # with no heap, without the build's operations.
 sce-rust-regexp = { path = "../regexp", optional = true }
+# The formatter of a catalog's messages (`message-text`), with the data of every
+# language's numbers, dates and particles.
+sce-rust-text = { path = "../text", optional = true }
 # The critical section the locked ring takes without `std` (feature
 # `critical-section`). `no_std` with no heap; the target, not this crate, says
 # what the section is.

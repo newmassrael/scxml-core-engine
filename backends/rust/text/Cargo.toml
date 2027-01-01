@@ -25,25 +25,25 @@ path = "src/lib.rs"
 [features]
 default = ["format"]
 # The writing of a message, over ICU4X's compiled data of every language. Without it the crate is
-# what a build and a host agree on: the plan, how many digits a number is written with and the
-# plural category it then has, which the build checks a catalog by (docs/adr/0158, D3).
+# what a build and a host agree on: the plan, the parent locales of a language, how many digits a
+# number is written with and the plural category it then has, which the build checks a catalog by
+# (docs/adr/0158, D2 and D3).
 format = [
     "dep:icu_calendar",
     "dep:icu_datetime",
     "dep:icu_decimal",
-    "dep:icu_locale",
     "dep:icu_time",
     "dep:sce-rust-regexp",
 ]
 
 [dependencies]
 fixed_decimal.workspace = true
+icu_locale.workspace = true
 icu_locale_core.workspace = true
 icu_plurals.workspace = true
 icu_calendar = { workspace = true, optional = true }
 icu_datetime = { workspace = true, optional = true }
 icu_decimal = { workspace = true, optional = true }
-icu_locale = { workspace = true, optional = true }
 icu_time = { workspace = true, optional = true }
 # The normal form a key is compared in (UTS #35 Part 9), at the same pinned Unicode version.
 sce-rust-regexp = { path = "../regexp", optional = true }
