@@ -402,6 +402,28 @@ fn a_reference_is_not_read_off_a_text() {
     refused(RUST, &doc, &[], &[CODE, "<sce:lift>", "a text grants none"]);
 }
 
+/// Bytes that are signed or sealed hold no grant, so no record that reaches a
+/// reference is, and none is read back out of them.
+#[test]
+fn a_reference_is_neither_signed_nor_sealed() {
+    for operation in ["sign1", "verify1", "encrypt0", "decrypt0"] {
+        let doc = machine("sce-static", BLOB_REF_DOCUMENT, BOUNDED).replacen(
+            r#"<transition event="go" target="done"/>"#,
+            &format!(
+                r#"<invoke type="sce-host-cose-{operation}" id="whole" sce:payload="Photo"/>
+    <transition event="go" target="done"/>"#
+            ),
+            1,
+        );
+        refused(
+            RUST,
+            &doc,
+            &[],
+            &[CODE, "<invoke id=", "signed or sealed hold no grant"],
+        );
+    }
+}
+
 /// A page of the machine says the variable's bound, and reads back as the page.
 #[test]
 fn a_page_says_the_bound_of_a_variable() {

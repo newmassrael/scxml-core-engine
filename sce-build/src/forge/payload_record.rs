@@ -194,6 +194,28 @@ pub fn resolve(model: &SCXMLModel, diag_label: &str) -> Result<(), Located<Forge
         let record = ValueType::Record {
             alias: alias.to_string(),
         };
+        // docs/adr/0153, D3: a signed or sealed record is bytes anyone keeps, and
+        // no store grants a blob to bytes, so what opens them would name one its
+        // reader does not hold.
+        if crate::forge::blob_ref::reaches(&model.imported_type_scope, &record) {
+            return Err(located(
+                info.payload_schema_at
+                    .as_ref()
+                    .or(info.base.source_location.as_ref()),
+                diag_label,
+                ValidationError::BlobReference {
+                    element: format!("<invoke id=\"{}\">", info.base.invoke_id),
+                    attr: "sce:payload".into(),
+                    value: alias.to_string(),
+                    rule: format!(
+                        "record {} reaches a reference, which is its holder's alone, and the \
+                         bytes that are signed or sealed hold no grant: name the blob by its \
+                         sha256 in a record of its own",
+                        schema.name
+                    ),
+                },
+            ));
+        }
         if let Err(why) = describe(&record, &model.imported_type_scope) {
             return Err(refuse(format!(
                 "names {}, whose type a record signed by name cannot hold (docs/adr/0101, \
