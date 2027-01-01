@@ -721,6 +721,7 @@ mod tests {
             },
             guard: None,
             selection: None,
+            max_rounds: None,
         }
     }
 

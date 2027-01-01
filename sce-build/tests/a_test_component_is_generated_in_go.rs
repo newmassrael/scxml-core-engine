@@ -1094,12 +1094,7 @@ fn a_component_is_cut_at_the_length_its_macrosteps_are_proven_to_take() {
 fn limits_text(name: &str) -> String {
     let path = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join(format!("tests/fixtures/test_profile/limits/{name}.scxml"));
-    generate(&path)
-        .unwrap_or_else(|e| panic!("{name} generates: {e:?}"))
-        .into_iter()
-        .map(|(_, code)| code)
-        .collect::<Vec<_>>()
-        .join("\n")
+    text_at(&path)
 }
 
 /// docs/adr/0242, D9: an operation of a component that raises

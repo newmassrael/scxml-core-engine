@@ -787,7 +787,6 @@ fn a_suite_writes_the_rounds_its_test_case_allows() {
         .map(|(_, code)| code)
         .collect::<Vec<_>>()
         .join("\n");
-    for needle in [".max_rounds = UINT32_C(5);"] {
-        assert!(code.contains(needle), "{needle:?} is not in {code}");
-    }
+    let needle = ".max_rounds = UINT32_C(5);";
+    assert!(code.contains(needle), "{needle:?} is not in {code}");
 }
