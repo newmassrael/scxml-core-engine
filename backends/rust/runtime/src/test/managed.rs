@@ -1083,10 +1083,12 @@ mod tests {
     fn a_test_case_is_described_once_as_the_world_selects_it() {
         let selected = Execute {
             guard: Some(7),
+            max_rounds: None,
             ..asks("asks")
         };
         let not = Execute {
             guard: Some(5),
+            max_rounds: None,
             selection: Some(|_| false),
             ..asks("asks")
         };

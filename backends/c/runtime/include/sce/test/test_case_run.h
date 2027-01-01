@@ -369,6 +369,12 @@ typedef struct sce_test_case_run_s {
     sce_test_system_adapter_t *adapter;
     bool guarded;
     sce_test_duration_t guard;
+    /** The most rounds one instant takes, zero for no bound (docs/adr/0242,
+     *  D7): set by the caller after `sce_test_case_run_init`, before the run.
+     *  `rounds` are those begun at `rounds_at`. */
+    uint32_t max_rounds;
+    uint32_t rounds;
+    sce_test_instant_t rounds_at;
     sce_test_module_parameters_t module_parameters;
 
     sce_test_instant_t now;
@@ -781,8 +787,30 @@ static inline void sce_test_run_advance_(sce_test_case_run_t *run) {
     }
 }
 
+/* Counts the round about to begin at NOW. False where it is one past the most
+   the test case allows an instant, which ends the run with `error` before
+   anything of the round is delivered (docs/adr/0242, D7). */
+static inline bool sce_test_run_count_round_(sce_test_case_run_t *run) {
+    if (run->max_rounds == 0u) {
+        return true;
+    }
+    if (run->rounds_at != run->now) {
+        run->rounds_at = run->now;
+        run->rounds = 0u;
+    }
+    if (run->rounds == run->max_rounds) {
+        sce_test_run_fail_(run, SCE_TEST_MTC_NAME, "the instant took more rounds than the test case allows one");
+        return false;
+    }
+    run->rounds++;
+    return true;
+}
+
 /* One round. */
 static inline void sce_test_run_round_(sce_test_case_run_t *run) {
+    if (!sce_test_run_count_round_(run)) {
+        return;
+    }
     /* Step 2, the update: inputs and timer expiries due at NOW. */
     const char *system_port = NULL;
     sce_test_message_t input;

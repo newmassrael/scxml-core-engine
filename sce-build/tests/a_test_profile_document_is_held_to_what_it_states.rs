@@ -352,6 +352,43 @@ fn a_test_case_and_a_suite_read_as_what_they_name() {
 /// docs/adr/0247, D12: a test case says in one sentence what it is to show and a
 /// suite says its author's version of it, each a text for a person: read with
 /// its runs of white space as one space each, and none where it is not written.
+/// docs/adr/0242, D7: a suite's `<sce:execute>` may state the most rounds one
+/// instant of its test case takes, which its page says; no bound is none, and
+/// a bound of no round is refused.
+#[test]
+fn a_suites_execute_reads_the_most_rounds_one_instant_takes() {
+    let written = read(&fixture("job_suite.scxml"));
+    assert_eq!(
+        written.matches("<sce:execute ").count(),
+        1,
+        "the fixture has one execute"
+    );
+    let suite = |bound: &str| {
+        let text = written.replace("<sce:execute ", &format!("<sce:execute {bound}"));
+        parse_forge_with_imports(&text, label("job_suite.scxml"))
+    };
+    let rounds = |bound: &str| {
+        let parsed = suite(bound)
+            .expect("the suite parses")
+            .expect("a forge document");
+        let page = sce_build::forge::pseudo::render(&parsed.document).expect("the page renders");
+        let ForgeDocument::TestSuite(suite) = parsed.document else {
+            panic!("a suite");
+        };
+        (suite.executes[0].max_rounds, page)
+    };
+    let (bound, page) = rounds("max-rounds=\"64\" ");
+    assert_eq!(bound, Some(64));
+    assert!(page.contains(" max-rounds 64"), "{page}");
+    assert_eq!(rounds("").0, None);
+    for refused in ["0", "-1", "many"] {
+        assert!(
+            suite(&format!("max-rounds=\"{refused}\" ")).is_err(),
+            "max-rounds=\"{refused}\" is read"
+        );
+    }
+}
+
 #[test]
 fn a_test_case_and_a_suite_read_what_they_say_to_a_person() {
     let case = |attributes: &str| {

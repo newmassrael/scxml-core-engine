@@ -152,6 +152,9 @@ entities may take their snapshots and run between one entity's snapshot and its 
 - Time advances only in step 2 of a round, and only when no branch can fire without it. It advances to the least of
   the next timer expiry of any component, the next input instant of the trace, and the guard instant of the test
   case (§4.11).
+- Several rounds may stand at one `NOW`: a branch that sends, or a timer of zero duration, gives the next round
+  something to take without time advancing. A `<sce:execute>` may state the most rounds one instant takes
+  (§4.11), which ends a test case whose instants do not end.
 - -4 lets timers be updated in any update phase (-4 §8.6.1.2 a). The profile updates them only at the start of a
   round; any other update is a run the profile does not take.
 - Outside the conformance lane, a runtime may take `NOW` from a real clock. The round structure is unchanged. What is
@@ -320,12 +323,16 @@ component's variables (-4 §9.3.2). A `cond` may not read the received message (
 
 ### 4.11 P11 — The test suite and the guard
 
-- **Form**: a `test-suite` lists its test cases in order, each with an optional guard duration and the feature
-  requirement that selects it (ADR 0091 §2, answer 4).
+- **Form**: a `test-suite` lists its test cases in order, each with an optional guard duration, an optional most of
+  rounds one instant takes, and the feature requirement that selects it (ADR 0091 §2, answer 4; docs/adr/0242, D7).
 - **Step**: test cases run one at a time, in the listed order, if their requirement holds for the suite's features.
   Each starts with `NOW = 0`, `TC-VERDICT = none` and fresh entities.
 - **Guard**: if the guard instant is reached before the MTC terminates, every component is removed and the test case
   verdict is `error` (-4 §9.17.2). The document cannot cause this verdict any other way (§5.2).
+- **Rounds of one instant**: where the test case states the most rounds one instant takes, the round past that many
+  at one `NOW` is a dynamic error at that `NOW` (§5.2), and nothing of it is delivered. The count starts anew at
+  each instant. Without the bound, a test case may run without end at one instant, which -4 permits. A test case
+  with neither a guard nor a bound may run without end.
 - **Adopts**: -4 §9.17; -1 §26.1, §26.2.
 
 ## 5. Test verdicts
@@ -347,6 +354,7 @@ not be carried out as its documents say, and it is a verdict on the test case. T
   case sends or one an input hands (docs/adr/0102, section 2.3). Octets of the SUT that no codec reads are none: they
   are a message (§2.2);
 - the guard of §4.11;
+- the round past the most rounds the test case allows one instant (§4.11; docs/adr/0242, D7);
 - a test case that can never end: no branch of any component fires on a round's snapshot, and there is no instant to
   advance `NOW` to (§3.3), so every later round would be the same. -4 gives such a run no verdict, because it never
   ends; the profile ends it, and with `error`, because the document did not decide its outcome;
@@ -1454,7 +1462,9 @@ a scalar, `elapsed_limit`, which `job_tester` reads; a `string[N]`; and a `bytes
 
 - `sce:suite-version` on the root is the author's version of the suite, a text a test manager shows and keeps with a
   run (docs/adr/0247, D12). It may be left out, and one that says nothing is refused (`validation/empty-value`).
-- `<sce:execute>` lists one test case, in run order (P11). `guard` is its time limit (answer 4). `requires` is its
+- `<sce:execute>` lists one test case, in run order (P11). `guard` is its time limit (answer 4). `max-rounds`,
+  a positive integer that fits 32 bits, is the most rounds one instant of it takes (P11; docs/adr/0242, D7), and any
+  other value is refused (`validation/attribute-rule-violated`). `requires` is its
   selection, a feature condition over the imported `feature-model` in ADR 0057's grammar; an `<sce:execute>` is an
   `sce:` element, so the attribute is `requires` (ADR 0057 §3). The selection is the suite's, as TTCN-3 writes it in
   the control part (`if (…) { execute(…) }`, -1 §26.1, §26.2); a test case document carries none.
@@ -2269,6 +2279,9 @@ fixes. On one thread, quiescence (§3.2 step 1) holds whenever no delivery is in
 its queue before it returns.
 
 A round:
+
+Where the test case bounds the rounds of an instant, a round begins by counting: a round past that many at the
+`NOW` of the one before it is a dynamic error of the MTC, and nothing below is done (§4.11).
 
 1. Deliver every input of the system adapter and every timer expiry due at `NOW` (§3.2 step 2), each in its turn. The
    octets of an input of a codec type are decoded first, and octets it does not read are queued as they came, a message

@@ -319,6 +319,7 @@ inline TestCaseEnd carriedOut(const Suite &suite, const AdapterFactory &adapters
     const std::unique_ptr<SystemAdapter> adapter = std::move(std::get<std::unique_ptr<SystemAdapter>>(made));
     const TestCase &testCase = execute->testCase;
     TestCaseRun run(testCase.configuration, testCase.machines, *adapter, execute->guard, parameters);
+    run.withMaxRounds(execute->maxRounds);
     run.toldTo(std::make_unique<Teller>(outlet, testCase.name, hearing));
     return run.runCaught(stop);
 }

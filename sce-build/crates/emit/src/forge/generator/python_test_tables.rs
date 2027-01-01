@@ -401,6 +401,7 @@ pub(super) fn render_test_suite_python(
         executes.push(serde_json::json!({
             "test_case": format!("{alias}.test_case()"),
             "guard": guard,
+            "max_rounds": execute.max_rounds,
             "selection": selection,
         }));
     }

@@ -2261,6 +2261,9 @@
     <xs:complexType>
       <xs:attribute name="test-case" type="xs:string" use="required"/>
       <xs:attribute name="guard" type="xs:string"/>
+      <!-- docs/adr/0242, D7: the most rounds one instant of the test case
+           takes; the parser holds it to a number of at least 1. -->
+      <xs:attribute name="max-rounds" type="xs:string"/>
       <xs:attribute name="requires" type="xs:string"/>
     </xs:complexType>
   </xs:element>

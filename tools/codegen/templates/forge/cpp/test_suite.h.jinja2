@@ -47,7 +47,7 @@ inline ::SCE::Test::Suite suite() {
     suite.moduleParameters.push_back(::SCE::Test::ModuleParameter{ {{- parameter.id }}, {{ parameter.reader }}, {% if parameter.value is none %}::std::nullopt{% else %}{{ parameter.value }}{% endif %}, {{ parameter.description }}, {{ parameter.secret -}} });
 {% endfor %}
 {% for execute in executes %}
-    suite.executes.push_back(::SCE::Test::Execute{ {{- execute.test_case }}, {{ execute.guard }}, {{ execute.selection -}} });
+    suite.executes.push_back(::SCE::Test::Execute{ {{- execute.test_case }}, {{ execute.guard }}, {{ execute.selection }}{% if execute.max_rounds is not none %}, {{ execute.max_rounds }}{% endif -%} });
 {% endfor %}
     return suite;
 }

@@ -42,7 +42,8 @@ public enum {{ struct_name }} {
                 {{ runtime }}.Execute(
                     {{ execute.test_case }},
                     guardAt: {{ execute.guard }},
-                    selection: {{ execute.selection }}),
+                    selection: {{ execute.selection }}{% if execute.max_rounds is not none %},
+                    maxRounds: {{ execute.max_rounds }}{% endif %}),
 {% endfor %}
             ])
 {% else %}

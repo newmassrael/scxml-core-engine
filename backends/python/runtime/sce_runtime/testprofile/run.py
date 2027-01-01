@@ -315,6 +315,11 @@ class _RunState:
         self.factory = factory
         self.adapter = adapter
         self.guard = guard
+        # The most rounds one instant takes, if the test case states a bound
+        # (docs/adr/0242, D7); `rounds` are those begun at `rounds_at`.
+        self.max_rounds: Optional[int] = None
+        self.rounds = 0
+        self.rounds_at: Instant = 0
         self.module_parameters = module_parameters
         self.now: Instant = 0
         self.created = 0
@@ -370,6 +375,22 @@ class _RunState:
     def branch_taken(self, name: str, serial: int) -> bool:
         entity = self.entities.get(name)
         return entity is not None and entity.serial == serial and entity.state.branch_taken
+
+    def count_round(self) -> bool:
+        """Count the round about to begin at ``NOW``. False where it is one past
+        the most the test case allows an instant, which ends the run with
+        ``error`` before anything of the round is delivered (docs/adr/0242,
+        D7)."""
+        if self.max_rounds is None:
+            return True
+        if self.rounds_at != self.now:
+            self.rounds_at = self.now
+            self.rounds = 0
+        if self.rounds == self.max_rounds:
+            self.fail(MTC_NAME, f"the instant took more than the {self.max_rounds} rounds the test case allows one")
+            return False
+        self.rounds += 1
+        return True
 
     def advance(self) -> None:
         """A round in which no branch fired: time advances to the next instant
@@ -632,6 +653,8 @@ def _create_entity(run: _RunState, name: str, component_type: str) -> None:
 def _round(run: _RunState) -> None:
     """One round (§3.2, §12.4)."""
     with _held(run, MTC_NAME) as state:
+        if not state.count_round():
+            return
         took = state.update_and_snapshot()
     # Steps 4 and 5: one component at a time, in creation order, each selects on
     # its own snapshot and runs the macrostep of the branch it took. A component
@@ -906,6 +929,13 @@ class TestCaseRun:
         # The Rust run is consumed by its `run`; a Python object cannot be, so
         # a second run of it, whose adapter has already been read, is refused.
         self._started = False
+
+    def with_max_rounds(self, max_rounds: Optional[int]) -> "TestCaseRun":
+        """Have the run ended with ``error`` by the round past the most
+        ``max_rounds`` states one instant takes (docs/adr/0242, D7); ``None``
+        bounds none. Answers this run."""
+        self._state.max_rounds = max_rounds
+        return self
 
     def run(self) -> TestCaseResult:
         """Run the test case to its end and answer its verdict and logs.

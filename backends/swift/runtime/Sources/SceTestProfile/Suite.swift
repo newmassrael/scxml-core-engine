@@ -70,11 +70,17 @@ public struct Execute {
     public var guardAt: TestDuration?
     /// The selection, or nil for a test case every world runs.
     public var selection: Selection?
+    /// The most rounds one instant of the test case takes, if it states a bound (docs/adr/0242, D7).
+    public var maxRounds: UInt32?
 
-    public init(_ testCase: TestCase, guardAt: TestDuration? = nil, selection: Selection? = nil) {
+    public init(
+        _ testCase: TestCase, guardAt: TestDuration? = nil, selection: Selection? = nil,
+        maxRounds: UInt32? = nil
+    ) {
         self.testCase = testCase
         self.guardAt = guardAt
         self.selection = selection
+        self.maxRounds = maxRounds
     }
 }
 
@@ -240,7 +246,8 @@ private func runSelected(
         }
         let run = TestCaseRun(
             testCase.configuration, testCase.machines, adapter, guardAt: execute.guardAt,
-            moduleParameters: parameters)
+            moduleParameters: parameters
+        ).withMaxRounds(execute.maxRounds)
         results.append(CaseResult(testCase: testCase.name, result: run.run()))
     }
     return results

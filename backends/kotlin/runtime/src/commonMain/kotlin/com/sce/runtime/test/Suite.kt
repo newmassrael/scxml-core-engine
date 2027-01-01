@@ -67,6 +67,8 @@ data class Execute(
     val guard: Duration?,
     /** The selection, or null for a test case every world runs. */
     val selection: Selection?,
+    /** The most rounds one instant of the test case takes, if it states a bound (docs/adr/0242, D7). */
+    val maxRounds: Long? = null,
 )
 
 /**
@@ -239,7 +241,9 @@ private fun runSelected(
                 continue
             }
         }
-        val run = TestCaseRun(testCase.configuration, testCase.machines, adapter, execute.guard, parameters)
+        val run =
+            TestCaseRun(testCase.configuration, testCase.machines, adapter, execute.guard, parameters)
+                .withMaxRounds(execute.maxRounds)
         results.add(CaseResult(testCase = testCase.name, result = run.run()))
     }
     return results

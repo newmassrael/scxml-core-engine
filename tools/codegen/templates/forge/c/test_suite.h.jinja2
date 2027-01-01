@@ -67,6 +67,9 @@ static inline const sce_test_suite_t *{{ prefix }}_suite({{ prefix }}_storage_t 
     storage->executes[{{ loop.index0 }}].test_case = {{ execute.test_case }}(&storage->{{ execute.machines }});
     storage->executes[{{ loop.index0 }}].guarded = {{ "true" if execute.guarded else "false" }};
     storage->executes[{{ loop.index0 }}].guard = {{ execute.guard }};
+{% if execute.max_rounds is not none %}
+    storage->executes[{{ loop.index0 }}].max_rounds = {{ execute.max_rounds }};
+{% endif %}
     storage->executes[{{ loop.index0 }}].selection = {{ execute.selection }};
 {% endfor %}
 {% if executes %}

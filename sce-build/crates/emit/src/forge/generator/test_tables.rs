@@ -787,6 +787,9 @@ pub(super) struct ExecuteRow<'i> {
     pub(super) test_case: &'i ImportContext,
     /// Its guard, in microseconds of the runtime's clock, if it has one.
     pub(super) guard: Option<i64>,
+    /// The most rounds one instant of the test case takes, if it states one
+    /// (docs/adr/0242, D7).
+    pub(super) max_rounds: Option<u32>,
     /// The selection that runs it in a world of the suite's features, read,
     /// or none for a test case every world runs.
     pub(super) selection: Option<PresenceExpr>,
@@ -854,6 +857,7 @@ pub(super) fn execute_rows<'i>(
             Ok(ExecuteRow {
                 test_case,
                 guard,
+                max_rounds: execute.max_rounds,
                 selection,
             })
         })

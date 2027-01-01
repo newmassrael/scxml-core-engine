@@ -3813,6 +3813,9 @@ fn render_test_suite(m: &TestSuiteModel) -> Vec<Node> {
             if let Some(guard) = execute.guard_us {
                 let _ = write!(line, " guard-us {guard}");
             }
+            if let Some(rounds) = execute.max_rounds {
+                let _ = write!(line, " max-rounds {rounds}");
+            }
             if let Some(requires) = &execute.requires {
                 let _ = write!(line, " requires {}", text(requires));
             }

@@ -336,6 +336,7 @@ pub(super) fn render_test_suite_c11(
             "machines": format!("{}_machines", case.namespace),
             "guarded": execute.guard.is_some(),
             "guard": execute.guard.map_or_else(|| "0".to_string(), |us| format!("INT64_C({us})")),
+            "max_rounds": execute.max_rounds.map(|rounds| format!("UINT32_C({rounds})")),
             "selection": selection,
         }));
     }

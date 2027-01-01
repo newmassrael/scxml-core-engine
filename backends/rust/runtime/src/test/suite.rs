@@ -139,13 +139,16 @@ impl TestCase {
 /// case. A condition of ADR 0057's grammar, lowered to the features it names.
 pub type Selection = fn(&Features) -> bool;
 
-/// One `<sce:execute>` (§11.8, P11): a test case, its guard, and its selection.
+/// One `<sce:execute>` (§11.8, P11): a test case, its bounds, and its selection.
 #[derive(Clone)]
 pub struct Execute {
     /// The test case.
     pub test_case: TestCase,
     /// The guard: the test case's time limit, if it has one.
     pub guard: Option<Duration>,
+    /// The most rounds one instant of the test case takes, if it states a
+    /// bound (docs/adr/0242, D7).
+    pub max_rounds: Option<u32>,
     /// The selection, or none for a test case every world runs.
     pub selection: Option<Selection>,
 }
@@ -212,6 +215,7 @@ impl Execute {
             parameters,
         )
         .with_codecs(self.test_case.codecs)
+        .with_max_rounds(self.max_rounds)
     }
 }
 

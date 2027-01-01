@@ -232,6 +232,7 @@ fn suite() -> Suite {
                 codecs: Codecs::NONE,
             },
             guard: None,
+            max_rounds: None,
             selection: None,
         }],
     }
@@ -473,6 +474,7 @@ fn frame_suite(on_start: Step, on_snapshot: Step) -> Suite {
                 codecs: FRAMES,
             },
             guard: None,
+            max_rounds: None,
             selection: None,
         }],
     }

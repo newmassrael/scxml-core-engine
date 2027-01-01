@@ -11991,11 +11991,20 @@
       "type": "object"
     },
     "TestExecute": {
-      "description": "One `<sce:execute test-case guard requires>` of a [`TestSuiteModel`].",
+      "description": "One `<sce:execute test-case guard max-rounds requires>` of a [`TestSuiteModel`].",
       "properties": {
         "guard_us": {
           "description": "The guard: the test case's time limit, in microseconds.",
           "format": "uint64",
+          "minimum": 0.0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "max_rounds": {
+          "description": "The most rounds one instant of the test case takes, if it states a bound (docs/adr/0242, D7).",
+          "format": "uint32",
           "minimum": 0.0,
           "type": [
             "integer",

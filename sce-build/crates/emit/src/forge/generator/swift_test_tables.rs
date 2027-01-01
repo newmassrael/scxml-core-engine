@@ -322,6 +322,7 @@ pub(super) fn render_test_suite_swift(
             serde_json::json!({
                 "test_case": test_case,
                 "guard": guard,
+                "max_rounds": execute.max_rounds,
                 "selection": selection,
             })
         })

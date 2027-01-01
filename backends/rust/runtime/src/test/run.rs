@@ -522,6 +522,12 @@ struct RunState {
     adapter: Option<Box<dyn SystemAdapter>>,
     codecs: Codecs,
     guard: Option<Duration>,
+    /// The most rounds one instant takes, if the test case states a bound
+    /// (docs/adr/0242, D7).
+    max_rounds: Option<u32>,
+    /// The rounds begun at `rounds_at`, counted where there is a bound.
+    rounds: u32,
+    rounds_at: Instant,
     module_parameters: ModuleParameters,
 
     now: Instant,
@@ -561,6 +567,28 @@ fn lock<'r>(run: &'r Mutex<RunState>, component: &str) -> MutexGuard<'r, RunStat
 
 impl RunState {
     // ── The round (§3.2, §12.4) ──────────────────────────────────────
+
+    /// Counts the round about to begin at `NOW`. False where it is one past
+    /// the most the test case allows an instant, which ends the run with
+    /// `error` before anything of the round is delivered (docs/adr/0242, D7).
+    fn count_round(&mut self) -> bool {
+        let Some(max) = self.max_rounds else {
+            return true;
+        };
+        if self.rounds_at != self.now {
+            self.rounds_at = self.now;
+            self.rounds = 0;
+        }
+        if self.rounds == max {
+            self.fail(
+                MTC_NAME,
+                format!("the instant took more than the {max} rounds the test case allows one"),
+            );
+            return false;
+        }
+        self.rounds += 1;
+        true
+    }
 
     /// Step 2, the update: inputs and timer expiries due at `NOW`. Then step 3,
     /// the snapshot: every waiting component at once. Returns the components
@@ -1255,6 +1283,9 @@ fn create_entity(run: &SharedRun, name: &str, component_type: &str) {
 /// failure of a send cuts nothing short: each component completes the macrostep
 /// it is owed.
 fn round(run: &SharedRun, stop: &Stop) {
+    if !lock(run, MTC_NAME).count_round() {
+        return;
+    }
     let Some(waiting) = lock(run, MTC_NAME).update_and_snapshot(stop) else {
         return;
     };
@@ -1637,6 +1668,9 @@ impl TestCaseRun {
                 adapter: Some(adapter),
                 codecs: Codecs::NONE,
                 guard,
+                max_rounds: None,
+                rounds: 0,
+                rounds_at: 0,
                 module_parameters,
                 now: 0,
                 created: 0,
@@ -1652,6 +1686,13 @@ impl TestCaseRun {
                 keeps: true,
             })),
         }
+    }
+
+    /// This run, ended with `error` by the round past the most `max_rounds`
+    /// states one instant takes (docs/adr/0242, D7); `None` bounds none.
+    pub fn with_max_rounds(self, max_rounds: Option<u32>) -> Self {
+        lock(&self.run, MTC_NAME).max_rounds = max_rounds;
+        self
     }
 
     /// This run, with the messages of each codec type its configuration's

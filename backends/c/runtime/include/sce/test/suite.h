@@ -97,6 +97,9 @@ typedef struct sce_test_execute_s {
     /** Whether the test case has a guard, its time limit, and the guard. */
     bool guarded;
     sce_test_duration_t guard;
+    /** The most rounds one instant of the test case takes, zero for no bound
+     *  (docs/adr/0242, D7). */
+    uint32_t max_rounds;
     /** The selection, or NULL for a test case every world runs. */
     sce_test_selection_fn selection;
 } sce_test_execute_t;
@@ -226,6 +229,7 @@ static inline bool sce_test_run_selected_(const sce_test_suite_t *suite, const s
         }
         sce_test_case_run_init(run, test_case->configuration, test_case->machines, adapter,
                                execute->guarded ? &execute->guard : NULL, &parameters);
+        run->max_rounds = execute->max_rounds;
         report(user_data, test_case->name, sce_test_case_run_run(run));
         if (adapter->vtable->release != NULL) {
             adapter->vtable->release(adapter);

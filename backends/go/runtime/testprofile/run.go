@@ -277,6 +277,12 @@ type runState struct {
 	guard            Guard
 	moduleParameters *ModuleParameters
 
+	// maxRounds is the most rounds one instant takes, zero for no bound
+	// (docs/adr/0242, D7); rounds are those begun at roundsAt.
+	maxRounds uint32
+	rounds    uint32
+	roundsAt  Instant
+
 	now     Instant
 	created uint64
 	// entities are by name; a name's place here is not the creation order,
@@ -694,8 +700,31 @@ func createEntity(run *runState, name, componentType string) {
 	perform(run, name, func(r *runState) { r.settle(name, serial, machine, terminated) })
 }
 
+// countRound counts the round about to begin at `NOW`. It answers false where
+// that round is one past the most the test case allows an instant, which ends
+// the run with `error` before anything of the round is delivered
+// (docs/adr/0242, D7).
+func (r *runState) countRound() bool {
+	if r.maxRounds == 0 {
+		return true
+	}
+	if r.roundsAt != r.now {
+		r.roundsAt = r.now
+		r.rounds = 0
+	}
+	if r.rounds == r.maxRounds {
+		r.fail(MTCName, fmt.Sprintf("the instant took more than the %d rounds the test case allows one", r.maxRounds))
+		return false
+	}
+	r.rounds++
+	return true
+}
+
 // round is one round (§3.2, §12.4).
 func round(run *runState) {
+	if !access(run, MTCName, func(r *runState) bool { return r.countRound() }) {
+		return
+	}
 	took := access(run, MTCName, func(r *runState) []waiting { return r.updateAndSnapshot() })
 	// Steps 4 and 5: one component at a time, in creation order, each selects
 	// on its own snapshot and runs the macrostep of the branch it took. A
@@ -997,6 +1026,14 @@ func NewTestCaseRun(
 		entities:         map[string]*entity{},
 		done:             map[string]bool{},
 	}}
+}
+
+// WithMaxRounds has the run ended with `error` by the round past the most
+// maxRounds states one instant takes (docs/adr/0242, D7); zero bounds none. It
+// answers this run.
+func (t *TestCaseRun) WithMaxRounds(maxRounds uint32) *TestCaseRun {
+	t.state.maxRounds = maxRounds
+	return t
 }
 
 // Run runs the test case to its end and answers its verdict and logs.

@@ -288,6 +288,7 @@ pub(super) fn render_test_suite_kotlin(
                     kotlin_qualified(&execute.test_case.document_name, "testCase")
                 ),
                 "guard": guard,
+                "max_rounds": execute.max_rounds.map(|rounds| format!("{rounds}L")),
                 "selection": selection,
             })
         })

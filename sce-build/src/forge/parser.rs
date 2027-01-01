@@ -3873,6 +3873,30 @@ fn parse_test_suite(
                 },
             )?),
         };
+        // docs/adr/0242, D7: the most rounds one instant takes, at least one,
+        // since an instant at which anything happens takes a round.
+        let max_rounds = match node.attribute("max-rounds") {
+            None => None,
+            Some(written) => Some(
+                written
+                    .trim()
+                    .parse::<u32>()
+                    .ok()
+                    .filter(|rounds| *rounds > 0)
+                    .ok_or_else(|| {
+                        located(
+                            &node,
+                            doc,
+                            ValidationError::AttributeRuleViolated {
+                                element: element.to_string(),
+                                attr: "max-rounds".to_string(),
+                                value: written.to_string(),
+                                rule: "a whole number of rounds from 1 to 4294967295".to_string(),
+                            },
+                        )
+                    })?,
+            ),
+        };
         let requires = match node.attribute(crate::product_line::CONDITION_ATTRIBUTE) {
             None => None,
             Some(condition) => {
@@ -3903,6 +3927,7 @@ fn parse_test_suite(
         executes.push(TestExecute {
             test_case,
             guard_us,
+            max_rounds,
             requires,
             source_line: Some(row_of(&node)),
             source_col: Some(col_of(&node)),

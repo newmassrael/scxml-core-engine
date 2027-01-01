@@ -480,6 +480,14 @@ public:
         std::exchange(entities_, {}).clear();
     }
 
+    /// Has the run ended with `error` by the round past the most @p maxRounds
+    /// states one instant takes (docs/adr/0242, D7); std::nullopt bounds none.
+    /// Returns this run.
+    TestCaseRun &withMaxRounds(std::optional<std::uint32_t> maxRounds) {
+        maxRounds_ = maxRounds;
+        return *this;
+    }
+
     TestCaseRun(const TestCaseRun &) = delete;
     TestCaseRun &operator=(const TestCaseRun &) = delete;
 
@@ -789,6 +797,9 @@ private:
     /// The failure of a send cuts nothing short: each component completes the
     /// macrostep it is owed.
     void round(const Stop &stop) {
+        if (!countRound()) {
+            return;
+        }
         // Step 2, the update: inputs and timer expiries due at NOW.
         auto due = answerOf([this] { return adapter_.takeInputsDue(now_); }, stop);
         if (!due) {
@@ -852,6 +863,27 @@ private:
             return;
         }
         advance(stop);
+    }
+
+    /// Counts the round about to begin at NOW. False where it is one past the
+    /// most the test case allows an instant, which ends the run with `error`
+    /// before anything of the round is delivered (docs/adr/0242, D7).
+    bool countRound() {
+        if (!maxRounds_) {
+            return true;
+        }
+        if (roundsAt_ != now_) {
+            roundsAt_ = now_;
+            rounds_ = 0;
+        }
+        if (rounds_ == *maxRounds_) {
+            failBy(ErrorCause::DynamicError, MTC_NAME,
+                   "the instant took more than the " + std::to_string(*maxRounds_) +
+                       " rounds the test case allows one");
+            return false;
+        }
+        ++rounds_;
+        return true;
     }
 
     /// The instant of the next timer expiry or of the guard, whichever is first;
@@ -1170,6 +1202,10 @@ private:
     MachineFactory factory_;
     SystemAdapter &adapter_;
     std::optional<Duration> guard_;
+    std::optional<std::uint32_t> maxRounds_;
+    /// The rounds begun at roundsAt_, counted where there is a bound.
+    std::uint32_t rounds_ = 0;
+    Instant roundsAt_ = 0;
     ModuleParameters moduleParameters_;
 
     Instant now_ = 0;

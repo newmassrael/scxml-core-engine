@@ -13377,7 +13377,8 @@ pub struct TestModuleParameter {
     pub source_col: Option<u32>,
 }
 
-/// One `<sce:execute test-case guard requires>` of a [`TestSuiteModel`].
+/// One `<sce:execute test-case guard max-rounds requires>` of a
+/// [`TestSuiteModel`].
 #[derive(Debug, Clone, Serialize)]
 #[cfg_attr(test, derive(schemars::JsonSchema))]
 pub struct TestExecute {
@@ -13386,6 +13387,10 @@ pub struct TestExecute {
     /// The guard: the test case's time limit, in microseconds.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub guard_us: Option<u64>,
+    /// The most rounds one instant of the test case takes, if it states a
+    /// bound (docs/adr/0242, D7).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_rounds: Option<u32>,
     /// The selection: a feature condition over the suite's feature model,
     /// as written (ADR 0057 §3).
     #[serde(default, skip_serializing_if = "Option::is_none")]

@@ -21,6 +21,7 @@
 
 #include <algorithm>
 #include <cstddef>
+#include <cstdint>
 #include <functional>
 #include <memory>
 #include <optional>
@@ -138,6 +139,9 @@ struct Execute {
     std::optional<Duration> guard;
     /// The selection, or none for a test case every world runs.
     Selection selection = nullptr;
+    /// The most rounds one instant of the test case takes, if it states a
+    /// bound (docs/adr/0242, D7).
+    std::optional<std::uint32_t> maxRounds = std::nullopt;
 
     /// Whether @p world selects the test case (P11).
     bool isSelected(const Features &world) const {
@@ -423,6 +427,7 @@ inline std::vector<CaseResult> runSelected(const Suite &suite, const Features &w
         }
         TestCaseRun run(testCase.configuration, testCase.machines, *std::get<std::unique_ptr<SystemAdapter>>(adapted),
                         execute.guard, parameters);
+        run.withMaxRounds(execute.maxRounds);
         results.push_back(CaseResult{testCase.name, run.runUnlessStopped(bed.stop)});
     }
     return results;

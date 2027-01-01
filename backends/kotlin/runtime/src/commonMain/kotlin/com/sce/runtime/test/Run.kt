@@ -255,6 +255,34 @@ internal class RunState(
     val moduleParameters: ModuleParameters,
 ) {
     var now: Instant = 0
+
+    /**
+     * The most rounds one instant takes, if the test case states a bound (docs/adr/0242, D7);
+     * [rounds] are those begun at [roundsAt].
+     */
+    var maxRounds: Long? = null
+    private var rounds: Long = 0
+    private var roundsAt: Instant = 0
+
+    /**
+     * Counts the round about to begin at [now]. False where it is one past the most the test case
+     * allows an instant, which ends the run with `error` before anything of the round is delivered
+     * (docs/adr/0242, D7).
+     */
+    fun countRound(): Boolean {
+        val max = maxRounds ?: return true
+        if (roundsAt != now) {
+            roundsAt = now
+            rounds = 0
+        }
+        if (rounds == max) {
+            fail(MTC_NAME, "the instant took more than the $max rounds the test case allows one")
+            return false
+        }
+        rounds += 1
+        return true
+    }
+
     private var created: Long = 0
 
     /** The entities, by name; a name's order here is not the creation order, [order] is. */
@@ -617,6 +645,9 @@ private fun createEntity(run: RunState, name: String, componentType: String) {
 
 /** One round (§3.2, §12.4). */
 private fun round(run: RunState) {
+    if (!run.access(MTC_NAME) { it.countRound() }) {
+        return
+    }
     val waiting = run.access(MTC_NAME) { it.updateAndSnapshot() }
     // Steps 4 and 5: one component at a time, in creation order, each selects
     // on its own snapshot and runs the macrostep of the branch it took. A
@@ -885,6 +916,15 @@ class TestCaseRun(
     // The Rust run is consumed by its `run`; a Kotlin object cannot be, so a
     // second run of it, whose adapter has already been read, is refused.
     private var started = false
+
+    /**
+     * Has the run ended with `error` by the round past the most [maxRounds] states one instant takes
+     * (docs/adr/0242, D7); null bounds none. Returns this run.
+     */
+    fun withMaxRounds(maxRounds: Long?): TestCaseRun {
+        state.maxRounds = maxRounds
+        return this
+    }
 
     /**
      * Runs the test case to its end and returns its verdict and logs.

@@ -502,6 +502,7 @@ pub(super) fn render_test_suite_rust(
             serde_json::json!({
                 "test_case": format!("super::{}::test_case()", execute.test_case.namespace),
                 "guard": guard,
+                "max_rounds": execute.max_rounds.map_or_else(|| "None".to_string(), |rounds| format!("Some({rounds})")),
                 "selection": selection,
             })
         })

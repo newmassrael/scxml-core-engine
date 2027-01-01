@@ -77,6 +77,9 @@ type Execute struct {
 	TestCase TestCase
 	// Guard is the test case's time limit, or NoGuard.
 	Guard Guard
+	// MaxRounds is the most rounds one instant of the test case takes, zero
+	// for no bound (docs/adr/0242, D7).
+	MaxRounds uint32
 	// Selection is the selection, or nil for a test case every world runs.
 	Selection Selection
 }
@@ -235,7 +238,8 @@ func runSelected(
 			results = append(results, refused(testCase.Name, why))
 			continue
 		}
-		run := NewTestCaseRun(testCase.Configuration, testCase.Machines, adapter, execute.Guard, parameters)
+		run := NewTestCaseRun(testCase.Configuration, testCase.Machines, adapter, execute.Guard, parameters).
+			WithMaxRounds(execute.MaxRounds)
 		results = append(results, CaseResult{TestCase: testCase.Name, Result: run.Run()})
 	}
 	return results, nil

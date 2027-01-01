@@ -403,6 +403,7 @@ fn a_trace_of_every_form_replays_to_the_values_it_holds() {
         executes: vec![Execute {
             test_case: replays_every_form::test_case(),
             guard: None,
+            max_rounds: None,
             selection: None,
         }],
     };

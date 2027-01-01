@@ -457,6 +457,7 @@ pub(super) fn render_test_suite_cpp(
         executes.push(serde_json::json!({
             "test_case": format!("::{}::testCase()", case.namespace),
             "guard": guard,
+            "max_rounds": execute.max_rounds,
             "selection": selection,
         }));
     }

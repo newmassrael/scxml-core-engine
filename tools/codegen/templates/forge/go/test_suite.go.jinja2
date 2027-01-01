@@ -49,6 +49,9 @@ func Suite() {{ runtime }}.Suite {
 				TestCase:  {{ execute.test_case }},
 				Guard:     {{ execute.guard }},
 				Selection: {{ execute.selection }},
+{% if execute.max_rounds is not none %}
+				MaxRounds: {{ execute.max_rounds }},
+{% endif %}
 			},
 {% endfor %}
 		},

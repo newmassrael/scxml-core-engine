@@ -944,6 +944,7 @@ mod test_suite_run {
         Execute {
             test_case,
             guard,
+            max_rounds: None,
             selection: None,
         }
     }
@@ -1815,6 +1816,7 @@ mod the_test_log {
             executes: vec![Execute {
                 test_case,
                 guard: None,
+                max_rounds: None,
                 selection: None,
             }],
         }
@@ -2949,4 +2951,83 @@ mod the_test_system {
         .expect("no call of the adapter fails");
         assert_eq!(*calls.lock().unwrap(), ["start", "close"]);
     }
+}
+
+/// An MTC that restarts a zero-duration timer `restarts` times and then passes:
+/// it takes one round to start and one for each restart, all at the instant 0.
+fn restarts_at_once(restarts: usize) -> (Configuration, Machines) {
+    let configuration = Configuration {
+        timers_of_type: by_type(&[("Tester", "reply")]),
+        ..lone("Tester")
+    };
+    let left = Arc::new(Mutex::new(restarts));
+    let machines = Machines::default().with(
+        "Tester",
+        (
+            step(|context, _| context.start_timer("reply", 0)),
+            step(move |context, this| {
+                if !context.timed_out("reply") {
+                    return;
+                }
+                context.timeout("reply");
+                let mut left = left.lock().unwrap();
+                if *left == 0 {
+                    context.setverdict(Verdict::Pass, "");
+                    this.end();
+                } else {
+                    *left -= 1;
+                    context.start_timer("reply", 0);
+                }
+            }),
+        ),
+    );
+    (configuration, machines)
+}
+
+fn run_with_max_rounds(
+    (configuration, machines): (Configuration, Machines),
+    max_rounds: u32,
+) -> TestCaseResult {
+    prepared(
+        configuration,
+        &machines,
+        TraceAdapter::default(),
+        None,
+        ModuleParameters::default(),
+    )
+    .with_max_rounds(Some(max_rounds))
+    .run()
+    .expect("no call of the adapter fails")
+}
+
+// docs/adr/0242, D7: the instant takes the rounds the test case allows, and
+// the round past them is a dynamic error at that NOW, with nothing of it
+// delivered.
+#[test]
+fn an_instant_takes_at_most_the_rounds_the_test_case_allows() {
+    let within = run_with_max_rounds(restarts_at_once(2), 3);
+    assert_eq!(within.verdict, Verdict::Pass, "{:?}", within.log);
+
+    let past = run_with_max_rounds(restarts_at_once(3), 3);
+    assert_eq!(past.verdict, Verdict::Error, "{:?}", past.log);
+    assert_eq!(past.ended_at, 0);
+    assert!(logged(&past, MTC_NAME, LogKind::Error), "{:?}", past.log);
+}
+
+// The count is of one instant: a test case that takes a round or two at each
+// of many instants is not past a bound of two.
+#[test]
+fn the_rounds_of_one_instant_are_not_those_of_another() {
+    let (configuration, machines) = asks_the_sut();
+    let result = prepared(
+        configuration,
+        &machines,
+        TraceAdapter::replaying(vec![input(500_000, "sut", "pong")]),
+        None,
+        ModuleParameters::default(),
+    )
+    .with_max_rounds(Some(2))
+    .run()
+    .expect("no call of the adapter fails");
+    assert_eq!(result.verdict, Verdict::Pass, "{:?}", result.log);
 }

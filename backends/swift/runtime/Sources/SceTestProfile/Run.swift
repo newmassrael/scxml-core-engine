@@ -302,6 +302,11 @@ final class RunState {
     let moduleParameters: ModuleParameters
 
     var now: TestInstant = 0
+    /// The most rounds one instant takes, if the test case states a bound (docs/adr/0242, D7);
+    /// `rounds` are those begun at `roundsAt`.
+    var maxRounds: UInt32?
+    private var rounds: UInt32 = 0
+    private var roundsAt: TestInstant = 0
     private var created: Int64 = 0
 
     /// The entities, by name; a name's place here is not the creation order, `order` is.
@@ -327,6 +332,25 @@ final class RunState {
         self.adapter = adapter
         self.guardAt = guardAt
         self.moduleParameters = moduleParameters
+    }
+
+    /// Counts the round about to begin at `now`. False where it is one past the most the test case
+    /// allows an instant, which ends the run with `error` before anything of the round is delivered
+    /// (docs/adr/0242, D7).
+    func countRound() -> Bool {
+        guard let max = maxRounds else {
+            return true
+        }
+        if roundsAt != now {
+            roundsAt = now
+            rounds = 0
+        }
+        if rounds == max {
+            fail(mtcName, "the instant took more than the \(max) rounds the test case allows one")
+            return false
+        }
+        rounds += 1
+        return true
     }
 
     /// `step` on the state, for `component`, with the state held for its length; a call that finds it
@@ -653,6 +677,9 @@ private func createEntity(_ run: RunState, _ name: String, _ componentType: Stri
 
 /// One round (§3.2, §12.4).
 private func runRound(_ run: RunState) {
+    if !run.access(mtcName, { $0.countRound() }) {
+        return
+    }
     let waiting = run.access(mtcName) { $0.updateAndSnapshot() }
     // Steps 4 and 5: one component at a time, in creation order, each selects on its own snapshot and
     // runs the macrostep of the branch it took. A component removed or terminated earlier in the round
@@ -912,6 +939,13 @@ public struct TestCaseRun: ~Copyable {
         state = RunState(
             configuration: configuration, factory: factory, adapter: adapter, guardAt: guardAt,
             moduleParameters: moduleParameters)
+    }
+
+    /// Has the run ended with `error` by the round past the most `maxRounds` states one instant takes
+    /// (docs/adr/0242, D7); nil bounds none. Answers this run.
+    public consuming func withMaxRounds(_ maxRounds: UInt32?) -> TestCaseRun {
+        state.maxRounds = maxRounds
+        return self
     }
 
     /// Runs the test case to its end and answers its verdict and logs.

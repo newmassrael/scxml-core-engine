@@ -102,6 +102,9 @@ class Execute:
     guard: Optional[Duration] = None
     #: The selection, or ``None`` for a test case every world runs.
     selection: Optional[Selection] = None
+    #: The most rounds one instant of the test case takes, or ``None`` for no
+    #: bound (docs/adr/0242, D7).
+    max_rounds: Optional[int] = None
 
 
 @dataclass
@@ -274,6 +277,8 @@ def _run_selected(
         if isinstance(adapter, _NoAdapter):
             results.append(_refused(test_case.name, adapter.why))
             continue
-        run = TestCaseRun(test_case.configuration, test_case.machines, adapter, execute.guard, parameters)
+        run = TestCaseRun(
+            test_case.configuration, test_case.machines, adapter, execute.guard, parameters
+        ).with_max_rounds(execute.max_rounds)
         results.append(CaseResult(test_case=test_case.name, result=run.run()))
     return results
