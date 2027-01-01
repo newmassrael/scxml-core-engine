@@ -218,6 +218,7 @@ mod tests {
             exchanges: None,
             credentials,
             audit: &[],
+            blob_bytes: None,
             keys: false,
             seams: &[],
             seam_threads: None,

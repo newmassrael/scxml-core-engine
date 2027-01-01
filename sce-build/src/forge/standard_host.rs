@@ -175,7 +175,10 @@ pub const HTTP_EXCHANGE_REFERENCE_HOSTS: &[HostLane] = &[HostLane::Generated(Lan
 /// The type of that exchange.
 pub const HTTP_EXCHANGE: &str = "sce-host-http-exchange";
 
-/// The field of its request that has the body of the response streamed into a
+/// The type that keeps bytes a machine made as a blob (docs/adr/0150, D2).
+pub const BLOB_PUT: &str = "sce-host-blob-put";
+
+/// The field of an exchange's request that has the body of the response streamed into a
 /// blob (docs/adr/0150, D3).
 pub const RESPONSE_TO_BLOB: &str = "response_to_blob";
 
@@ -420,7 +423,7 @@ pub const TYPES: &[StandardHostType] = &[
         by_key_ring: true,
     },
     StandardHostType {
-        invoke_type: "sce-host-blob-put",
+        invoke_type: BLOB_PUT,
         request: Some("blob_put_request"),
         result: "blob_put_result",
         served_by: crate::forge::blob_ref::BLOB_LANES,

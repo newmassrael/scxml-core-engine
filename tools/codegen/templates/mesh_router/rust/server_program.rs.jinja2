@@ -160,6 +160,7 @@ pub static DECLARED: Declaration = Declaration {
         },
 {%- endfor %}
     ],
+    blob_bytes: {{ number(blob_bytes) }},
     keys: {{ keys }},
     seams: &[{% for seam in seams %}"{{ seam.name | escape_rust }}"{% if not loop.last %}, {% endif %}{% endfor %}],
     seam_threads: {{ number(seam_threads) }},

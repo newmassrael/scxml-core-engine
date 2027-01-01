@@ -72,6 +72,19 @@ pub fn kept_in_tree(model: &SCXMLModel) -> bool {
     !own(model).is_empty() || starts_one(model)
 }
 
+/// The type of the first host operation `model` starts that may make a blob for its
+/// session: a put, or an exchange that may stream its answer into one. What the
+/// machines `model` carries start is their own documents'.
+pub fn makes_one(model: &SCXMLModel) -> Option<&'static str> {
+    host_invokes(model).find_map(|info| match info.invoke_type.as_str() {
+        standard_host::BLOB_PUT => Some(standard_host::BLOB_PUT),
+        standard_host::HTTP_EXCHANGE => {
+            answers_with_blobs(info).then_some(standard_host::HTTP_EXCHANGE)
+        }
+        _ => None,
+    })
+}
+
 fn starts_one(model: &SCXMLModel) -> bool {
     starts_child(model, &|common| common.child_keeps_blobs, &|candidate| {
         candidate.child_keeps_blobs

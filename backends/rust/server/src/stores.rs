@@ -7,12 +7,13 @@
 use std::path::Path;
 use std::sync::Arc;
 
-use sce_rust_crypto::blobs::HandleKey;
+use sce_rust_crypto::blobs::{Blobs, HandleKey, Leases};
 use sce_rust_crypto::keyring::Keyring;
 use sce_rust_crypto::random::SystemRandom;
 use sce_rust_crypto::sealed::{Sealed, SealingKeys};
 use sce_rust_crypto::wrap::KeyEncryptionKey;
 use sce_rust_crypto::Zeroizing;
+use sce_rust_host_features::HostBlobs;
 use sce_rust_mesh::https::principal::AddressKey;
 use sce_rust_mesh::pool::PoolStores;
 use sce_rust_mesh::queues::Queues;
@@ -29,9 +30,16 @@ use crate::exit::{self, Refusal};
 use crate::failpoints::{Failpoints, Watched};
 
 /// What a machine's host and the server's doors keep in the store, over one machine's handle: the
-/// journal among it, whose entries the host reads for a document that asks for them.
+/// journal among it, whose entries the host reads for a document that asks for them, and the blobs
+/// its operations make and read.
 pub(crate) trait MachineStore:
-    JournalStore + KvStore + AuditStore + CredentialStore + ExchangeStore + OutboundCredentialStore
+    JournalStore
+    + KvStore
+    + AuditStore
+    + CredentialStore
+    + ExchangeStore
+    + OutboundCredentialStore
+    + BlobStore
 {
 }
 
@@ -42,6 +50,7 @@ impl<S> MachineStore for S where
         + CredentialStore
         + ExchangeStore
         + OutboundCredentialStore
+        + BlobStore
 {
 }
 
@@ -192,6 +201,25 @@ impl Stores {
                 format!("the key of the handles of blobs was not read: {error}"),
             )
         })
+    }
+
+    /// The blobs the host of `machine` makes and reads for its sessions, read at `now_ms`, each by
+    /// the handle the machine's pool gives it. What an operation uploads is kept for `upload_ms`
+    /// past the last chunk of it that came, unless the operation ends before.
+    pub(crate) fn host_blobs(
+        &self,
+        machine: &str,
+        upload_ms: u64,
+        now_ms: u64,
+    ) -> Result<Arc<HostBlobs>, Refusal> {
+        let leases = Leases {
+            upload_ms,
+            // Of a client's grant, which a door gives and no host does.
+            grant_ms: 0,
+        };
+        let store: Arc<dyn BlobStore> = self.of(machine);
+        let handles = self.blob_handles(machine, now_ms)?;
+        Ok(Arc::new(Blobs::new(store, handles, leases)))
     }
 
     /// What the pool of `machine`, whose sessions hold references to blobs at `places`, keeps its

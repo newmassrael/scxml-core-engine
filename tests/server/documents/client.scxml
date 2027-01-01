@@ -9,6 +9,6 @@
 <scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
        version="1.0" initial="taking" datamodel="sce-static" name="client">
   <state id="taking">
-    <transition event="service.response opened reminded settled filed club.entered"/>
+    <transition event="service.response opened reminded settled filed developed club.entered"/>
   </state>
 </scxml>

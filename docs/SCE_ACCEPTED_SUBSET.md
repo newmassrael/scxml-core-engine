@@ -2674,7 +2674,8 @@ one server), `lease: { ttl_ms, renew_every_ms }`, `store` (`clear` or
 `{ url, reaching }`), `exchanges: { idempotency_window_ms, jitter_pct }`,
 `credentials` (by name `{ kind, origins }` with what the kind asks: `user`,
 `field`, `endpoint: { url, client_id, refresh_before_s }`, `scope`, `resource`),
-`audit` (per stream `{ checkpoint_every, retain_days, personal }`), `seams`
+`audit` (per stream `{ checkpoint_every, retain_days, personal }`),
+`blob_bytes` (the most bytes the blobs of one session may have together), `seams`
 (per seam document `{ body, world }`, two paths of Rust types, and `exchanges:
 true` where the world makes outbound exchanges for calls that wait,
 docs/adr/0243, step 7) and
@@ -2701,8 +2702,8 @@ the machines and the peer tables
 are generated as they are without the key: only
 `sce-codegen orchestrate --deploy <path> --server <name>` reads it further, and
 writes the server's composition root beside its machines. That run judges the
-machines' documents too: a key of `destinations`, `exchanges`, `audit`, `seams`
-or `seam_threads` the documents ask for and the server leaves out, or that they
+machines' documents too: a key of `destinations`, `exchanges`, `audit`,
+`blob_bytes`, `seams` or `seam_threads` the documents ask for and the server leaves out, or that they
 do not ask for, is the same code, and a machine no generated server serves is
 `mesh/codegen-server-unsupported`, naming what it asks for: a backend other
 than Rust, a script engine, a value sampled or handed in by its opener, a

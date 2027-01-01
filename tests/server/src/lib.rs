@@ -133,6 +133,10 @@
 //!   parts the others leave out, a sealed store, an address of each authenticator, a signed
 //!   answer, the host operations with what they are held to; it serves, stops in order and opens
 //!   what it sealed when it is started again.
+//! * `a_servers_host_keeps_what_its_sessions_make` (docs/adr/0150, D2 to D4; docs/adr/0153): a
+//!   machine whose host puts a blob, streams it to another system and the answer into another, reads
+//!   and releases one and sends one as a part of a form; a kill between, and a session refused past
+//!   the bytes its deployment lets it have.
 //! * `the_configuration_schema_and_its_reader_agree` (docs/adr/0238, D1): the JSON Schema written
 //!   beside a program and the reader the program reads its configuration with judge the same
 //!   configurations alike.
@@ -157,6 +161,8 @@
 //! * [`journal`]: the view that follows the ledger's journal, and what reads both back.
 //! * [`pulling`]: the machine that pulls a scripted source into an observed stream, the source,
 //!   which is the body and the world of its seam, and what reads the stream and the cursors back.
+//! * [`incoming`]: a server of another system in the scenario's process, which takes what a server
+//!   under test sends out.
 //! * [`outside`]: the other system a deployment is kept in step with, the body and the world of the
 //!   seam that reaches it, and what reads the server's sealed store back.
 //! * [`directory`]: the facts an endpoint for provisioning says of accounts and groups, and a
@@ -182,6 +188,7 @@ pub mod clock;
 pub mod desk;
 pub mod directory;
 pub mod draw;
+pub mod incoming;
 pub mod joined;
 pub mod journal;
 pub mod ledger;

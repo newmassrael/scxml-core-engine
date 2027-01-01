@@ -20,13 +20,8 @@
 //!   tracker's changes, the answers said back, the requests still kept, and the read model.
 
 use std::collections::BTreeMap;
-use std::io::{self, BufRead, BufReader, Write};
-use std::net::{TcpListener, TcpStream};
 use std::path::Path;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
-use std::thread::{self, JoinHandle};
-use std::time::{Duration, Instant};
 
 use sce_forge_runtime::portable::{Inline, SceBytes, SceString};
 use sce_rust_crypto::sealed::Sealed;
@@ -39,6 +34,7 @@ use sce_rust_session_store::{ExchangeStore, JournalStore, KeptIdentity, SqliteSt
 
 use crate::clock::wall_ms;
 use crate::draw::Draw;
+use crate::incoming::{Answer, Incoming, Request};
 use crate::sealed::SealedFile;
 use crate::servers::outside::program::answered::Answered;
 use crate::servers::outside::program::create_answer::CreateAnswerPayload;
@@ -391,13 +387,6 @@ const OF_ITS_PEOPLE: usize = 4;
 /// How many changes a page of the tracker's log holds at most.
 const PAGE: usize = 4;
 
-/// How long the tracker waits for its address, which the deployment fixes: another run of a
-/// scenario on the machine holds it for as long as it runs.
-const ADDRESS_PATIENCE: Duration = Duration::from_secs(900);
-
-/// How long the tracker waits for the rest of a request.
-const REQUEST_PATIENCE: Duration = Duration::from_secs(30);
-
 /// The tracker's books.
 struct Books {
     draw: Draw,
@@ -501,28 +490,28 @@ impl Books {
             return (400, "{}".to_string());
         };
         if let Some((body, answer)) = self.done.get(&key) {
-            if *body == request.body {
+            if body == request.text() {
                 self.tally.repeats += 1;
                 return (200, answer.clone());
             }
             self.wrongs.push(format!(
                 "one key asks with {body} and with {}",
-                request.body
+                request.text()
             ));
             return (422, "{}".to_string());
         }
-        let said = json::parse(&request.body).unwrap_or(Value::Null);
+        let said = json::parse(request.text()).unwrap_or(Value::Null);
         let (Some(Value::Text(order)), Some(Value::Text(title))) =
             (said.member("order"), said.member("title"))
         else {
             self.wrongs
-                .push(format!("an item asked for by {}", request.body));
+                .push(format!("an item asked for by {}", request.text()));
             return (400, "{}".to_string());
         };
         let item = self.add(order.clone(), title.clone());
         let answer = format!(r#"{{"item": {}}}"#, json::quote(&item));
         self.done
-            .insert(key, (request.body.clone(), answer.clone()));
+            .insert(key, (request.text().to_string(), answer.clone()));
         (201, answer)
     }
 
@@ -609,49 +598,28 @@ fn written(change: &Change) -> String {
 /// A tracker that serves HTTP in the scenario's process. See the module documentation.
 pub struct TrackerServer {
     books: Arc<Mutex<Books>>,
-    closing: Arc<AtomicBool>,
-    serving: Option<JoinHandle<()>>,
+    _serving: Incoming,
 }
 
 impl TrackerServer {
     /// A tracker that takes the requests that present `token` and draws what it does from `seed`,
     /// once its address is free.
     pub fn open(seed: u64, token: &str) -> TrackerServer {
-        let deadline = Instant::now() + ADDRESS_PATIENCE;
-        let listener = loop {
-            match TcpListener::bind(ADDRESS) {
-                Ok(listener) => break listener,
-                Err(error)
-                    if error.kind() == io::ErrorKind::AddrInUse && Instant::now() < deadline =>
-                {
-                    thread::sleep(Duration::from_millis(200));
-                }
-                Err(error) => panic!("the tracker's address {ADDRESS} was not taken: {error}"),
-            }
-        };
         let books = Arc::new(Mutex::new(Books::new(seed, token)));
-        let closing = Arc::new(AtomicBool::new(false));
         let serving = {
-            let (books, closing) = (Arc::clone(&books), Arc::clone(&closing));
-            thread::spawn(move || {
-                for stream in listener.incoming() {
-                    if closing.load(Ordering::SeqCst) {
-                        return;
-                    }
-                    let Ok(stream) = stream else { continue };
-                    let books = Arc::clone(&books);
-                    // A client that was killed leaves its request half written, or its answer
-                    // unread: neither is the tracker's to report.
-                    thread::spawn(move || {
-                        let _ = serve(&stream, &books);
-                    });
-                }
+            let books = Arc::clone(&books);
+            Incoming::open(ADDRESS, move |request| {
+                let (status, body) = lock(&books).take(request)?;
+                Some(Answer {
+                    status,
+                    content_type: "application/json",
+                    body: body.into_bytes(),
+                })
             })
         };
         TrackerServer {
             books,
-            closing,
-            serving: Some(serving),
+            _serving: serving,
         }
     }
 
@@ -692,105 +660,10 @@ impl TrackerServer {
     }
 }
 
-impl Drop for TrackerServer {
-    fn drop(&mut self) {
-        self.closing.store(true, Ordering::SeqCst);
-        // The one that waits for a connection is given one.
-        let _ = TcpStream::connect(ADDRESS);
-        if let Some(serving) = self.serving.take() {
-            let _ = serving.join();
-        }
-    }
-}
-
 /// No holder of the lock leaves the books half written but one that panicked, whose panic the
 /// scenario sees by what the books then lack.
 fn lock(books: &Mutex<Books>) -> MutexGuard<'_, Books> {
     books.lock().unwrap_or_else(PoisonError::into_inner)
-}
-
-/// Take one request from `stream` and answer it, or close the connection in its place.
-fn serve(stream: &TcpStream, books: &Mutex<Books>) -> io::Result<()> {
-    stream.set_read_timeout(Some(REQUEST_PATIENCE))?;
-    let request = Request::read(&mut BufReader::new(stream))?;
-    let Some((status, body)) = lock(books).take(&request) else {
-        return Ok(());
-    };
-    let mut stream = stream;
-    write!(
-        stream,
-        "HTTP/1.1 {status} Answered\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\
-         Connection: close\r\n\r\n{body}",
-        body.len()
-    )?;
-    stream.flush()
-}
-
-/// A request as the tracker reads it: its headers by their names in lower case.
-struct Request {
-    method: String,
-    path: String,
-    asked: String,
-    headers: BTreeMap<String, String>,
-    body: String,
-}
-
-impl Request {
-    /// The request `from` begins with (RFC 9112), its body of the length it states.
-    fn read(from: &mut impl BufRead) -> io::Result<Request> {
-        let mut line = String::new();
-        from.read_line(&mut line)?;
-        let mut words = line.split_ascii_whitespace();
-        let (Some(method), Some(target)) = (words.next(), words.next()) else {
-            return Err(io::ErrorKind::InvalidData.into());
-        };
-        let (path, asked) = target.split_once('?').unwrap_or((target, ""));
-        let (method, path, asked) = (method.to_string(), path.to_string(), asked.to_string());
-        let mut headers = BTreeMap::new();
-        loop {
-            let mut line = String::new();
-            if from.read_line(&mut line)? == 0 {
-                return Err(io::ErrorKind::UnexpectedEof.into());
-            }
-            let line = line.trim_end();
-            if line.is_empty() {
-                break;
-            }
-            if let Some((name, value)) = line.split_once(':') {
-                headers.insert(name.to_ascii_lowercase(), value.trim().to_string());
-            }
-        }
-        let length = headers
-            .get("content-length")
-            .map_or(Ok(0), |digits| digits.parse())
-            .map_err(|_| io::ErrorKind::InvalidData)?;
-        let mut body = vec![0; length];
-        from.read_exact(&mut body)?;
-        Ok(Request {
-            method,
-            path,
-            asked,
-            headers,
-            body: String::from_utf8(body).map_err(|_| io::ErrorKind::InvalidData)?,
-        })
-    }
-
-    fn header(&self, name: &str) -> Option<&str> {
-        self.headers.get(name).map(String::as_str)
-    }
-
-    /// The value the query gives `name`.
-    fn query(&self, name: &str) -> Option<&str> {
-        self.asked
-            .split('&')
-            .filter_map(|pair| pair.split_once('='))
-            .find(|(named, _)| *named == name)
-            .map(|(_, value)| value)
-    }
-
-    fn line(&self) -> String {
-        format!("{} {}?{}", self.method, self.path, self.asked)
-    }
 }
 
 /// The schemas of the entries read back, and the description of each one's record

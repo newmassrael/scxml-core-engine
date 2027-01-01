@@ -22,6 +22,7 @@
 //!         exchanges: { idempotency_window_ms: 86400000, jitter_pct: 20 }
 //!         credentials: { api: { kind: bearer, origins: ["https://api.example"] } }
 //!         audit: { access: { checkpoint_every: 100, retain_days: 365, personal: pseudonymised } }
+//!         blob_bytes: 67108864                        # an operation of a machine makes blobs
 //!         seams: { tracker: { body: "my_parts::Pull", world: "my_parts::Source" } }
 //!         seam_threads: 4                             # a call of a seam waits
 //! ```
@@ -101,6 +102,11 @@ pub struct ServerProgramConfig {
     /// The streams of the audit log (docs/adr/0109, D14). Written exactly when a machine appends.
     #[serde(default)]
     pub audit: Option<BTreeMap<String, AuditStreamConfig>>,
+    /// The most bytes the blobs of one session may have together (docs/adr/0150, D2), each counted
+    /// once: an operation of the host that would pass it makes none. Written exactly when a machine
+    /// starts one that makes blobs.
+    #[serde(default)]
+    pub blob_bytes: Option<u64>,
     /// The body and the world of each seam the machines import, by the name of the seam's
     /// document.
     #[serde(default)]
@@ -892,7 +898,7 @@ fn validate_numbers(at: &Place<'_>, server: &ServerProgramConfig) -> Result<(), 
     let window = server
         .exchanges
         .map(|exchanges| exchanges.idempotency_window_ms);
-    let bounded: [(&[&str], Option<u64>, u64); 6] = [
+    let bounded: [(&[&str], Option<u64>, u64); 7] = [
         (&["lease", "ttl_ms"], Some(lease.ttl_ms), MAX_MESH_MILLIS),
         (
             &["lease", "renew_every_ms"],
@@ -911,6 +917,7 @@ fn validate_numbers(at: &Place<'_>, server: &ServerProgramConfig) -> Result<(), 
             window,
             MAX_MESH_MILLIS,
         ),
+        (&["blob_bytes"], server.blob_bytes, i64::MAX as u64),
     ];
     for (keys, number, most) in bounded {
         if let Some(number) = number.filter(|number| !(1..=most).contains(number)) {
@@ -1247,6 +1254,9 @@ pub struct MachinePart {
     /// Whether its state, or that of a child it starts, may hold a reference to a blob
     /// (docs/adr/0153).
     pub blobs: bool,
+    /// The type of an operation it starts, or a machine it carries does, that may make a blob for
+    /// its session (docs/adr/0150, D2 and D3).
+    pub makes_blobs: Option<&'static str>,
     /// Whether its deployment supplies it values.
     pub configured: bool,
     /// Those of the values its document settles, each by the name the store holds it under and the
@@ -1360,6 +1370,9 @@ impl MachinePart {
             seams: crate::forge::seam_call::rust_host_seams(model),
             waits: crate::forge::seam_call::makes_waiting_calls(model),
             blobs: crate::forge::static_lowering::blob_places::kept_in_tree(model),
+            makes_blobs: carried
+                .iter()
+                .find_map(|held| crate::forge::static_lowering::blob_places::makes_one(held)),
             configured: model
                 .variables
                 .iter()
@@ -1681,6 +1694,13 @@ impl<'a> Declared<'a> {
             .iter()
             .find(|(_, given)| given.exchanges)
             .map(|(seam, _)| format!("`seams.{seam}` makes exchanges"));
+        let making = parts.iter().find_map(|part| {
+            let operation = part.makes_blobs?;
+            Some(format!(
+                "'{}' starts `{operation}`, which may make a blob its session keeps",
+                part.machine
+            ))
+        });
         let audited = crate::forge::audit_entry::AUDIT_APPEND;
         for (key, written, needed, idle) in [
             (
@@ -1702,6 +1722,14 @@ impl<'a> Declared<'a> {
                 self.server.audit.is_some(),
                 started(&[audited]),
                 "no machine of the server appends to an audit log",
+            ),
+            (
+                "blob_bytes",
+                self.server.blob_bytes.is_some(),
+                making,
+                "no machine of the server starts an operation that makes a blob: a \
+                 `sce-host-blob-put`, or a `sce-host-http-exchange` whose `response_to_blob` is \
+                 not the word `false`",
             ),
             (
                 "seam_threads",
@@ -1996,6 +2024,7 @@ impl<'a> Declared<'a> {
                 })),
                 credentials => credentials,
                 audit => audit,
+                blob_bytes => self.server.blob_bytes,
                 seams => seams,
                 seam_threads => self.server.seam_threads,
                 machines => machines,
@@ -2544,6 +2573,7 @@ topology:
                 None,
                 "it is 0",
             ),
+            (with("blob_bytes: 0"), "blob_bytes", None, "it holds 1 to"),
             (
                 with(r#"seams: { tracker: { body: "a b", world: "parts::Source" } }"#),
                 "seams.tracker.body",
@@ -3019,6 +3049,7 @@ topology:
             seams: Vec::new(),
             waits: false,
             blobs: false,
+            makes_blobs: None,
             configured: false,
             settled: Vec::new(),
         }
@@ -3068,6 +3099,14 @@ topology:
                 "audit",
                 "audit: { access: { checkpoint_every: 0, retain_days: 1, personal: clear } }",
                 part("stock", &[crate::forge::audit_entry::AUDIT_APPEND]),
+            ),
+            (
+                "blob_bytes",
+                "blob_bytes: 4096",
+                MachinePart {
+                    makes_blobs: Some(standard_host::BLOB_PUT),
+                    ..part("stock", &[standard_host::BLOB_PUT])
+                },
             ),
             (
                 "seam_threads",

@@ -1,0 +1,203 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  A darkroom whose host keeps what its sessions make as blobs (docs/adr/0150, D2
+  to D4; docs/adr/0153). It does one thing a request asks at a time and tells the
+  client what became of it:
+
+  - `keep` keeps the bytes it is sent as the negative;
+  - `print` posts the negative to the laboratory of the deployment, and keeps
+    what it answers as the print, however many bytes that has;
+  - `show` reads a range of the print;
+  - `mail` posts the print as a part of a form;
+  - `drop` lets the print go.
+
+  A session holds the blobs its two references name, and its deployment says how
+  many bytes those may have together (`blob_bytes`).
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" initial="open" datamodel="sce-static" name="darkroom">
+  <sce:import kind="event-schema" src="sce:std/host/blob_ref.scxml" as="Photo"/>
+  <sce:import kind="event-schema" src="darkroom_develop.scxml" as="Develop"/>
+  <sce:import kind="event-schema" src="darkroom_taken.scxml" as="Taken"/>
+  <sce:import kind="event-schema" src="darkroom_developed.scxml" as="Developed"/>
+  <sce:import kind="event-schema" src="darkroom_mailing.scxml" as="Mailing"/>
+  <sce:import kind="event-schema" src="sce:std/host/blob_put_request.scxml" as="BlobPutRequest"/>
+  <sce:import kind="event-schema" src="sce:std/host/blob_put_result.scxml" as="BlobPutResult"/>
+  <sce:import kind="event-schema" src="sce:std/host/blob_read_request.scxml" as="BlobReadRequest"/>
+  <sce:import kind="event-schema" src="sce:std/host/blob_read_result.scxml" as="BlobReadResult"/>
+  <sce:import kind="event-schema" src="sce:std/host/blob_release_request.scxml" as="BlobReleaseRequest"/>
+  <sce:import kind="event-schema" src="sce:std/host/blob_release_result.scxml" as="BlobReleaseResult"/>
+  <sce:import kind="event-schema" src="sce:std/host/http_exchange_request.scxml" as="HttpExchangeRequest"/>
+  <sce:import kind="event-schema" src="sce:std/host/http_exchange_result.scxml" as="HttpExchangeResult"/>
+  <datamodel>
+    <!-- Where the laboratory is. -->
+    <data id="laboratory" sce:type="string[64]" sce:from="deployment"/>
+    <data id="negative" sce:type="record:Photo" sce:max-size="blob_put=16384">
+      <sce:set name="handle" expr="''"/>
+      <sce:set name="size" expr="0"/>
+      <sce:set name="sha256" expr="''"/>
+      <sce:set name="media_type" expr="''"/>
+      <sce:set name="name" expr="''"/>
+    </data>
+    <data id="print" sce:type="record:Photo" sce:max-size="http_stream_body=67108864">
+      <sce:set name="handle" expr="''"/>
+      <sce:set name="size" expr="0"/>
+      <sce:set name="sha256" expr="''"/>
+      <sce:set name="media_type" expr="''"/>
+      <sce:set name="name" expr="''"/>
+    </data>
+    <data id="mailing" sce:type="record:Mailing">
+      <sce:set name="title" expr="'a print'"/>
+    </data>
+    <!-- The request that is being done, and what became of it. -->
+    <data id="key" sce:type="string[32]" expr="''"/>
+    <data id="act" sce:type="string[8]" expr="''"/>
+    <data id="given" sce:type="bytes[64]" expr="''"/>
+    <data id="offset" sce:type="uint64" expr="0"/>
+    <data id="outcome" sce:type="string[24]" expr="''"/>
+    <data id="size" sce:type="uint64" expr="0"/>
+    <data id="shown" sce:type="bytes[blob_read=16384]" expr="''"/>
+  </datamodel>
+
+  <state id="open">
+    <transition event="service.request.develop" target="sorting">
+      <assign location="key" expr="_event.data.key"/>
+      <assign location="act" expr="_event.data.act"/>
+      <assign location="given" expr="_event.data.bytes"/>
+      <assign location="offset" expr="_event.data.offset"/>
+      <assign location="outcome" expr="''"/>
+      <assign location="size" expr="0"/>
+      <assign location="shown" expr="''"/>
+      <send target="#client" event="service.response.develop">
+        <param name="key" expr="_event.data.key"/>
+      </send>
+    </transition>
+  </state>
+
+  <state id="sorting">
+    <transition cond="act === 'keep'" target="keeping"/>
+    <transition cond="act === 'print'" target="printing"/>
+    <transition cond="act === 'show'" target="showing"/>
+    <transition cond="act === 'mail'" target="posting">
+      <assign location="mailing.print" expr="print"/>
+    </transition>
+    <transition cond="act === 'drop'" target="dropping"/>
+    <transition target="developed">
+      <assign location="outcome" expr="'no_such_act'"/>
+    </transition>
+  </state>
+
+  <state id="keeping">
+    <invoke type="sce-host-blob-put" id="keep" sce:request="BlobPutRequest" sce:result="BlobPutResult">
+      <param name="bytes" expr="given"/>
+      <param name="media_type" expr="'text/plain'"/>
+      <param name="name" expr="'negative.txt'"/>
+    </invoke>
+    <transition event="done.invoke.keep" cond="_event.data.error === ''" target="developed">
+      <assign location="negative" expr="_event.data.blob"/>
+      <assign location="size" expr="_event.data.blob.size"/>
+    </transition>
+    <transition event="done.invoke.keep" target="developed">
+      <assign location="outcome" expr="_event.data.error"/>
+    </transition>
+    <transition event="error.execution" target="developed">
+      <assign location="outcome" expr="'refused'"/>
+    </transition>
+  </state>
+
+  <state id="printing">
+    <invoke type="sce-host-http-exchange" id="copy" sce:request="HttpExchangeRequest" sce:result="HttpExchangeResult">
+      <param name="method" expr="'POST'"/>
+      <param name="url" expr="laboratory + '/prints'"/>
+      <param name="headers" expr="''"/>
+      <param name="body" expr="''"/>
+      <param name="body_blob" expr="negative"/>
+      <param name="response_to_blob" expr="true"/>
+      <param name="retry_max" expr="0"/>
+      <param name="retry_initial_ms" expr="0"/>
+      <param name="retry_max_ms" expr="0"/>
+      <param name="retry_multiplier_milli" expr="1000"/>
+      <param name="idempotent" expr="true"/>
+      <param name="credential" expr="''"/>
+    </invoke>
+    <transition event="done.invoke.copy" cond="_event.data.error === ''" target="developed">
+      <assign location="print" expr="_event.data.body_blob"/>
+      <assign location="size" expr="_event.data.body_blob.size"/>
+    </transition>
+    <transition event="done.invoke.copy" target="developed">
+      <assign location="outcome" expr="_event.data.error"/>
+    </transition>
+    <transition event="error.execution" target="developed">
+      <assign location="outcome" expr="'refused'"/>
+    </transition>
+  </state>
+
+  <state id="showing">
+    <invoke type="sce-host-blob-read" id="show" sce:request="BlobReadRequest" sce:result="BlobReadResult">
+      <param name="blob" expr="print"/>
+      <param name="offset" expr="offset"/>
+      <param name="length" expr="32"/>
+    </invoke>
+    <transition event="done.invoke.show" cond="_event.data.error === ''" target="developed">
+      <assign location="shown" expr="_event.data.bytes"/>
+    </transition>
+    <transition event="done.invoke.show" target="developed">
+      <assign location="outcome" expr="_event.data.error"/>
+    </transition>
+    <transition event="error.execution" target="developed">
+      <assign location="outcome" expr="'refused'"/>
+    </transition>
+  </state>
+
+  <state id="posting">
+    <invoke type="sce-host-http-exchange" id="mail" sce:form="Mailing" sce:request="HttpExchangeRequest" sce:result="HttpExchangeResult">
+      <param name="method" expr="'POST'"/>
+      <param name="url" expr="laboratory + '/mail'"/>
+      <param name="headers" expr="''"/>
+      <param name="body" expr="''"/>
+      <param name="form" expr="mailing"/>
+      <param name="response_to_blob" expr="false"/>
+      <param name="retry_max" expr="0"/>
+      <param name="retry_initial_ms" expr="0"/>
+      <param name="retry_max_ms" expr="0"/>
+      <param name="retry_multiplier_milli" expr="1000"/>
+      <param name="idempotent" expr="true"/>
+      <param name="credential" expr="''"/>
+    </invoke>
+    <transition event="done.invoke.mail" cond="_event.data.error === ''" target="developed"/>
+    <transition event="done.invoke.mail" target="developed">
+      <assign location="outcome" expr="_event.data.error"/>
+    </transition>
+    <transition event="error.execution" target="developed">
+      <assign location="outcome" expr="'refused'"/>
+    </transition>
+  </state>
+
+  <state id="dropping">
+    <invoke type="sce-host-blob-release" id="drop" sce:request="BlobReleaseRequest" sce:result="BlobReleaseResult">
+      <param name="blob" expr="print"/>
+    </invoke>
+    <transition event="done.invoke.drop" cond="_event.data.error === ''" target="developed"/>
+    <transition event="done.invoke.drop" target="developed">
+      <assign location="outcome" expr="_event.data.error"/>
+    </transition>
+    <transition event="error.execution" target="developed">
+      <assign location="outcome" expr="'refused'"/>
+    </transition>
+  </state>
+
+  <state id="developed">
+    <onentry>
+      <send target="#client" event="developed">
+        <param name="key" expr="key"/>
+        <param name="act" expr="act"/>
+        <param name="outcome" expr="outcome"/>
+        <param name="size" expr="size"/>
+        <param name="bytes" expr="shown"/>
+      </send>
+    </onentry>
+    <transition target="open"/>
+  </state>
+</scxml>

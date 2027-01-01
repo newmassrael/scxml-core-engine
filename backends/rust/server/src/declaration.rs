@@ -52,6 +52,9 @@ pub struct Declaration {
     pub credentials: &'static [Credential],
     /// `audit:`: the streams of the audit log the machines append to.
     pub audit: &'static [AuditStream],
+    /// `blob_bytes`: the most bytes the blobs of one session may have together, past which an
+    /// operation of the host makes it no other; `None` when no machine starts one that makes any.
+    pub blob_bytes: Option<u64>,
     /// Whether a machine signs, verifies, seals, opens or tags under a key the configuration may
     /// name (`keys`).
     pub keys: bool,

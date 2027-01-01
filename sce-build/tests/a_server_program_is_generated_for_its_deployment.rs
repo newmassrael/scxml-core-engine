@@ -32,6 +32,8 @@ const LEDGER: &str = "tests/server/deployments/ledger/deploy.yaml";
 const JOURNAL: &str = "tests/server/deployments/journal/deploy.yaml";
 const PROVISIONING: &str = "tests/server/deployments/provisioning/deploy.yaml";
 const CLUB: &str = "tests/server/deployments/club/deploy.yaml";
+const DARKROOM: &str = "tests/server/deployments/darkroom/deploy.yaml";
+const WHOLE: &str = "tests/server/deployments/whole/deploy.yaml";
 
 fn repo_root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -350,6 +352,66 @@ fn a_client_that_has_to_prove_a_person_is_refused_where_its_core_cannot() {
     assert_eq!(code_of("required", "cpp").as_deref(), Some(proof));
     assert_eq!(code_of("required", "kotlin").as_deref(), Some(durable));
     assert_eq!(code_of("accepted", "cpp").as_deref(), Some(durable));
+}
+
+/// docs/adr/0150, D2: a deployment says how many bytes the blobs of one session may have where a
+/// machine makes one, by a put or by an exchange that keeps its answer as one, and nowhere else. Red
+/// if a server is written whose host is told no number, or if one is asked for by a machine whose
+/// every exchange says that its answer is none.
+#[test]
+fn a_server_is_told_what_its_sessions_may_keep_where_one_makes_a_blob() {
+    let scratch = tempfile::tempdir().expect("a directory for the deployments");
+    let root_of = |deploy: &str, server: &str| {
+        let out = scratch.path().join(server);
+        let ran = orchestrate(deploy, server, "rust", &out, &[]);
+        assert!(ran.status.success(), "{}", stderr(&ran));
+        std::fs::read_to_string(out.join("main.rs")).expect("the root")
+    };
+    let root = root_of(DARKROOM, "darkroom");
+    assert!(root.contains("blob_bytes: Some(4194304),"), "{root}");
+    let root = root_of(WHOLE, "whole");
+    assert!(root.contains("blob_bytes: None,"), "{root}");
+
+    let documents = repo_root().join("tests/server/documents");
+    let authored = std::fs::read_to_string(repo_root().join(DARKROOM)).expect("the deployment");
+    let stated = "        blob_bytes: 4194304\n";
+    assert!(authored.contains(stated), "{authored}");
+    let authored = authored.replace(stated, "");
+    let document = std::fs::read_to_string(documents.join("darkroom.scxml")).expect("the document");
+    // The act that puts one gone, the exchange whose answer is a blob asks for the number.
+    let sorted = "    <transition cond=\"act === 'keep'\" target=\"keeping\"/>\n";
+    let at = |state: &str| {
+        let opening = format!("  <state id=\"{state}\">\n");
+        document.find(&opening).expect("a state of the darkroom")
+    };
+    let (keeping, printing) = (at("keeping"), at("printing"));
+    let without_put = format!("{}{}", &document[..keeping], &document[printing..]);
+    assert!(without_put.contains(sorted), "{without_put}");
+    let without_put = without_put.replace(sorted, "");
+    for (name, document, says) in [
+        ("put", document, "sce-host-blob-put"),
+        ("no_put", without_put, "sce-host-http-exchange"),
+    ] {
+        let directory = scratch.path().join(name);
+        std::fs::create_dir(&directory).expect("a directory");
+        for entry in std::fs::read_dir(&documents).expect("the documents") {
+            let entry = entry.expect("a document");
+            if entry.path().is_file() {
+                std::fs::copy(entry.path(), directory.join(entry.file_name())).expect("a copy");
+            }
+        }
+        std::fs::write(directory.join("darkroom.scxml"), document).expect("the document written");
+        let deploy = directory.join("deploy.yaml");
+        std::fs::write(&deploy, authored.replace("../../documents/", "")).expect("the deployment");
+        let out = directory.join("server");
+        let ran = orchestrate(&deploy.display().to_string(), "darkroom", "rust", &out, &[]);
+        let said = stderr(&ran);
+        assert!(!ran.status.success(), "{name}: a server told no number");
+        assert!(
+            said.contains("blob_bytes") && said.contains(says),
+            "{name}: {said}"
+        );
+    }
 }
 
 /// The deployment names its documents as `../../documents/<name>.scxml`. Red if

@@ -433,9 +433,14 @@ impl Assembly {
         let store = self.stores.of(machine.name);
         let operations = part
             .operations
-            .then(|| self.reference_host(&store, part.bounds))
-            .transpose()?
-            .map(|host| Arc::new(Mutex::new(host)));
+            .then(|| -> Result<_, Refusal> {
+                let mut host = self.reference_host(&store, part.bounds)?;
+                if P::BLOBS.any() {
+                    self.give_blobs(&mut host, &part)?;
+                }
+                Ok(Arc::new(Mutex::new(host)))
+            })
+            .transpose()?;
         self.hosts.extend(operations.clone());
         let pace = Arc::new(Pace::default());
         let factory = Served::<P, _>::new(Sessions {
@@ -971,6 +976,23 @@ impl Assembly {
         Ok(host)
     }
 
+    /// Give `host` the blobs of the sessions of `part`, which hold references to them.
+    fn give_blobs(&self, host: &mut ReferenceHost<Reach>, part: &Part) -> Result<(), Refusal> {
+        // An upload ends with the operation that makes it. One whose process died waits as long as
+        // its session does for another, past the longest time a response may take to be read.
+        let longest = NetworkSettings::bounded_by(&part.bounds).timeouts.total;
+        let longest = u64::try_from(longest.as_millis()).unwrap_or(u64::MAX);
+        let upload_ms = self.declared.lease_ttl_ms.saturating_add(longest);
+        let now_ms = self.clock.wall_ms();
+        let blobs = self
+            .stores
+            .host_blobs(part.machine.name, upload_ms, now_ms)?;
+        // The build refused a deployment that states no number for a machine that makes a blob, so
+        // without one there is nothing to make.
+        host.set_blobs(blobs, self.declared.blob_bytes.unwrap_or(0));
+        Ok(())
+    }
+
     /// The keys the configuration gives the documents, each secret read from where it is kept.
     fn cose_keys(&self) -> Result<CoseKeys, Refusal> {
         let keys = &self.configuration.keys;
@@ -1256,6 +1278,7 @@ mod tests {
         exchanges: None,
         credentials: &[],
         audit: &[],
+        blob_bytes: None,
         keys: false,
         seams: &[],
         seam_threads: None,

@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  What became of a request of darkroom.scxml: `outcome`, empty for one that was
+  done and the failure's code for one that was not, how many bytes the blob it
+  made has, and the bytes it showed.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0"
+       sce:kind="event-schema"
+       name="darkroom_developed"
+       sce:event-name="developed">
+  <datamodel>
+    <data id="key" sce:type="string[32]" sce:direction="in"/>
+    <data id="act" sce:type="string[8]" sce:direction="in"/>
+    <data id="outcome" sce:type="string[24]" sce:direction="in"/>
+    <data id="size" sce:type="uint64" sce:direction="in"/>
+    <data id="bytes" sce:type="bytes[blob_read=16384]" sce:direction="in"/>
+  </datamodel>
+</scxml>

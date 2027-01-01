@@ -1,0 +1,44 @@
+# SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial
+# SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael
+#
+# A machine whose host makes blobs for its sessions (docs/adr/0150, D2 to D4): it
+# keeps bytes as one, posts one to a laboratory and keeps its answer as another.
+# `blob_bytes` is above what one print has and below what two have, so a session
+# that holds one is refused the next.
+#
+# The laboratory is a server in the test's process, on the one address
+# `destinations` names. A deployment names a public one, over https, and keeps
+# no loopback address in `reaching`.
+#
+# A lease lasts longer than a run: a server started again takes its leases over at
+# once, under the same owner.
+version: "1.0"
+topology:
+  cloud:
+    machines:
+      darkroom:
+        source: ../../documents/darkroom.scxml
+        sessions: { key_from: data.key, idle_ms: 300 }
+        config: { laboratory: "http://127.0.0.1:9462" }
+        bindings:
+          "#client":
+            transport: https
+            listen: "127.0.0.1:9441"
+            authenticator: install
+            rate: none
+            blobs: { grant_ms: 600000, blob_timeout_ms: 60000, blob_streams: 4 }
+    servers:
+      darkroom:
+        machines: [darkroom]
+        lease: { ttl_ms: 600000, renew_every_ms: 300000 }
+        store: sealed
+        stop_within_ms: 20000
+        destinations: [{ url: "http://127.0.0.1:9462", reaching: ["127.0.0.0/8"] }]
+        exchanges: { idempotency_window_ms: 86400000, jitter_pct: 20 }
+        blob_bytes: 4194304
+  phone:
+    machines:
+      client:
+        source: ../../documents/client.scxml
+        bindings:
+          "#darkroom": { transport: https, url: "http://127.0.0.1:9441", authenticator: install }

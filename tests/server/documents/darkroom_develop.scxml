@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  A request of darkroom.scxml: do `act` in the session of `key`, `keep` with
+  `bytes`, and `show` from `offset` on.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0"
+       sce:kind="event-schema"
+       name="darkroom_develop"
+       sce:event-name="service.request.develop">
+  <datamodel>
+    <data id="key" sce:type="string[32]" sce:direction="in"/>
+    <data id="act" sce:type="string[8]" sce:direction="in"/>
+    <data id="bytes" sce:type="bytes[64]" sce:direction="in"/>
+    <data id="offset" sce:type="uint64" sce:direction="in"/>
+  </datamodel>
+</scxml>
