@@ -55,8 +55,10 @@ pub const ONE_ROW: &[u8] = &[0x80];
 /// and the session's version the write made.
 pub type ValueWake = Arc<dyn Fn(&str, &str, u64) + Send + Sync>;
 
-/// What tells a subscriber of the blobs a row names (docs/adr/0153, D3 and D4).
-pub(crate) trait RowBlobs: Send + Sync {
+/// What tells a subscriber of the blobs a row names (docs/adr/0153, D3 and D4): a row is kept with
+/// its references in transit, which name a blob to nobody, so a server that hands a subscriber rows
+/// it read from the store hands it what this answers of each.
+pub trait RowBlobs: Send + Sync {
     /// Whether a row of `value` may name a blob.
     fn named_by(&self, value: &str) -> bool;
 
@@ -99,7 +101,7 @@ impl PublishedValues {
     }
 
     /// What tells a subscriber of the blobs the rows of `value` name; `None` where they name none.
-    pub(crate) fn blobs_of(&self, value: &str) -> Option<&dyn RowBlobs> {
+    pub fn blobs_of(&self, value: &str) -> Option<&dyn RowBlobs> {
         self.blobs.as_deref().filter(|blobs| blobs.named_by(value))
     }
 

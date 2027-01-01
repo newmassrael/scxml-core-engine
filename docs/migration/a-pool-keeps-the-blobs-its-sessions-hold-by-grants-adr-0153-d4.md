@@ -26,6 +26,9 @@ a store that keeps blobs: `StorePart` gains `Blobs`, and `KeptIn` gains `blobs(h
   grant of a blob stands unless the client names it again. It is refused on a machine that holds no reference.
 - Give `blobs: None` in a `PeerLink::HttpsAccept` written by hand, or `Some(ClientBlobs { grant_ms })`.
 - Match `PoolError::BlobCollected` as `Fenced` is matched: the session's write was not made and it is restored.
+- A server written by hand that reads `PublishedValues::store` itself asks `PublishedValues::blobs_of` of a value, and
+  where it answers hands a subscriber what `RowBlobs::told` makes of each row: a row is kept with its references in
+  transit, which name no blob to anybody. `None` is a row that was replaced since it was read: read the value again.
 - Give `blobs: Vec::new()` in a `JournalEntry` written out in full. `blobs_reached` hands each reference as a `BlobName`: by
   its handle, or in transit.
 - Import `sce_rust_session_store::blob::BlobHandles`, which `HandleKey::handle` is now a method of.
