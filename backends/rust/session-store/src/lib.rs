@@ -131,6 +131,11 @@
 //! read with it at one version ([`SessionStore::load`]). [`MemoryStore`] in memory, and
 //! `SqliteStore` in the same file (from layout 24), held to [`table_conformance`].
 //!
+//! Blobs (ADR 0153; module [`blob`]), bytes of at most a gibibyte named by their digest and held
+//! by grants, are kept behind [`BlobStore`] a chunk at a time: staged where nobody reads them, made
+//! a blob by one write, and collected once no grant names them. [`MemoryStore`] keeps them in
+//! memory, held to [`blob_conformance`].
+//!
 //! # Building the SQLite store
 //!
 //! The reference store links the system's SQLite (3.14 or later), found through `pkg-config`, or
@@ -158,6 +163,8 @@ use std::fmt;
 pub mod audit;
 pub mod audit_conformance;
 pub mod batch;
+pub mod blob;
+pub mod blob_conformance;
 pub mod conformance;
 pub mod credential_conformance;
 pub mod credentials;
@@ -194,6 +201,7 @@ pub use audit::{
     AuditAppend, AuditCheckpoint, AuditHead, AuditRow, AuditStore, Chain, NoCheckpointAt,
 };
 pub use batch::{Batched, Committed, Decided};
+pub use blob::{BlobForm, BlobRow, BlobStore, BlobUsage, HeldBlob};
 pub use credentials::{
     CredentialStore, Digest, MemoryCredentials, PinRow, PinStore, Revoked, TokenRow, TokenStore,
 };

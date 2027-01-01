@@ -9,6 +9,9 @@ use std::ops::{Bound, RangeInclusive};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
+mod blobs;
+
+use self::blobs::BlobRecords;
 use crate::audit::{
     rules as audit_rules, AuditAppend, AuditCheckpoint, AuditHead, AuditRow, AuditStore,
     NoCheckpointAt,
@@ -255,6 +258,8 @@ struct Records {
     /// the queue and their positions.
     queue_heads: BTreeMap<QueueName, QueueHead>,
     queue_rows: BTreeMap<(QueueName, u64), QueueEntry>,
+    /// The blobs (module [`crate::blob`]).
+    blobs: BlobRecords,
     /// The identity the store drew (ADR 0182, D1), from the first time it is asked: no handle can
     /// tell a store that drew it when it was made from one that drew it then.
     identity: Option<String>,

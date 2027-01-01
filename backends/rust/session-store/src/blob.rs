@@ -1,0 +1,421 @@
+// SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial
+// SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael
+
+//! Blobs: immutable bytes named by their digest, held by grants (ADR 0153).
+//!
+//! A blob is at most [`MAX_BYTES`] bytes, kept as **chunks** of [`CHUNK_BYTES`], the last as long or
+//! shorter; an empty blob is one empty chunk. Its **address** is the SHA-256 of its bytes. Nobody
+//! asks a store for one by its address: a party holds a **grant**, asks by the grant's handle, and
+//! is answered only what its own grants name.
+//!
+//! [`BlobStore`] is what a medium gives: rows and chunks, each call one write. It computes no digest
+//! and reads none of what it keeps, so that a store that seals what it is given wraps another, and
+//! so that what checks a blob is in one place, whatever the medium: `sce_rust_crypto::blobs` writes
+//! an upload through one chunk, computes its address and its Merkle root, names its handles, and
+//! hands on no chunk it has not checked.
+//!
+//! What a store keeps (docs/formal/BlobStore.tla is its model):
+//!
+//! * **An upload is staged** ([`BlobStore::stage_blob`]) under a number the store gives once and never
+//!   again, and no read by a grant finds it. It is leased: each chunk kept moves the end of the
+//!   lease, and past it the upload keeps nothing more and is the sweep's.
+//! * **One write makes it a blob** ([`BlobStore::finish_blob`]), with the grant of whoever finished
+//!   it. Where a blob of the address is kept already, that one is granted and the upload's chunks
+//!   are left to the sweep; where the one kept is marked corrupt, the two exchange their chunks, so
+//!   that the blob is whole again under the grants it has. The caller is not told which it was: an
+//!   answer that told would say what others had stored.
+//! * **A grant counts** in the row of its blob, in the write that gives or ends it
+//!   ([`BlobStore::change_grants`]). The write that ends the last one marks the blob as collected, and
+//!   nothing takes that back: a later upload of the same bytes is a blob of its own, which no sweep
+//!   has touched.
+//! * **The sweep** ([`BlobStore::sweep_blobs`]) deletes the chunks of what nobody holds, then its row.
+//!
+//! A store may keep the chunks on another medium than the rows. It then keeps an order of writes: a
+//! chunk is durable before the finish that makes it the blob's, a finish before any other grant of
+//! the blob, and a blob's chunks are deleted only once the write that marked it is durable. What a
+//! stop between two of them leaves is chunks no row names, which the sweep deletes, and never a
+//! grant of bytes that are gone.
+//!
+//! [`MemoryStore`](crate::MemoryStore) keeps blobs in memory; [`crate::blob_conformance`] is what
+//! every implementation is held to.
+
+use crate::journal::{Actor, ActorName};
+use crate::values::Address;
+use crate::Failure;
+
+/// The bytes of every chunk of a blob but its last: the most a stream of one holds at a time.
+pub const CHUNK_BYTES: usize = 1 << 20;
+
+/// The most bytes of a blob (ADR 0153, D7).
+pub const MAX_BYTES: u64 = 1 << 30;
+
+/// What holds a grant of a blob (ADR 0153, D3): a party, or what carries a reference between two.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum HolderKind {
+    /// A session, by its `_sessionid`.
+    Session,
+    /// A client of a binding: an instance of an open machine, or a declared client.
+    Client,
+    /// An invocation in flight.
+    Invocation,
+    /// An entry of the journal, by its position.
+    JournalEntry,
+    /// An upload a host makes for somebody else.
+    Upload,
+    /// The adapter of an observed stream.
+    Adapter,
+    /// An envelope in a client's outbox.
+    OutboxEnvelope,
+    /// An envelope on its way to another session.
+    SessionEnvelope,
+    /// A delayed send a checkpoint keeps waiting.
+    DelayedSend,
+    /// A reply kept for repeats.
+    KeptReply,
+    /// The record of what an invocation or an exchange completed with.
+    Completion,
+    /// A row of a published value's changelog.
+    ChangelogRow,
+}
+
+impl HolderKind {
+    /// Every kind, in the order of their numbers.
+    pub const ALL: [Self; 12] = [
+        Self::Session,
+        Self::Client,
+        Self::Invocation,
+        Self::JournalEntry,
+        Self::Upload,
+        Self::Adapter,
+        Self::OutboxEnvelope,
+        Self::SessionEnvelope,
+        Self::DelayedSend,
+        Self::KeptReply,
+        Self::Completion,
+        Self::ChangelogRow,
+    ];
+
+    /// The number the kind is written as, in a row and in what a handle is computed from: it is
+    /// never given another, since every handle there is would change.
+    pub const fn number(self) -> u64 {
+        match self {
+            Self::Session => 0,
+            Self::Client => 1,
+            Self::Invocation => 2,
+            Self::JournalEntry => 3,
+            Self::Upload => 4,
+            Self::Adapter => 5,
+            Self::OutboxEnvelope => 6,
+            Self::SessionEnvelope => 7,
+            Self::DelayedSend => 8,
+            Self::KeptReply => 9,
+            Self::Completion => 10,
+            Self::ChangelogRow => 11,
+        }
+    }
+
+    /// The kind `number` is written for, if it is one's.
+    pub fn from_number(number: u64) -> Option<Self> {
+        Self::ALL.into_iter().find(|kind| kind.number() == number)
+    }
+}
+
+/// Who holds a grant: its kind, and the id the store knows it by among its kind.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Holder<'a> {
+    pub kind: HolderKind,
+    pub id: &'a str,
+}
+
+/// A grant, as it is given.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Grant<'a> {
+    pub holder: Holder<'a>,
+    /// What the holder asks by. The same for one holder and one blob, and another for every other.
+    pub handle: &'a str,
+    /// When the grant ends by itself: at this moment it stands no more. `None` for one that ends
+    /// where it is ended and nowhere else.
+    pub until_ms: Option<u64>,
+    /// Who it was given for, where that is known (ADR 0153, D8).
+    pub by: Option<Actor<'a>>,
+    /// What a store that seals what it keeps gives in place of [`Self::by`]; empty otherwise.
+    pub sealed: &'a [u8],
+}
+
+/// One change of the grants ([`BlobStore::change_grants`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GrantChange<'a> {
+    /// Give a grant of the blob kept at `address`. One the holder has under the handle is renewed:
+    /// it stands until the later of the two ends, for whom it is given now.
+    Give {
+        address: &'a Address,
+        grant: Grant<'a>,
+    },
+    /// End the grant the holder has under the handle, if it has one.
+    End { holder: Holder<'a>, handle: &'a str },
+    /// End every grant the holder has.
+    EndAll { holder: Holder<'a> },
+}
+
+/// What a blob's row says of its chunks beside their number: in the clear, or as a store that
+/// seals what it keeps gives it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum BlobForm {
+    Clear {
+        /// The bytes of every chunk but the last.
+        chunk_bytes: u32,
+        /// The Merkle root over the digests of the chunks, in order.
+        root: Address,
+    },
+    Sealed(Vec<u8>),
+}
+
+/// A chunk, as it is kept: its bytes, with what they are checked by, which the store does not read.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Chunk {
+    /// Whether it is the last of its blob.
+    pub last: bool,
+    pub digest: Vec<u8>,
+    pub bytes: Vec<u8>,
+}
+
+/// A chunk without its bytes.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ChunkDigest {
+    pub index: u32,
+    pub last: bool,
+    pub digest: Vec<u8>,
+}
+
+/// Where a chunk is kept: the number of its upload, and its place from zero.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub struct ChunkPlace {
+    pub chunks: u64,
+    pub index: u32,
+}
+
+/// The write that makes an upload a blob ([`BlobStore::finish_blob`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Finishing<'a> {
+    /// The number [`BlobStore::stage_blob`] gave.
+    pub upload: u64,
+    /// The SHA-256 of the bytes.
+    pub address: &'a Address,
+    /// How many bytes there are.
+    pub size: u64,
+    pub form: &'a BlobForm,
+    /// The grant of whoever finishes it.
+    pub grant: Grant<'a>,
+    pub now_ms: u64,
+}
+
+/// The blob a grant names.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HeldBlob {
+    pub address: Address,
+    pub size: u64,
+    /// The number its chunks are kept under: another once an upload repaired it.
+    pub chunks: u64,
+    pub form: BlobForm,
+    /// Whether a reader found a chunk of it changed or gone, and no upload has repaired it since.
+    pub corrupt: bool,
+}
+
+/// What a holder has in the store (ADR 0153, D7).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct BlobUsage {
+    /// The blobs its grants name.
+    pub blobs: u64,
+    /// The sum of their sizes, each counted whole whoever else holds it.
+    pub bytes: u64,
+    /// The uploads it has in progress.
+    pub uploads: u64,
+    /// The sum of what those may hold at the most.
+    pub staged: u64,
+}
+
+/// A blob's row, for a pass over all of them.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BlobRow {
+    /// The number of the blob, which it keeps when it is repaired.
+    pub blob: u64,
+    pub address: Address,
+    pub size: u64,
+    pub chunks: u64,
+    pub form: BlobForm,
+}
+
+/// What names a grant in the store.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub struct GrantPlace {
+    pub kind: HolderKind,
+    pub holder: String,
+    pub handle: String,
+}
+
+/// A grant's row, for a pass over all of them.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GrantRow {
+    pub place: GrantPlace,
+    /// The address of the blob it names.
+    pub address: Address,
+    pub until_ms: Option<u64>,
+    pub by: Option<ActorName>,
+    pub sealed: Vec<u8>,
+}
+
+/// A store of blobs: what a medium gives. See the module documentation for what it keeps and why.
+///
+/// Every method is one write, or writes nothing when it returns an error. A handle may be shared
+/// between threads; whether handles on one store may live in several processes is the
+/// implementation's to say.
+pub trait BlobStore: Send + Sync {
+    /// Stage an upload for `holder` of at most `bound` bytes, leased until `until_ms`, and answer its
+    /// number, which the store gives nothing else, before or after. The bound is kept for
+    /// [`Self::blob_usage`]; who writes the upload holds it to it.
+    fn stage_blob(&self, holder: Holder<'_>, bound: u64, until_ms: u64) -> Result<u64, Failure>;
+
+    /// Keep `chunk` at `place` of an upload whose lease stands at `now_ms`, and lease it until
+    /// `until_ms`: `false`, keeping nothing, when the store holds no such upload or its lease ended.
+    ///
+    /// It may be answered before it is durable. The finish that makes it a blob's makes it so, or
+    /// waits until it is.
+    fn keep_chunk(
+        &self,
+        place: ChunkPlace,
+        chunk: &Chunk,
+        now_ms: u64,
+        until_ms: u64,
+    ) -> Result<bool, Failure>;
+
+    /// Make an upload whose lease stands a blob, and give its grant: `false`, writing nothing, when
+    /// the store holds no such upload or its lease ended.
+    ///
+    /// Where a blob of the address is kept the grant is of that one, and the upload ends, its
+    /// chunks the sweep's; one that is marked corrupt is given the upload's chunks and its
+    /// [`Finishing::form`] in the same write, and is corrupt no more, its own the sweep's. No answer
+    /// tells which of the three it was, and no caller is to find out.
+    fn finish_blob(&self, finishing: &Finishing<'_>) -> Result<bool, Failure>;
+
+    /// Make `changes` in the order given, in one write. A blob is marked as collected when no grant
+    /// of it is left once all are made, so a change may end a grant before another gives one.
+    ///
+    /// `false`, writing none of them, when one gives a grant of an address the store keeps no blob
+    /// at: the blob was collected since its address was read.
+    fn change_grants(&self, changes: &[GrantChange<'_>]) -> Result<bool, Failure>;
+
+    /// The blob the grant of `holder` under `handle` names, or `None` when it has none that stands at
+    /// `now_ms`: the same answer whether or not another holder has it, or the store the bytes.
+    fn held_blob(
+        &self,
+        holder: Holder<'_>,
+        handle: &str,
+        now_ms: u64,
+    ) -> Result<Option<HeldBlob>, Failure>;
+
+    /// What `holder` has in the store at `now_ms`.
+    fn blob_usage(&self, holder: Holder<'_>, now_ms: u64) -> Result<BlobUsage, Failure>;
+
+    /// Every chunk kept under `chunks`, without its bytes, in the order of their places.
+    fn chunk_digests(&self, chunks: u64) -> Result<Vec<ChunkDigest>, Failure>;
+
+    /// The chunk at `place`, or `None` when there is none.
+    fn chunk(&self, place: ChunkPlace) -> Result<Option<Chunk>, Failure>;
+
+    /// Mark the kept blob whose chunks are the ones under `chunks` as corrupt: `false` when there is
+    /// none, as when an upload repaired it meanwhile, or its last grant ended.
+    fn mark_corrupt(&self, chunks: u64) -> Result<bool, Failure>;
+
+    /// Delete at most `limit` rows that nobody holds at `now_ms`, and answer whether there are more:
+    /// the grants whose end has come, the chunks and then the row of each upload whose lease ended
+    /// or that was finished over another blob, those of each blob that is collected, and chunks no
+    /// row names. A host that calls this now and then keeps up with them, whatever it is answered.
+    fn sweep_blobs(&self, now_ms: u64, limit: usize) -> Result<bool, Failure>;
+
+    /// At most `limit` blobs, each after the blob `after` when it is given, in the order of their
+    /// numbers. A re-seal pass reads them a page at a time, as it does the chunks and the grants.
+    fn blobs_after(&self, after: Option<u64>, limit: usize) -> Result<Vec<BlobRow>, Failure>;
+
+    /// Replace what the row of `blob` says of its chunks, every other column kept: `false`, and
+    /// nothing written, unless it holds `held`.
+    fn reseal_blob(&self, blob: u64, held: &BlobForm, sealed: &BlobForm) -> Result<bool, Failure>;
+
+    /// At most `limit` places of chunks, of blobs and of uploads, each after `after` when it is given.
+    fn chunks_after(
+        &self,
+        after: Option<ChunkPlace>,
+        limit: usize,
+    ) -> Result<Vec<ChunkPlace>, Failure>;
+
+    /// Replace the chunk at `place`: `false`, and nothing written, unless it is `held`.
+    fn reseal_chunk(
+        &self,
+        place: ChunkPlace,
+        held: &Chunk,
+        sealed: &Chunk,
+    ) -> Result<bool, Failure>;
+
+    /// At most `limit` grants, each after `after` when it is given, in an order the store fixes.
+    fn blob_grants_after(
+        &self,
+        after: Option<&GrantPlace>,
+        limit: usize,
+    ) -> Result<Vec<GrantRow>, Failure>;
+
+    /// Replace what a sealing store gave beside the grant at `place` ([`Grant::sealed`]), every other
+    /// column kept: `false`, and nothing written, unless it holds `held`.
+    fn reseal_blob_grant(
+        &self,
+        place: &GrantPlace,
+        held: &[u8],
+        sealed: &[u8],
+    ) -> Result<bool, Failure>;
+}
+
+/// What both stores of the crate decide alike.
+pub(crate) mod rules {
+    use crate::moment;
+
+    /// Whether what ends at `until_ms` stands at `now_ms`.
+    pub(crate) fn stands(until_ms: Option<u64>, now_ms: u64) -> bool {
+        until_ms.is_none_or(|until_ms| moment(now_ms) < until_ms)
+    }
+
+    /// The end of a grant that stood until `held` and is given again until `given`: the later one,
+    /// and none where either has none.
+    pub(crate) fn renewed(held: Option<u64>, given: Option<u64>) -> Option<u64> {
+        held.zip(given).map(|(held, given)| held.max(given))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The number of a kind is part of every handle, so each is written out here beside the match
+    /// that gives it. Red if a kind is given another number, or two kinds one.
+    #[test]
+    fn a_kind_of_holder_keeps_its_number() {
+        let numbers: Vec<u64> = HolderKind::ALL.iter().map(|kind| kind.number()).collect();
+        assert_eq!(numbers, (0..12).collect::<Vec<u64>>());
+        for kind in HolderKind::ALL {
+            assert_eq!(HolderKind::from_number(kind.number()), Some(kind));
+        }
+        assert_eq!(HolderKind::from_number(12), None);
+        assert_eq!(HolderKind::DelayedSend.number(), 8);
+        assert_eq!(HolderKind::ChangelogRow.number(), 11);
+    }
+
+    /// A grant given again stands until the later of its two ends. Red if the earlier one wins, as
+    /// when two servers renew one client's grant out of turn, or a grant without an end is given
+    /// one.
+    #[test]
+    fn a_renewal_shortens_no_grant() {
+        assert_eq!(rules::renewed(Some(5), Some(9)), Some(9));
+        assert_eq!(rules::renewed(Some(9), Some(5)), Some(9));
+        assert_eq!(rules::renewed(None, Some(5)), None);
+        assert_eq!(rules::renewed(Some(5), None), None);
+        assert!(rules::stands(Some(5), 4) && !rules::stands(Some(5), 5));
+        assert!(rules::stands(None, u64::MAX));
+    }
+}
