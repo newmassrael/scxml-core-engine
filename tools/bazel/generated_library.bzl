@@ -26,6 +26,10 @@
 # interface's by these and by the documents that import it. No `visibility` widens that.
 # A document whose import has no library here is refused: its generation is not given the
 # document it imports.
+#
+# A label a BUILD file gives a macro is seen from that file, which no target of a macro is
+# visible to. So each library has an alias beside it, which the macros name in its place:
+# a label a macro derives is seen from this file.
 
 load("@rules_rust//rust:defs.bzl", "rust_binary", "rust_library")
 load(":sce_tree.bzl", "sce_generation")
@@ -51,6 +55,7 @@ _MACHINE = "_sm"
 # The targets a library is made with, by what each adds to the library's name.
 _GENERATION = "_generation"
 _ROOT = "_root"
+_CRATE = "_crate"
 
 SceUnitsInfo = provider(
     doc = "The generated units a crate gives as modules of its root.",
@@ -162,6 +167,14 @@ def _stem(label):
         fail("a document is an .scxml file, and %s is not" % label)
     return name[:-len(".scxml")]
 
+def _sce_crate_alias(name):
+    """The alias of the library `name` that the macros of this file name it by."""
+    native.alias(
+        name = name + _CRATE,
+        actual = ":" + name,
+        visibility = ["//visibility:private"],
+    )
+
 def _sce_generated_library_impl(name, visibility, document, statechart, unit, imports, limits):  # buildifier: disable=unused-variable
     if (document == None) == (statechart == None):
         fail("%s: a library is generated from one `document` or from one `statechart`" % name)
@@ -194,8 +207,9 @@ def _sce_generated_library_impl(name, visibility, document, statechart, unit, im
         crate_root = ":" + name + _ROOT,
         edition = _EDITION,
         visibility = ["//visibility:private"],
-        deps = _RUNTIMES + imports,
+        deps = _RUNTIMES + [_beside(library, _CRATE) for library in imports],
     )
+    _sce_crate_alias(name)
 
 sce_generated_library = macro(
     implementation = _sce_generated_library_impl,
@@ -249,8 +263,9 @@ def _sce_body_library_impl(name, visibility, srcs, crate_root, interfaces, gener
         # What a body holds for its proof alone is under this name.
         rustc_flags = ["--check-cfg=cfg(kani)"],
         visibility = ["//visibility:private"],
-        deps = _RUNTIMES + interfaces,
+        deps = _RUNTIMES + [_beside(library, _CRATE) for library in interfaces],
     )
+    _sce_crate_alias(name)
 
 sce_body_library = macro(
     implementation = _sce_body_library_impl,
@@ -292,7 +307,7 @@ def _sce_program_impl(name, visibility, srcs, crate_root, machines, bodies, inte
         crate_root = crate_root,
         edition = _EDITION,
         visibility = visibility,
-        deps = _RUNTIMES + machines + bodies + interfaces + deps,
+        deps = _RUNTIMES + [_beside(library, _CRATE) for library in machines + bodies + interfaces] + deps,
     )
 
 sce_program = macro(
