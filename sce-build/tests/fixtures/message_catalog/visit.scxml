@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- When a visit was booked, when it is, and until which day it can be moved. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="event-schema" name="visit"
+       sce:event-name="shop.visit">
+  <sce:import kind="event-schema" src="sce:std/time/instant.scxml" as="Instant"/>
+  <sce:import kind="event-schema" src="sce:std/time/civil_date_time.scxml" as="CivilDateTime"/>
+  <sce:import kind="event-schema" src="sce:std/time/civil_date.scxml" as="CivilDate"/>
+  <datamodel>
+    <data id="booked" sce:type="record:Instant" sce:direction="in"/>
+    <data id="at" sce:type="record:CivilDateTime" sce:direction="in"/>
+    <data id="until" sce:type="record:CivilDate" sce:direction="in"/>
+  </datamodel>
+</scxml>

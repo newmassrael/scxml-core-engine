@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- The message set of a shop: each message with its arguments. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="union" name="shop_messages">
+  <sce:import kind="enum" src="shop_message_id.scxml" as="ShopMessageId"/>
+  <sce:import kind="event-schema" src="item_count.scxml" as="ItemCount"/>
+  <sce:import kind="event-schema" src="payee.scxml" as="Payee"/>
+  <sce:import kind="event-schema" src="total.scxml" as="Total"/>
+  <sce:import kind="event-schema" src="visit.scxml" as="Visit"/>
+  <sce:import kind="event-schema" src="sent.scxml" as="Sent"/>
+  <datamodel>
+    <data id="message" sce:type="enum:ShopMessageId">
+      <sce:case variant="cartEmpty"/>
+      <sce:case variant="cartItems" record="ItemCount"/>
+      <sce:case variant="paidTo" record="Payee"/>
+      <sce:case variant="total" record="Total"/>
+      <sce:case variant="visit" record="Visit"/>
+      <sce:case variant="sent" record="Sent"/>
+    </data>
+  </datamodel>
+</scxml>

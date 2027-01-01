@@ -1778,6 +1778,11 @@ pub(crate) fn non_overlap_class(code: DiagnosticCode) -> NonOverlapClass {
         | TensorGraphConstantDigestMismatch
         | TensorGraphArgumentNotConstant
         | TensorGraphUnpredictableReachable => NeutralOrDeterministic,
+        // docs/adr/0158, D3: a message, its variables and its keys are the
+        // translator's, and a case the author's, so none is offered.
+        ValidationMessageCatalog | ValidationMessageSyntax | ValidationMessageArgument => {
+            NeutralOrDeterministic
+        }
     }
 }
 

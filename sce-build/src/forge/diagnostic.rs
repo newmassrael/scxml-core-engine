@@ -2470,6 +2470,22 @@ pub enum DiagnosticCode {
     #[serde(rename = "tensor-graph/unpredictable-reachable")]
     TensorGraphUnpredictableReachable,
 
+    // ── docs/adr/0158, D3: a message catalog, judged when it is read and where
+    //    its message set is read, before anything is generated.
+    /// A catalog whose messages and the cases of its message set are not one
+    /// to one, whose message set is an open enum, or whose language is no
+    /// canonical language identifier.
+    #[serde(rename = "validation/message-catalog")]
+    ValidationMessageCatalog,
+    /// A message that is none of MessageFormat 2, or holds markup.
+    #[serde(rename = "validation/message-syntax")]
+    ValidationMessageSyntax,
+    /// A message that reads a variable its case does not have, applies a
+    /// function or an option the registry does not hold or to a type it does
+    /// not take, or has a key its selector can never choose.
+    #[serde(rename = "validation/message-argument")]
+    ValidationMessageArgument,
+
     // ── §synth-5-J-2 Rust no_std variant rejection (item C3).
     //    Producer: `cmd_generate` walks the parsed SCXML model when
     //    `--no-std` is passed to `sce-codegen generate -l rust` and
@@ -5637,6 +5653,9 @@ pub const ALL_DIAGNOSTIC_CODES: &[DiagnosticCode] = {
         TensorGraphConstantDigestMismatch,
         TensorGraphArgumentNotConstant,
         TensorGraphUnpredictableReachable,
+        ValidationMessageCatalog,
+        ValidationMessageSyntax,
+        ValidationMessageArgument,
         // Codegen Rust no_std variant rejection (SCE Protocol-Synthesis RFC §synth-5-J-2,
         // item C3)
         CodegenNoStdScriptNotSupported,
@@ -6349,6 +6368,9 @@ impl DiagnosticCode {
             | TensorGraphShapeMismatch
             | TensorGraphConstantDigestMismatch
             | TensorGraphArgumentNotConstant => Some("ADR 0177 D5"),
+            ValidationMessageCatalog | ValidationMessageSyntax | ValidationMessageArgument => {
+                Some("ADR 0158 D3")
+            }
             FormalNoTranslation => Some("ADR 0115 D7"),
             FormalIsolation => Some("ADR 0115 D11"),
             FormalPropertyRefused => Some("ADR 0115 D15"),
@@ -8339,6 +8361,9 @@ impl DiagnosticCode {
             | TensorGraphConstantDigestMismatch
             | TensorGraphArgumentNotConstant
             | TensorGraphUnpredictableReachable
+            | ValidationMessageCatalog
+            | ValidationMessageSyntax
+            | ValidationMessageArgument
             | ValidationMigrationChainBroken
             | ValidationHostHandleScope
             | ValidationHostHandleType
@@ -8895,6 +8920,9 @@ impl DiagnosticCode {
             TensorGraphConstantDigestMismatch => "tensor-graph/constant-digest-mismatch",
             TensorGraphArgumentNotConstant => "tensor-graph/argument-not-constant",
             TensorGraphUnpredictableReachable => "tensor-graph/unpredictable-reachable",
+            ValidationMessageCatalog => "validation/message-catalog",
+            ValidationMessageSyntax => "validation/message-syntax",
+            ValidationMessageArgument => "validation/message-argument",
             TimerPeriodBelowTickRate => "timer/period-below-tick-rate",
             TimerSlotOverflow => "timer/slot-overflow",
             ExternSymbolNotInWhitelist => "extern/symbol-not-in-whitelist",
@@ -11489,6 +11517,60 @@ fn validation_fields(e: &ValidationError) -> DiagnosticPayload {
             actual: None,
             fix: None,
             key_fragments: vec![element.clone(), condition.clone()],
+        },
+        // ── docs/adr/0158, D3: the refusals of a message catalog. What the
+        //    refusal is about is `actual`, and the repair is the translator's or
+        //    the author's of the message set, so none carries a `Fix`.
+        ValidationError::MessageCatalog {
+            catalog,
+            language,
+            subject,
+            ..
+        } => DiagnosticPayload {
+            code: DiagnosticCode::ValidationMessageCatalog,
+            stage: Stage::Validation,
+            expected: None,
+            actual: Some(subject.clone()),
+            fix: None,
+            key_fragments: vec![catalog.clone(), language.clone(), subject.clone()],
+        },
+        ValidationError::MessageSyntax {
+            catalog,
+            language,
+            case,
+            error,
+            ..
+        } => DiagnosticPayload {
+            code: DiagnosticCode::ValidationMessageSyntax,
+            stage: Stage::Validation,
+            expected: None,
+            actual: Some(case.clone()),
+            fix: None,
+            key_fragments: vec![
+                catalog.clone(),
+                language.clone(),
+                case.clone(),
+                error.clone(),
+            ],
+        },
+        ValidationError::MessageArgument {
+            catalog,
+            language,
+            case,
+            subject,
+            ..
+        } => DiagnosticPayload {
+            code: DiagnosticCode::ValidationMessageArgument,
+            stage: Stage::Validation,
+            expected: None,
+            actual: Some(subject.clone()),
+            fix: None,
+            key_fragments: vec![
+                catalog.clone(),
+                language.clone(),
+                case.clone(),
+                subject.clone(),
+            ],
         },
         // ── docs/adr/0151, D12: the refusals of a view's plan. Each repair is
         //    the author's (a key, an order, a type, a relation), so none carries
@@ -18997,7 +19079,7 @@ mod tests {
             (
                 "forge/unsupported-kind",
                 ValidationError::UnsupportedKind("bogus".into()).into(),
-                r#"{"v":1,"id":"fnv1a:812898e1a23fda4d","code":"validation/unsupported-kind","stage":"validation","spec":"SCE Forge §3.2","message":"unsupported sce:kind value: 'bogus'","actual":"bogus","fix":{"kind":"replace_one_of","candidates":["statechart","transform","lookup","condition","codec","procedure","validator","filter","interpolation","timer","observer","algorithm","link","buffer-pool","worker","bounded-collection","enum","event-schema","queue","feature-model","broadcast-log","text-template","union","test-template","test-port-type","test-component","test-configuration","test-case","test-suite","properties","exploration","view","inductive","seam","tensor-graph"]}}"#,
+                r#"{"v":1,"id":"fnv1a:812898e1a23fda4d","code":"validation/unsupported-kind","stage":"validation","spec":"SCE Forge §3.2","message":"unsupported sce:kind value: 'bogus'","actual":"bogus","fix":{"kind":"replace_one_of","candidates":["statechart","transform","lookup","condition","codec","procedure","validator","filter","interpolation","timer","observer","algorithm","link","buffer-pool","worker","bounded-collection","enum","event-schema","queue","feature-model","broadcast-log","text-template","union","test-template","test-port-type","test-component","test-configuration","test-case","test-suite","properties","exploration","view","inductive","seam","tensor-graph","message-catalog"]}}"#,
             ),
             (
                 "forge/duplicate-id",
@@ -19644,6 +19726,48 @@ mod tests {
                 }
                 .into(),
                 r#"{"v":1,"id":"fnv1a:2e4dc6ec7e98b725","code":"tensor-graph/unpredictable-reachable","stage":"validation","spec":"ADR 0177 D2","message":"<sce:op output=\"y\">: ADD: REQUIRE: apply_add_s: a + b is a value of in_t is not shown to hold for every input of the graph's domain, and it fails for x at 2147483647 in every element; a tensor graph is a total function on its domain, the values each input's <sce:requires> admits and every value of its data type where it writes none, so no REQUIRE of its operators fails there (docs/adr/0177, D2 and D7)"}"#,
+            ),
+            (
+                // A case of the message set with no message: the case is
+                // `actual`.
+                "forge/message-catalog",
+                ValidationError::MessageCatalog {
+                    catalog: "checkout_en".into(),
+                    language: "en".into(),
+                    subject: "paidTo".into(),
+                    detail: "the case 'paidTo' has no message".into(),
+                }
+                .into(),
+                r#"{"v":1,"id":"fnv1a:99edc472bb3b70b8","code":"validation/message-catalog","stage":"validation","spec":"ADR 0158 D3","message":"message catalog 'checkout_en' in 'en': the case 'paidTo' has no message (docs/adr/0158, D1 to D3)","actual":"paidTo"}"#,
+            ),
+            (
+                // Two variants of one key: the case whose message it is, is
+                // `actual`.
+                "forge/message-syntax",
+                ValidationError::MessageSyntax {
+                    catalog: "checkout_en".into(),
+                    language: "en".into(),
+                    case: "cartItems".into(),
+                    error: "Duplicate Variant".into(),
+                    detail: "Duplicate Variant: a variant before this one has the keys one too".into(),
+                }
+                .into(),
+                r#"{"v":1,"id":"fnv1a:d35b9cec2d02b172","code":"validation/message-syntax","stage":"validation","spec":"ADR 0158 D3","message":"message catalog 'checkout_en' in 'en', the message of 'cartItems': Duplicate Variant: a variant before this one has the keys one too (docs/adr/0158, D3)","actual":"cartItems"}"#,
+            ),
+            (
+                // A misspelled variable: as the message writes it, `actual`.
+                "forge/message-argument",
+                ValidationError::MessageArgument {
+                    catalog: "checkout_en".into(),
+                    language: "en".into(),
+                    case: "cartItems".into(),
+                    subject: "$cuont".into(),
+                    detail: "$cuont is declared by nothing in the message and is no field of \
+                             the case, whose fields are count"
+                        .into(),
+                }
+                .into(),
+                r#"{"v":1,"id":"fnv1a:531851f123e54729","code":"validation/message-argument","stage":"validation","spec":"ADR 0158 D3","message":"message catalog 'checkout_en' in 'en', the message of 'cartItems': $cuont is declared by nothing in the message and is no field of the case, whose fields are count (docs/adr/0158, D3 and D4)","actual":"$cuont"}"#,
             ),
             (
                 // A map whose key is a float (docs/adr/0108, D1): the type as
@@ -27388,6 +27512,12 @@ pub fn anchor_carriage(code: DiagnosticCode, pipeline: Pipeline) -> AnchorCarria
             | TensorGraphConstantDigestMismatch
             | TensorGraphArgumentNotConstant
             | TensorGraphUnpredictableReachable => Registered(NoAnchor::NotYetMeasured),
+            // docs/adr/0158, D3: placed on the root, the `<sce:message>` or the
+            // row of its text the refusal is about, through `Located`; no
+            // scenario raises one yet.
+            ValidationMessageCatalog | ValidationMessageSyntax | ValidationMessageArgument => {
+                Registered(NoAnchor::NotYetMeasured)
+            }
             // docs/adr/0111, D3: raised on the `<sce:host-handle>` refused
             // while the document is parsed, as `validation/duplicate-id` is
             // (which a run placed below); no scenario raises one yet.

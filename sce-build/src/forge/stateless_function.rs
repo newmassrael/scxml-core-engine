@@ -150,7 +150,10 @@ impl StatelessFunction {
             | ForgeDocument::Seam(_)
             // A tensor graph is called from no other document yet
             // (docs/adr/0177, the order of work, step 8).
-            | ForgeDocument::TensorGraph(_) => None,
+            | ForgeDocument::TensorGraph(_)
+            // A catalog's messages are formatted by the host, never called
+            // (docs/adr/0158, D5).
+            | ForgeDocument::MessageCatalog(_) => None,
         }
     }
 

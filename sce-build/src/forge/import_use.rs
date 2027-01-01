@@ -704,6 +704,12 @@ impl Names<'_> {
                 }
                 Ok(())
             }
+            // A catalog names its message set; the records of its cases are the
+            // message set's own imports (docs/adr/0158, D2).
+            ForgeDocument::MessageCatalog(m) => {
+                self.name(&m.of);
+                Ok(())
+            }
             // A field's type names each enum and each record it holds, at every
             // depth (docs/adr/0086): a record's import is otherwise used nowhere
             // a value is read.

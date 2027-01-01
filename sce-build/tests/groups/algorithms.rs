@@ -10,6 +10,8 @@ mod common;
 mod a_body_that_returns_its_buffer_is_judged;
 #[path = "../a_body_that_walks_a_list_of_records_is_judged.rs"]
 mod a_body_that_walks_a_list_of_records_is_judged;
+#[path = "../a_catalog_that_misses_a_case_or_mistypes_an_argument_fails_generation.rs"]
+mod a_catalog_that_misses_a_case_or_mistypes_an_argument_fails_generation;
 #[path = "../a_change_outside_a_viewers_relations_leaves_its_value_byte_identical.rs"]
 mod a_change_outside_a_viewers_relations_leaves_its_value_byte_identical;
 #[path = "../a_collection_keeps_the_order_its_entries_were_inserted_in.rs"]

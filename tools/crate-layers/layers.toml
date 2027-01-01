@@ -260,6 +260,7 @@ modules = [
     "forge::link_send",
     "forge::map_order",
     "forge::map_searches",
+    "forge::message_catalog",
     "forge::message_format",
     "forge::model_answer",
     "forge::narrowing",

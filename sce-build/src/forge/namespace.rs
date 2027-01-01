@@ -258,6 +258,9 @@ fn declarations(parsed: &ParsedForge) -> Vec<(&str, Declared)> {
         // A tensor graph's values are named by its own elements and held to
         // one definition each by the tensor-graph parser (docs/adr/0177, D5).
         | ForgeDocument::TensorGraph(_)
+        // A catalog holds no expression: a message's variables are named by
+        // MessageFormat 2 in the message's own scope (docs/adr/0158, D2).
+        | ForgeDocument::MessageCatalog(_)
         | ForgeDocument::Statechart(_) => {}
     }
     out

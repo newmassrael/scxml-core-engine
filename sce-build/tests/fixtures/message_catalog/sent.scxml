@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- How an order was sent, and three values no function of a message takes: a flag,
+     a list and a text that may be absent. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="event-schema" name="sent"
+       sce:event-name="shop.sent">
+  <sce:import kind="enum" src="channel.scxml" as="Channel"/>
+  <datamodel>
+    <data id="channel" sce:type="enum:Channel" sce:direction="in"/>
+    <data id="gift" sce:type="bool" sce:direction="in"/>
+    <data id="parts" sce:type="list&lt;uint8&gt;[4]" sce:direction="in"/>
+    <data id="note" sce:type="optional&lt;string[40]&gt;" sce:direction="in"/>
+  </datamodel>
+</scxml>

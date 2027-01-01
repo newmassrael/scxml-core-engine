@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- message-catalog: the texts of one message set in one language, each a
+     message in MessageFormat 2. A job's outcome, the union example beside
+     this file, is told in English: how long a finished job took, and that
+     one failed. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="message-catalog" name="job_outcome_en" xml:lang="en">
+  <sce:import kind="union" src="union.scxml" as="JobOutcome"/>
+  <sce:messages of="JobOutcome">
+    <sce:message case="ok">.input {$elapsed_ms :integer}
+.match $elapsed_ms
+one {{Done in {$elapsed_ms} millisecond.}}
+*   {{Done in {$elapsed_ms} milliseconds.}}</sce:message>
+    <sce:message case="error">The job failed.</sce:message>
+    <sce:message case="timeout">The job was stopped after {$elapsed_ms} ms.</sce:message>
+  </sce:messages>
+</scxml>

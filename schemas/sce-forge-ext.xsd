@@ -139,6 +139,9 @@
       <!-- docs/adr/0177, D5: one exact integer function written as TOSA's
            operator graph, of TOSA 1.1.0's integer profile. -->
       <xs:enumeration value="tensor-graph"/>
+      <!-- docs/adr/0158, D2: the texts of one message set in one language,
+           each a message of MessageFormat 2. -->
+      <xs:enumeration value="message-catalog"/>
     </xs:restriction>
   </xs:simpleType>
 
@@ -5415,6 +5418,31 @@
       <xs:attribute name="least" type="xs:string"/>
       <xs:attribute name="most" type="xs:string"/>
       <xs:anyAttribute namespace="##local" processContents="skip"/>
+    </xs:complexType>
+  </xs:element>
+
+  <!-- The messages of a message catalog (docs/adr/0158, D2), one child of its
+       `<scxml>`: `of` the alias of the message set, an imported union or
+       closed enum, and one `<sce:message case>` for each case of it, its
+       text one message of MessageFormat 2, nothing trimmed. `message` is
+       declared here, beside the set that holds it: the `<sce:message>` of a
+       test port type is the global declaration above, an element of another
+       shape. Mixed, so the parser refuses an element in a message with its
+       own diagnostic. -->
+  <xs:element name="messages">
+    <xs:complexType>
+      <xs:sequence>
+        <xs:element name="message" minOccurs="0" maxOccurs="unbounded">
+          <xs:complexType mixed="true">
+            <xs:sequence>
+              <xs:any namespace="##any" processContents="skip"
+                      minOccurs="0" maxOccurs="unbounded"/>
+            </xs:sequence>
+            <xs:attribute name="case" type="xs:string" use="required"/>
+          </xs:complexType>
+        </xs:element>
+      </xs:sequence>
+      <xs:attribute name="of" type="xs:string" use="required"/>
     </xs:complexType>
   </xs:element>
 

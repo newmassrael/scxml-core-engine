@@ -2088,6 +2088,56 @@ pub enum ValidationError {
         witness: Option<String>,
     },
 
+    /// docs/adr/0158, D2 and D3: a message catalog whose messages and the
+    /// cases of its message set are not one to one, whose message set is an
+    /// open enum, or whose language is no canonical language identifier.
+    /// `subject` is what the refusal is about: a case, the message set or the
+    /// language as written.
+    ///
+    /// Wire code: `validation/message-catalog`.
+    #[error("message catalog '{catalog}' in '{language}': {detail} (docs/adr/0158, D1 to D3)")]
+    MessageCatalog {
+        catalog: String,
+        language: String,
+        subject: String,
+        detail: String,
+    },
+
+    /// docs/adr/0158, D3: a message of a catalog that is none of MessageFormat 2
+    /// (UTS #35 Part 9), or holds markup. `error` is the name the
+    /// specification gives what is wrong.
+    ///
+    /// Wire code: `validation/message-syntax`.
+    #[error(
+        "message catalog '{catalog}' in '{language}', the message of '{case}': {detail} \
+         (docs/adr/0158, D3)"
+    )]
+    MessageSyntax {
+        catalog: String,
+        language: String,
+        case: String,
+        error: String,
+        detail: String,
+    },
+
+    /// docs/adr/0158, D3 and D4: a message of a catalog that reads a variable
+    /// its case does not have, applies a function or an option the registry
+    /// does not hold or to a type it does not take, or has a key its selector
+    /// can never choose. `subject` is what the message writes that is refused.
+    ///
+    /// Wire code: `validation/message-argument`.
+    #[error(
+        "message catalog '{catalog}' in '{language}', the message of '{case}': {detail} \
+         (docs/adr/0158, D3 and D4)"
+    )]
+    MessageArgument {
+        catalog: String,
+        language: String,
+        case: String,
+        subject: String,
+        detail: String,
+    },
+
     /// docs/adr/0151, D2: the key a view's result names is not one the build
     /// infers by the rules of functional dependency (a table's key; a join's
     /// pair of keys, or the left side's alone where it joins on the right

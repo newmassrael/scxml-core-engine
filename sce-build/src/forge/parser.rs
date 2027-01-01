@@ -22,6 +22,7 @@ use crate::forge::value_type::{
 use crate::read_ledger;
 use crate::rows::Placed as _;
 
+mod message_catalog;
 mod seam;
 mod tensor_graph;
 
@@ -1270,6 +1271,9 @@ fn parse_forge_from_node(
         ForgeKind::Seam => seam::parse_seam(root, label).map(ForgeDocument::Seam),
         ForgeKind::TensorGraph => {
             tensor_graph::parse_tensor_graph(root, label).map(ForgeDocument::TensorGraph)
+        }
+        ForgeKind::MessageCatalog => {
+            message_catalog::parse_message_catalog(root, label).map(ForgeDocument::MessageCatalog)
         }
         // A `test-component` is a statechart (docs/SCE_TEST_PROFILE.md
         // §11.5), read by the statechart parser.

@@ -1235,6 +1235,9 @@ references against a real document and drift silently.
 | `validation/mesh-rpc-duplicate-target` | `validation` | no | SCE Mesh §9.5 |
 | `validation/mesh-rpc-missing-target` | `validation` | no | SCE Mesh §9.5 |
 | `validation/mesh-rpc-reserved-param` | `validation` | no | SCE Mesh §9.5 |
+| `validation/message-argument` | `validation` | no | ADR 0158 D3 |
+| `validation/message-catalog` | `validation` | no | ADR 0158 D3 |
+| `validation/message-syntax` | `validation` | no | ADR 0158 D3 |
 | `validation/migration-chain-broken` | `validation` | no | ADR 0109 D11 |
 | `validation/migration-not-total` | `validation` | no | ADR 0109 D11 |
 | `validation/migration-shape-unreadable` | `validation` | no | ADR 0109 D11 |

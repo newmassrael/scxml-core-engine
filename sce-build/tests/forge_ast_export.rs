@@ -454,6 +454,9 @@ const FIXTURE_PER_KIND: &[(&str, &str)] = &[
     // docs/adr/0177, D5: a tensor graph of an argument of each form and the
     // extension its rounding mode requires.
     ("tensor-graph", "tensor_graph_ast_export_min.scxml"),
+    // docs/adr/0158, D2: a catalog of a message that reads an argument and one
+    // that reads none.
+    ("message-catalog", "message_catalog_ast_export_min.scxml"),
 ];
 
 #[test]

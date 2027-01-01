@@ -93,7 +93,8 @@ pub fn first_in(doc: &ForgeDocument) -> Option<JsonObjectSite> {
         | ForgeDocument::View(_)
         | ForgeDocument::Inductive(_)
         | ForgeDocument::Seam(_)
-        | ForgeDocument::TensorGraph(_) => None,
+        | ForgeDocument::TensorGraph(_)
+        | ForgeDocument::MessageCatalog(_) => None,
     }
 }
 

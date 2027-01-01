@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- The messages a shop tells a customer (docs/adr/0158, D1). -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="enum" name="shop_message_id" sce:underlying-type="uint8">
+  <datamodel>
+    <data id="variants">
+      <sce:variant name="cartEmpty" value="0"/>
+      <sce:variant name="cartItems" value="1"/>
+      <sce:variant name="paidTo" value="2"/>
+      <sce:variant name="total" value="3"/>
+      <sce:variant name="visit" value="4"/>
+      <sce:variant name="sent" value="5"/>
+    </data>
+  </datamodel>
+</scxml>

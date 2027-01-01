@@ -83,7 +83,8 @@ const fn asked(kind: ForgeKind) -> bool {
         | ForgeKind::Exploration
         | ForgeKind::View
         | ForgeKind::Seam
-        | ForgeKind::TensorGraph => false,
+        | ForgeKind::TensorGraph
+        | ForgeKind::MessageCatalog => false,
     }
 }
 

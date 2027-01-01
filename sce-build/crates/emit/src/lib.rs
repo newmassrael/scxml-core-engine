@@ -5738,6 +5738,11 @@ pub fn compile_forge_from_parsed(
     // types and its compile time constants (docs/adr/0177, D5).
     let tensor_graph = forge::tensor_graph::checked(parsed, base_dir, label.diagnostic_label)?;
 
+    // A message catalog's messages and the cases of its message set are one to
+    // one, and each message is one of MessageFormat 2 that reads the arguments
+    // of its case by functions that take them (docs/adr/0158, D3).
+    forge::message_catalog::check(parsed, base_dir, label.diagnostic_label)?;
+
     // A test template's positions below a field of an imported record or a
     // case of an imported union are typed by those documents, and its
     // references by the templates they name: what the parser could not ask
@@ -11627,7 +11632,10 @@ fn discover_stateful_member_methods(
         | ForgeDocument::Seam(_)
         // A tensor graph is one function a host calls (docs/adr/0177, D9);
         // no expression calls it through its alias yet.
-        | ForgeDocument::TensorGraph(_) => Vec::new(),
+        | ForgeDocument::TensorGraph(_)
+        // A catalog's messages are formatted by the host (docs/adr/0158, D5);
+        // nothing is called on its alias.
+        | ForgeDocument::MessageCatalog(_) => Vec::new(),
     }
 }
 

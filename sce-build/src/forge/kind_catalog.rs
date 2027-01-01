@@ -53,7 +53,8 @@ pub enum KindRole {
     Behavior,
     /// Computes an answer from its inputs when called.
     Computation,
-    /// Declares the shape of data: bytes on a wire, a value set, a payload.
+    /// Declares the shape of data: bytes on a wire, a value set, a payload,
+    /// or the texts a message set is written as (docs/adr/0158, D2).
     DataFormat,
     /// Describes the platform the behaviour runs on rather than the
     /// behaviour: endpoints, memory, execution contexts, containers.
@@ -1294,6 +1295,51 @@ pub const fn guide(kind: ForgeKind) -> KindGuide {
                  (docs/adr/0170, D2)",
             ],
             example: Example::Document(checkout_file!("sce-build/kind-examples/seam.scxml")),
+        },
+        K::MessageCatalog => KindGuide {
+            role: KindRole::DataFormat,
+            summary: "The texts of one message set in one language: for each case of a union, or \
+                      each variant of a closed enum, one message in Unicode MessageFormat 2, \
+                      held to the arguments its case carries.",
+            choose_when: &[
+                "the text gives the sentences a person reads for each of a program's messages, \
+                 in one language, to stand beside the same messages in other languages",
+                "a sentence changes its words with a count, or writes a number, a date or a \
+                 time as its language writes them",
+            ],
+            distinct_from: &[
+                apart!(
+                    K::TextTemplate,
+                    "a text template is one text a program renders, the same bytes everywhere; \
+                     a message of a catalog is formatted by the host in the reader's language",
+                ),
+                apart!(
+                    K::Union,
+                    "a union declares which messages there are and the arguments each carries; a \
+                     catalog is their text in one language, and declares none",
+                ),
+                apart!(
+                    K::Enum,
+                    "an enum names a closed set of values; a catalog gives each of them, or each \
+                     case of a union over them, its sentence",
+                ),
+            ],
+            notes: &[
+                "xml:lang on the root is the catalog's language, a BCP 47 tag in its canonical \
+                 form (validation/message-catalog)",
+                "one <sce:messages of> names the message set, an imported union or closed enum, \
+                 and holds one <sce:message case> for each case of it, its text one message of \
+                 MessageFormat 2 (validation/message-syntax)",
+                "a variable $x of a message is the field x of its case's record; :string, \
+                 :integer, :number, :sce:date, :sce:time, :sce:datetime and, in a Korean \
+                 catalog, :sce:particle are the functions there are \
+                 (validation/message-argument)",
+                "a moment is a record:<alias> of sce:std/time/instant.scxml and a wall clock's \
+                 date and time one of sce:std/time/civil_date_time.scxml, never an int64",
+                "a catalog is read and checked, and no backend generates one yet (docs/adr/0158, \
+                 D5)",
+            ],
+            example: Example::Document(checkout_file!("sce-build/kind-examples/message-catalog.scxml")),
         },
         K::TensorGraph => KindGuide {
             role: KindRole::Computation,

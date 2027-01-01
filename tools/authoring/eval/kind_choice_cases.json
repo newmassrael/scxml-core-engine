@@ -142,6 +142,11 @@
       "prose": "A wristband classifies a gesture from four eight-bit motion features with a small quantized network trained elsewhere: the features are multiplied by a fixed four-by-three weight matrix, the integer scores are scaled back to eight bits, and the gesture with the highest score is the answer. The weights ship with the firmware, and the answer must be the same, bit for bit, on the wristband, on the phone and in the simulator."
     },
     {
+      "id": "parking-notices-in-english",
+      "kind": "message-catalog",
+      "prose": "The parking machine raises three notices: the bay is free, the bay is taken until a moment, and some number of minutes are left. These are their English sentences, written by a translator beside the French ones: The bay is free. The bay is taken until the time given. One minute is left, or, for any other number, that many minutes are left. Each notice has exactly one sentence, and the number and the moment are written the way English writes them."
+    },
+    {
       "id": "reminder-time",
       "kind": "union",
       "prose": "A reminder's time is one of three kinds. At a clock time, it gives the hour and the minute. Before an event, it gives the number of minutes before the event starts. Never, it gives nothing more. Which kind a reminder is decides which of these numbers it has, and a reminder never carries a number its kind does not use."

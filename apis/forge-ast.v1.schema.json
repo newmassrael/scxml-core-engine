@@ -1783,6 +1783,24 @@
         }
       ]
     },
+    "CatalogMessage": {
+      "description": "One message of a catalog: the case it is the text of, and the text.",
+      "properties": {
+        "case": {
+          "description": "The case of the union, or the variant of the enum.",
+          "type": "string"
+        },
+        "text": {
+          "description": "The message in MessageFormat 2, as written.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "case",
+        "text"
+      ],
+      "type": "object"
+    },
     "CborEntry": {
       "description": "One entry of a CBOR codec's map (SCE_FORGE.md §4.6).",
       "properties": {
@@ -6237,6 +6255,53 @@
             "profile"
           ],
           "type": "object"
+        },
+        {
+          "description": "The texts of one message set in one language. See [`MessageCatalogModel`].",
+          "properties": {
+            "kind": {
+              "enum": [
+                "message-catalog"
+              ],
+              "type": "string"
+            },
+            "language": {
+              "description": "The language the messages are in, `xml:lang`: a Unicode language identifier in its canonical form.",
+              "type": "string"
+            },
+            "messages": {
+              "description": "The messages, in document order, no two of one case.",
+              "items": {
+                "$ref": "#/definitions/CatalogMessage"
+              },
+              "type": "array"
+            },
+            "name": {
+              "type": "string"
+            },
+            "of": {
+              "description": "The alias of the imported union or closed enum the messages are of.",
+              "type": "string"
+            },
+            "source_location": {
+              "anyOf": [
+                {
+                  "$ref": "#/definitions/SourceLocation"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Post-preprocessor source position of the `<scxml sce:kind=\"message-catalog\">` root element, where a refusal of the whole document anchors."
+            }
+          },
+          "required": [
+            "kind",
+            "language",
+            "name",
+            "of"
+          ],
+          "type": "object"
         }
       ]
     },
@@ -6779,6 +6844,13 @@
           "description": "An exact integer function written as TOSA's operator graph over tensors of static shapes — docs/adr/0177, D1 and D5: its inputs, its outputs and its operators, whose meaning is the function TOSA 1.1.0's integer profile defines (D2). Read and checked on every backend; no backend lowers it yet, so generation refuses it by name (`generate/unsupported-feature`).",
           "enum": [
             "tensor_graph"
+          ],
+          "type": "string"
+        },
+        {
+          "description": "The texts of one message set in one language — docs/adr/0158, D2: a message in MessageFormat 2 for each case of a union, or each variant of a closed enum, held to the grammar and to the arguments of its case when the document is read. Read and checked on every backend; no backend generates one yet, so generation refuses it by name (`generate/unsupported-feature`).",
+          "enum": [
+            "message_catalog"
           ],
           "type": "string"
         }

@@ -551,7 +551,7 @@ producer side really holds is that it says when it did not validate.
 
 The `sce:kind` attribute on the root `<scxml>` element selects the
 forge kind the document compiles to. The closed value set is the
-thirty-five variants of `ForgeKind`, written in the `sce:kind` attribute
+thirty-six variants of `ForgeKind`, written in the `sce:kind` attribute
 as the kebab-case tokens below (source of truth:
 `sce-build/src/forge/model.rs` `ForgeKind::from_attr`; see
 `forge_kinds_catalog.md` for the stateful/stateless/inline-eligible
@@ -568,6 +568,7 @@ test-template          test-port-type test-component
 test-configuration     test-case      test-suite
 properties             exploration  view
 inductive              seam           tensor-graph
+message-catalog
 ```
 
 `inductive` (docs/adr/0164, D1) is a recursive group of types: one `<sce:record name>` per
@@ -649,6 +650,35 @@ language's type does not state it), whose outputs are one record of such arrays;
 domain is narrower than those types hold, the function checks each input at its entry and
 reports one outside it as the forge runtime's `precondition` failure. Its values are held bit
 for bit to the reference evaluator's by the numerical harness on every backend.
+
+`message-catalog` (docs/adr/0158, D2) is the texts of one message set in one language. Its
+`xml:lang` is the language: a language, and where the text is of one a script, a region and
+variants, as a BCP 47 tag in its canonical form with no extension. One
+`<sce:messages of="Alias">` names the message set, a union or a closed enum the document
+imports, and holds one `<sce:message case="...">` for each case of the union or variant of the
+enum, its character data one message of Unicode MessageFormat 2 (UTS #35 Part 9, at the version
+`unicode/pin.toml` names), nothing trimmed. A case with no message, a message of no case, two
+messages of one case, an open enum (`sce:strict-variants="false"`) as the message set and a
+language not in its canonical form are `validation/message-catalog`; a text the grammar or the
+data model of MessageFormat 2 refuses, and markup (`{#b}`), are `validation/message-syntax`. A
+variable `$x` is the field `x` of the case's record or a name the message declares, and a
+function is one of a closed registry (D4): `:string` takes a `string[N]`, and an
+`enum:<alias>` where it selects; `:integer` a fixed-width integer; `:number` that, a
+`float32`, a `float64` or a `decimal(P, S)`; `:sce:date`, `:sce:time` and `:sce:datetime` a
+`record:<alias>` of `sce:std/time/instant.scxml` or `sce:std/time/civil_date_time.scxml`, and
+`:sce:date` one of `sce:std/time/civil_date.scxml`; `:sce:particle`, in a Korean catalog alone,
+a value one of the others formats. A placeholder with no function takes its type's. An option is
+a literal its function accepts: of `:integer` and `:number` those the specification defines
+(`:number`'s `minimumFractionDigits` is no more than its `maximumFractionDigits`, and a
+`roundingIncrement` other than 1 needs the two equal); `length` (`long`, `medium`, `short`) of
+the three date and time functions and `precision` (`minute`, `second`) of those that write a
+time; `pair` (`topic`, `subject`, `object`, `with`, `toward`), always written, of
+`:sce:particle`. A key of a `.match` is one its selector can choose: a variant of an enum; for a
+number a plural category (`zero`, `one`, `two`, `few`, `many`, `other`), except under
+`select=exact`, or a number of the argument's type in its shortest form (`1.5`, never `1.50`).
+Any other variable, function, option or key is `validation/message-argument`. Which of the six
+categories the catalog's language has is not asked. Generating a catalog is refused by name on
+every backend (`generate/unsupported-feature`), its own refusals first.
 
 `properties` and `exploration` are the documents of a formal judgement of one machine
 (docs/adr/0115, D15), declarations that emit nothing on any backend and are read by
@@ -16426,6 +16456,9 @@ Codes that the author can avoid by writing a better SCXML /
 | `tensor-graph/constant-digest-mismatch` | Validation |
 | `tensor-graph/argument-not-constant` | Validation |
 | `tensor-graph/unpredictable-reachable` | Validation |
+| `validation/message-catalog` | Validation |
+| `validation/message-syntax` | Validation |
+| `validation/message-argument` | Validation |
 | `timer/period-below-tick-rate` | Validation |
 | `timer/slot-overflow` | Mesh Deploy |
 | `extern/symbol-not-in-whitelist` | Validation |

@@ -260,7 +260,8 @@ fn positions(parsed: &ParsedForge) -> Vec<Position> {
         | ForgeDocument::TestCase(_)
         | ForgeDocument::Properties(_)
         | ForgeDocument::Exploration(_)
-        | ForgeDocument::TensorGraph(_) => Vec::new(),
+        | ForgeDocument::TensorGraph(_)
+        | ForgeDocument::MessageCatalog(_) => Vec::new(),
     }
 }
 

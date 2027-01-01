@@ -387,6 +387,11 @@ fn forge_doc_provenance(doc: &ForgeDocument) -> (&'static str, &str, &Option<Sou
             &m.name,
             &m.source_location,
         ),
+        ForgeDocument::MessageCatalog(m) => (
+            "<scxml sce:kind=\"message-catalog\">",
+            &m.name,
+            &m.source_location,
+        ),
     }
 }
 

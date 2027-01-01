@@ -166,6 +166,7 @@ sha2 = "0.10"
 # this line, the pin file and the lock together.
 icu_properties = { version = "=2.2.0", default-features = false, features = ["compiled_data"] }
 icu_normalizer = { version = "=2.2.0", default-features = false, features = ["compiled_data"] }
+icu_locale_core = { version = "=2.2.0", default-features = false, features = ["alloc"] }
 
 # Release profile optimized for W3C test throughput
 [profile.release]

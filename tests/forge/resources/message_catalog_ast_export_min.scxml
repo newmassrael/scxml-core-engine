@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/adr/0158, D2: the smallest catalog that holds a message that reads an
+     argument and one that reads none, over the union of the sibling export
+     fixture. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="message-catalog" name="message_catalog_ast_export_min" xml:lang="en">
+  <sce:import kind="union" src="union_ast_export_min.scxml" as="Kind"/>
+  <sce:messages of="Kind">
+    <sce:message case="a">A is {$payload_byte}.</sce:message>
+    <sce:message case="b">B.</sce:message>
+  </sce:messages>
+</scxml>

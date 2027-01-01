@@ -57,6 +57,9 @@ const PICTURES: &[(&str, &[&str])] = &[
     ("interpolation", &["curve.svg"]),
     ("link", &["structure.svg"]),
     ("lookup", &["mapping.svg"]),
+    // A message catalog is a list of texts; its reading is the pseudocode
+    // page, where each message is a line (docs/adr/0158, D2).
+    ("message-catalog", &[]),
     ("observer", &["thresholds.svg"]),
     // A procedure is the statechart figure of its states.
     ("procedure", &["document.svg"]),

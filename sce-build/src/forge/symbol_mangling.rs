@@ -509,6 +509,7 @@ fn forge_doc_name(doc: &ForgeDocument) -> &str {
         ForgeDocument::Inductive(m) => &m.name,
         ForgeDocument::Seam(m) => &m.name,
         ForgeDocument::TensorGraph(m) => &m.name,
+        ForgeDocument::MessageCatalog(m) => &m.name,
     }
 }
 

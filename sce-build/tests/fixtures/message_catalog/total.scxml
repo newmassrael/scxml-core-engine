@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- What an order costs, and by how much a price was reduced. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="event-schema" name="total"
+       sce:event-name="shop.total">
+  <datamodel>
+    <data id="amount" sce:type="decimal(10, 2)" sce:direction="in"/>
+    <data id="ratio" sce:type="float64" sce:direction="in"/>
+  </datamodel>
+</scxml>

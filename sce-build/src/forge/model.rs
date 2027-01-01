@@ -284,6 +284,13 @@ pub enum ForgeKind {
     /// lowers it yet, so generation refuses it by name
     /// (`generate/unsupported-feature`).
     TensorGraph,
+    /// The texts of one message set in one language — docs/adr/0158, D2: a
+    /// message in MessageFormat 2 for each case of a union, or each variant of a
+    /// closed enum, held to the grammar and to the arguments of its case when
+    /// the document is read. Read and checked on every backend; no backend
+    /// generates one yet, so generation refuses it by name
+    /// (`generate/unsupported-feature`).
+    MessageCatalog,
 }
 
 impl ForgeKind {
@@ -364,6 +371,7 @@ impl ForgeKind {
         "inductive",
         "seam",
         "tensor-graph",
+        "message-catalog",
     ];
 
     /// This kind's `sce:kind` attribute value — the inverse of
@@ -414,6 +422,7 @@ impl ForgeKind {
             Self::Inductive => "inductive",
             Self::Seam => "seam",
             Self::TensorGraph => "tensor-graph",
+            Self::MessageCatalog => "message-catalog",
         }
     }
 
@@ -455,6 +464,7 @@ impl ForgeKind {
             "inductive" => Some(Self::Inductive),
             "seam" => Some(Self::Seam),
             "tensor-graph" => Some(Self::TensorGraph),
+            "message-catalog" => Some(Self::MessageCatalog),
             _ => None,
         }
     }
@@ -566,6 +576,8 @@ impl ForgeKind {
             // docs/adr/0177, D2: a tensor graph is a function, and its document
             // has no instance.
             Self::TensorGraph => false,
+            // docs/adr/0158, D5: a catalog is data the host formats by.
+            Self::MessageCatalog => false,
         }
     }
 
@@ -686,6 +698,8 @@ impl ForgeKind {
             // failure; one that checks nothing computes on arrays alone
             // (`ForgeDocument::runtime_dep`).
             Self::TensorGraph => RuntimeDep::ForgeRuntime,
+            // No backend generates a message catalog yet (docs/adr/0158).
+            Self::MessageCatalog => RuntimeDep::None,
         }
     }
 
@@ -728,6 +742,7 @@ impl ForgeKind {
                 | Self::Inductive
                 | Self::Seam
                 | Self::TensorGraph
+                | Self::MessageCatalog
         )
     }
 }
@@ -770,6 +785,7 @@ impl std::fmt::Display for ForgeKind {
             Self::Inductive => write!(f, "inductive"),
             Self::Seam => write!(f, "seam"),
             Self::TensorGraph => write!(f, "tensor-graph"),
+            Self::MessageCatalog => write!(f, "message-catalog"),
         }
     }
 }
@@ -10476,6 +10492,10 @@ pub enum ForgeDocument {
     /// [`TensorGraphModel`].
     #[serde(rename = "tensor-graph")]
     TensorGraph(TensorGraphModel),
+    /// The texts of one message set in one language. See
+    /// [`MessageCatalogModel`].
+    #[serde(rename = "message-catalog")]
+    MessageCatalog(MessageCatalogModel),
 }
 
 impl ForgeDocument {
@@ -10515,6 +10535,7 @@ impl ForgeDocument {
             Self::Inductive(m) => &m.name,
             Self::Seam(m) => &m.name,
             Self::TensorGraph(m) => &m.name,
+            Self::MessageCatalog(m) => &m.name,
         }
     }
 
@@ -10556,6 +10577,7 @@ impl ForgeDocument {
             Self::Inductive(_) => ForgeKind::Inductive,
             Self::Seam(_) => ForgeKind::Seam,
             Self::TensorGraph(_) => ForgeKind::TensorGraph,
+            Self::MessageCatalog(_) => ForgeKind::MessageCatalog,
         }
     }
 
@@ -10663,6 +10685,9 @@ impl ForgeDocument {
             // A tensor graph's values are tensors, read where its function is
             // called (docs/adr/0177, D5), never through its alias as a record.
             Self::TensorGraph(_) => return None,
+            // A catalog holds the texts of its message set's cases, which no
+            // expression reads (docs/adr/0158, D5).
+            Self::MessageCatalog(_) => return None,
         })
     }
 
@@ -10789,6 +10814,7 @@ impl ForgeDocument {
                     RuntimeDep::None
                 }
             }
+            Self::MessageCatalog(_) => self.kind().max_runtime_dep(),
         }
     }
 }
@@ -12514,6 +12540,82 @@ impl SeamModel {
     }
 }
 
+// ── Message-catalog kind ───────────────────────────────────────
+
+/// Message-catalog document — docs/adr/0158, D2: the texts of one message set
+/// in one language.
+///
+/// Schema (per `<scxml sce:kind="message-catalog" xml:lang="…">` body): one
+/// `<sce:messages of>` naming the message set, an imported union or closed
+/// enum, which holds one `<sce:message case>` per case of it, each one message
+/// of MessageFormat 2 as its character data, nothing trimmed. The parser holds
+/// the language tag to its canonical form and no case to two messages; each
+/// message's grammar, its arguments and whether every case has one are asked
+/// where the message set is read ([`crate::forge::message_catalog::check`]).
+#[derive(Debug, Clone, Serialize)]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
+pub struct MessageCatalogModel {
+    pub name: String,
+    /// The language the messages are in, `xml:lang`: a Unicode language
+    /// identifier in its canonical form.
+    pub language: String,
+    /// The alias of the imported union or closed enum the messages are of.
+    pub of: String,
+    /// The messages, in document order, no two of one case.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub messages: Vec<CatalogMessage>,
+    /// Post-preprocessor source position of the
+    /// `<scxml sce:kind="message-catalog">` root element, where a refusal of
+    /// the whole document anchors.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_location: Option<SourceLocation>,
+}
+
+/// One message of a catalog: the case it is the text of, and the text.
+#[derive(Debug, Clone, Serialize)]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
+pub struct CatalogMessage {
+    /// The case of the union, or the variant of the enum.
+    pub case: String,
+    /// The message in MessageFormat 2, as written.
+    pub text: String,
+    /// Row of the `<sce:message>` element, where a refusal of it as a whole
+    /// anchors.
+    #[serde(skip, default)]
+    pub source_line: Option<u32>,
+    /// Where each run of the element's character data begins: its place in
+    /// [`Self::text`] and its row, in order. A comment inside the element parts
+    /// two runs.
+    #[serde(skip, default)]
+    pub runs: Vec<TextRun>,
+}
+
+impl CatalogMessage {
+    /// The row of the byte `at` of [`Self::text`]: the row its run begins in
+    /// and the line breaks between, a line break written as a character
+    /// reference counted as one.
+    pub fn line_at(&self, at: usize) -> Option<u32> {
+        let Some(run) = self.runs.iter().rev().find(|run| run.at <= at) else {
+            return self.source_line;
+        };
+        let breaks = self.text.bytes().take(at).skip(run.at);
+        let below = breaks.filter(|byte| *byte == b'\n').count();
+        Some(
+            run.line
+                .saturating_add(u32::try_from(below).unwrap_or(u32::MAX)),
+        )
+    }
+}
+
+/// Where one run of a message's character data begins.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TextRun {
+    /// The run's first byte in the message's text.
+    pub at: usize,
+    /// The row it is written in.
+    pub line: u32,
+}
+
 // ── Tensor-graph kind ──────────────────────────────────────────
 
 /// Tensor-graph document — docs/adr/0177, D5: one exact integer function,
@@ -13634,7 +13736,7 @@ mod tests {
     fn forge_kind_attr_names_round_trip() {
         assert_eq!(
             ForgeKind::ALL_ATTR_NAMES.len(),
-            35,
+            36,
             "the kind vocabulary changed size — every arm below counts it"
         );
         let mut seen: BTreeSet<&'static str> = BTreeSet::new();

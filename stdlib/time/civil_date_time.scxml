@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  sce:std/time/civil_date_time.scxml — a proleptic Gregorian date and a time
+  on a wall clock, of no zone: the record a message of a catalog takes one as
+  (docs/adr/0158, D4). The date is written as civil_date.scxml writes it. A
+  host writes it as it is, so a machine that speaks of the time of a zone
+  other than the reader's sends the civil date-time it means.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0"
+       sce:kind="event-schema"
+       name="civil_date_time"
+       sce:event-name="time.civil_date_time">
+  <datamodel>
+    <data id="year" sce:type="int32" sce:direction="in"/>
+    <data id="month" sce:type="uint8" sce:direction="in"/>
+    <data id="day" sce:type="uint8" sce:direction="in"/>
+    <data id="hour" sce:type="uint8" sce:direction="in"/>
+    <data id="minute" sce:type="uint8" sce:direction="in"/>
+    <data id="second" sce:type="uint8" sce:direction="in"/>
+  </datamodel>
+</scxml>

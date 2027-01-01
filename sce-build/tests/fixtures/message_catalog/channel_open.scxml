@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- The channels as an open set: a number no variant names is a value of it, so it
+     is no message set (docs/adr/0158, D1). -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="enum" name="channel_open" sce:underlying-type="uint8"
+       sce:strict-variants="false">
+  <datamodel>
+    <data id="variants">
+      <sce:variant name="mail" value="0"/>
+      <sce:variant name="courier" value="1"/>
+    </data>
+  </datamodel>
+</scxml>

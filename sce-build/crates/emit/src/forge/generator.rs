@@ -1511,6 +1511,12 @@ pub fn generate_cpp_with_imports_and_externs(
             options,
             crate::generator::Language::Cpp,
         )?,
+        // docs/adr/0158, D5 and D8: a message catalog is read and checked, and
+        // refused by name on a backend not in
+        // `codegen_matrix::MESSAGE_CATALOG_BACKENDS`.
+        ForgeDocument::MessageCatalog(m) => {
+            return Err(crate::forge::message_catalog::document_ungenerated(m).into())
+        }
         // docs/adr/0092, section 7, the C++ row: a union is a struct of one
         // `std::variant`, an alternative per case. A backend not in
         // `codegen_matrix::UNION_BACKENDS` refuses its document by name in its
@@ -35505,6 +35511,12 @@ pub fn generate_kotlin_with_imports(
             options,
             crate::generator::Language::Kotlin,
         )?,
+        // docs/adr/0158, D5 and D8: a message catalog is read and checked, and
+        // refused by name on a backend not in
+        // `codegen_matrix::MESSAGE_CATALOG_BACKENDS`.
+        ForgeDocument::MessageCatalog(m) => {
+            return Err(crate::forge::message_catalog::document_ungenerated(m).into())
+        }
         // docs/adr/0092, section 7: Kotlin lowers a union to a sealed
         // interface, one case per variant of its tag's enum.
         ForgeDocument::Union(m) => render_union_kotlin(&env, m, imports, options)?,
@@ -35942,6 +35954,12 @@ pub fn generate_rust_with_imports_and_externs(
             options,
             crate::generator::Language::Rust,
         )?,
+        // docs/adr/0158, D5 and D8: a message catalog is read and checked, and
+        // refused by name on a backend not in
+        // `codegen_matrix::MESSAGE_CATALOG_BACKENDS`.
+        ForgeDocument::MessageCatalog(m) => {
+            return Err(crate::forge::message_catalog::document_ungenerated(m).into())
+        }
         // docs/adr/0092, section 7: Rust lowers a union to an enum, one
         // variant per variant of its tag's enum.
         ForgeDocument::Union(m) => render_union_rust(&env, m, imports, options)?,
@@ -40729,6 +40747,12 @@ pub fn generate_go_with_imports(
             options,
             crate::generator::Language::Go,
         )?,
+        // docs/adr/0158, D5 and D8: a message catalog is read and checked, and
+        // refused by name on a backend not in
+        // `codegen_matrix::MESSAGE_CATALOG_BACKENDS`.
+        ForgeDocument::MessageCatalog(m) => {
+            return Err(crate::forge::message_catalog::document_ungenerated(m).into())
+        }
         // docs/adr/0092, section 7, the Go row: a union is a value struct of
         // its tag and one member per case that holds a record.
         ForgeDocument::Union(m) => render_union_go(&env, m, imports, options)?,
@@ -41028,6 +41052,12 @@ pub fn generate_python_with_imports(
             options,
             crate::generator::Language::Python,
         )?,
+        // docs/adr/0158, D5 and D8: a message catalog is read and checked, and
+        // refused by name on a backend not in
+        // `codegen_matrix::MESSAGE_CATALOG_BACKENDS`.
+        ForgeDocument::MessageCatalog(m) => {
+            return Err(crate::forge::message_catalog::document_ungenerated(m).into())
+        }
         // docs/adr/0092, section 7, the Python row: a union is a class and one
         // frozen dataclass per case derived from it.
         ForgeDocument::Union(m) => render_union_python(&env, m, imports, options)?,
@@ -41336,7 +41366,7 @@ pub fn generate_swift_with_imports(
         // docs/adr/0177, D9: what the lowering refuses of a graph
         // (`tensor_graph::lowering`) it refuses by name where the unit is
         // rendered, for every lane alike.
-        ForgeDocument::TensorGraph(_) => None,
+        ForgeDocument::TensorGraph(_) | ForgeDocument::MessageCatalog(_) => None,
         _ => {
             return match crate::forge::codegen_matrix::lookup(doc.kind(), Language::Swift) {
                 crate::forge::codegen_matrix::EmitOutcome::Declaration => {
@@ -41418,6 +41448,12 @@ pub fn generate_swift_with_imports(
             options,
             Language::Swift,
         )?,
+        // docs/adr/0158, D5 and D8: a message catalog is read and checked, and
+        // refused by name on a backend not in
+        // `codegen_matrix::MESSAGE_CATALOG_BACKENDS`.
+        ForgeDocument::MessageCatalog(m) => {
+            return Err(crate::forge::message_catalog::document_ungenerated(m).into())
+        }
         ForgeDocument::TestTemplate(m) => {
             swift_test_template::render_test_template_swift(&env, m, imports)?
         }
@@ -41993,6 +42029,12 @@ pub fn generate_c11_with_imports_and_externs(
             options,
             crate::generator::Language::C11,
         )?,
+        // docs/adr/0158, D5 and D8: a message catalog is read and checked, and
+        // refused by name on a backend not in
+        // `codegen_matrix::MESSAGE_CATALOG_BACKENDS`.
+        ForgeDocument::MessageCatalog(m) => {
+            return Err(crate::forge::message_catalog::document_ungenerated(m).into())
+        }
         // docs/adr/0092, section 7, the C11 row: a union is a struct of its tag
         // and a C `union` of its cases' records.
         ForgeDocument::Union(m) => render_union_c11(&env, m, imports, options)?,

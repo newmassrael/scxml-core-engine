@@ -125,6 +125,7 @@ rust_library(
         "//backends/rust/view-reference:sce_view_reference",
         "//sce-build/crates/toolchain:sce_gen_toolchain",
     ] + crate_deps([
+        "icu_locale_core",
         "libxml",
         "minijinja",
         "proc-macro2",

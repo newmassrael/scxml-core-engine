@@ -230,6 +230,7 @@ Declared on the `<scxml>` root element. The entire file is a single kind. Produc
 <scxml sce:kind="exploration">   <!-- The values a search of it is made over -->
 <scxml sce:kind="view">          <!-- A read model: a query over keyed tables, per viewer (docs/adr/0151) -->
 <scxml sce:kind="tensor-graph">  <!-- One exact integer function: TOSA's integer operator graph (docs/adr/0177) -->
+<scxml sce:kind="message-catalog"> <!-- The texts of one message set in one language (docs/adr/0158) -->
 ```
 
 #### Inline Kind
@@ -247,7 +248,7 @@ A kind declared IN PLACE, on a `<data>` element inside a `sce:kind="statechart"`
 
 <!-- NOT inline-eligible: procedure, filter, validator, timer, observer,
      algorithm, link, worker, buffer-pool, bounded-collection, queue,
-     broadcast-log, enum, event-schema, tensor-graph → declared as their own documents and imported. -->
+     broadcast-log, enum, event-schema, tensor-graph, message-catalog → declared as their own documents and imported. -->
 ```
 
 A `tensor-graph` keeps no state today, and is declared as a document of its own all the same: a graph without memory becomes inline-eligible when a graph's memory, `previous(x)`, is declared, which says which graphs keep it (docs/adr/0177, D6 and D8).
@@ -3677,6 +3678,7 @@ MCP's `scxml_kinds`.
 | observer | Internal (hysteresis flags) | `sce_forge_runtime::observer` | Document | 1 fixture | Done |
 | view | Derived (each operator's integrated state, rebuilt on restore, never saved) | `sce_forge_runtime::view_maintenance` | Document | `backends/rust/generator-judged/tests/judged/forge_view.rs`, held to the reference evaluator | Rust: a view maintained by its circuit, one with a viewer lifted over the viewers a host holds, at most `max_viewers`; refused by name on every other backend and the Interpreter (ADR 0151 D11) |
 | tensor-graph | None (one function of its inputs) | None, or the forge runtime's algorithm failure (`precondition`) where an input's domain is narrower than the type that holds it and the function checks it at its entry | Document | 10 fixtures (every backend; the oracle is the reference evaluator's, `sce-tensor-graph-reference`) | In development toward TOSA's whole integer profile (ADR 0177 D4): every backend lowers every operator of PRO-INT but CUSTOM, each printing the one lowering (ADR 0177 D9); the kind claims conformance only once it passes TOSA's conformance tests |
+| message-catalog | None (the texts of a message set) | None | Document | — (no backend generates it; its checks are held by `sce-build/tests/a_catalog_that_misses_a_case_or_mistypes_an_argument_fails_generation.rs`) | In development (ADR 0158): read and checked on every backend, refused by name by every backend |
 
 Cross-language numerical conformance counts refer to the `tests/forge/conformance/fixtures.json` catalog; each fixture runs against every language harness via the shared oracle in `numerical_reference.json` (§6.6). Product-golden counts (§9) are larger because they include per-language exact-text comparisons and the cross-file composition fixtures not yet exposed to the numerical harness.
 
@@ -3863,6 +3865,18 @@ The request, the owner's, was to represent a trained neural network exactly, to 
 | Cross-domain reuse | PASS | Sensor pipelines (anomaly and event detection), robotics control (a learned policy or controller), embedded telemetry (keyword spotting, classification at the sensor), game networking and simulation (the policy of a simulated player), and signal processing that is not learned at all (a fixed integer convolution is a filter bank) |
 
 Passed 3-of-3 axes; admitted. Six alternatives were ruled out before admission (ADR 0177, "Alternatives rejected"): an operator set SCE writes itself, which would be a semantics with no external judge; ONNX and TensorFlow Lite as the semantics, neither of which states a bit-exact compliance condition for an integer graph; TOSA's floating-point profile, a tolerance by its own definition; `transform` extended with tensor types, one scalar expression per output where a graph needs shape rules and per-operator obligations; and a graph as a statechart of its activation patterns, which are exponential in its comparisons. A graph the build admits is total on its declared input domain (ADR 0177 D2, D7). The kind is in development: every backend lowers the first operator set and the elementwise operators of PRO-INT, and it claims conformance to TOSA only when every operator and data type of PRO-INT and its Complete extensions passes TOSA's conformance tests (ADR 0177 D4).
+
+### Application: 2026-11-28 `message-catalog` (the texts of one message set in one language, each checked against the arguments its message carries)
+
+The request, from a downstream consumer, was sentences for people in several languages that change their words with a count and write a number, a date and a time as each language does, without a language in the machine that raises them. The design is ADR 0158, accepted on 2026-11-28 by the main session the owner delegated the decision to, after an independent review; this table was written when the kind landed.
+
+| Axis | Pass/Fail | Reason |
+|---|---|---|
+| Domain alignment | PASS | Deterministic data: a message is a text of MessageFormat 2, held to a message set whose cases and argument types are closed, and what it formats to is a function of its arguments, the language and the zone over Unicode and CLDR data pinned by version and digest, equal byte for byte wherever it is generated |
+| Futamura projection compatibility | PASS | The messages, their variants, their functions and options and the language are build-time, and so is every check of them; only the arguments are runtime. A message is compiled to the code that writes it, and no message is parsed at run time |
+| Cross-domain reuse | PASS | GUI and scene state (every sentence a screen shows), game networking and the data plane of an online world (notices of a server each player reads in their own language), embedded telemetry (the alarms of a device with a display), build and CI systems (the diagnostics and reports a person reads) |
+
+Passed 3-of-3 axes; admitted. The alternatives ruled out are ADR 0158's ("Alternatives rejected"), `text-template` extended with plurals and number formats the first of them: its contract is that no locale enters. The kind is in development: a catalog is read and checked on every backend, and every backend refuses to generate one by name.
 
 ### When admission is borderline
 

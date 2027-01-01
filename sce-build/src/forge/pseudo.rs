@@ -377,6 +377,7 @@
 use std::fmt::Write as _;
 
 use crate::comment_text;
+use crate::forge::model::MessageCatalogModel;
 use crate::forge::model::{
     AbsentPlace, RelationRewrite, RewriteTerm, ViewBody, ViewGroupOutput, ViewJoinKind, ViewModel,
     ViewOrderKey, ViewOutputField, ViewQuery, ViewShape, ViewStep, ViewTableSource, ViewVisibility,
@@ -642,6 +643,7 @@ pub fn render_nodes(
         ForgeDocument::Inductive(m) => render_inductive(m),
         ForgeDocument::Seam(m) => Ok(render_seam(m)),
         ForgeDocument::TensorGraph(m) => Ok(render_tensor_graph(m)),
+        ForgeDocument::MessageCatalog(m) => Ok(render_message_catalog(m)),
         ForgeDocument::TestTemplate(m) => Ok(render_test_template(m)),
         ForgeDocument::TestPortType(m) => Ok(render_test_port_type(m)),
         ForgeDocument::TestConfiguration(m) => Ok(render_test_configuration(m)),
@@ -3251,6 +3253,33 @@ fn render_inductive(m: &InductiveModel) -> Result<Vec<Node>, Unsupported> {
         return Err(Unsupported::feature("inductive", gap));
     }
     Ok(out.nodes)
+}
+
+// ── Message catalog (docs/adr/0158, D2) ────────────────────────
+
+/// A message catalog: its head, the language it is in, the message set it is
+/// of, then one line per message in document order, the case's name and the
+/// message as written. A tag, an alias and a case's name have no space, so
+/// each is one word, and the message is the one free text of its line, at its
+/// end.
+fn render_message_catalog(m: &MessageCatalogModel) -> Vec<Node> {
+    let mut out = Out::new();
+    out.line_of(vec![
+        Part::Word(Word::MessageCatalog),
+        Part::Text(text(&m.name).into_owned()),
+    ]);
+    out.nested(|out| {
+        out.line(&format!("language {}", text(&m.language)));
+        out.line(&format!("of {}", text(&m.of)));
+        for message in &m.messages {
+            out.line(&format!(
+                "message {} {}",
+                text(&message.case),
+                text(&message.text)
+            ));
+        }
+    });
+    out.nodes
 }
 
 // ── Tensor graph (docs/adr/0177, D5) ───────────────────────────
