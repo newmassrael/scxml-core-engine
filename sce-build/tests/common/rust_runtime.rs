@@ -72,7 +72,14 @@ fn built_flags(scratch: &Path, features: &[&str], statechart: bool) -> Vec<Strin
         .collect();
     let crate_dir = scratch.join("runtime");
     std::fs::create_dir_all(crate_dir.join("src")).expect("mkdir");
-    std::fs::write(crate_dir.join("src/lib.rs"), "").expect("write lib.rs");
+    // The crate names each dependency it declares: one it only declared is an
+    // unused dependency to cargo, which a build that denies warnings refuses.
+    let named = if statechart {
+        "use sce_forge_runtime as _;\nuse sce_rust_runtime as _;\n"
+    } else {
+        "use sce_forge_runtime as _;\n"
+    };
+    std::fs::write(crate_dir.join("src/lib.rs"), named).expect("write lib.rs");
     std::fs::write(
         crate_dir.join("Cargo.toml"),
         format!(

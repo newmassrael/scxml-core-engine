@@ -26,7 +26,7 @@ const TARGET: &str = "thumbv7em-none-eabihf";
 
 const DOCUMENTS: [&str; 3] = ["bench_rig", "door_minder", "history_in_region"];
 
-/// The image's program, after the declaration of the machines' modules.
+/// The image's program, which names the crate of each machine.
 const PROGRAM: &str = r#"
 use core::hint::black_box;
 use sce_rust_runtime::{ActionRealization, SceClock};
@@ -142,7 +142,7 @@ fn repo_root() -> PathBuf {
 }
 
 /// The machine of each of [`DOCUMENTS`], generated for a bare-metal build into
-/// `out`: the module's name and its code.
+/// `out`: the name of its file and crate, and its code.
 fn generated(out: &Path) -> Vec<(String, String)> {
     for name in DOCUMENTS {
         let document = repo_root().join(format!("tests/integration/static_class/{name}.scxml"));
@@ -198,29 +198,45 @@ fn a_machine_put_down_as_a_value_links_with_no_std_and_no_allocator() {
     let src = dir.join("src");
     std::fs::create_dir_all(&src).expect("a source folder");
 
-    let mut root = String::from("#![no_std]\n#![allow(dead_code)]\n");
+    let runtime = repo_root()
+        .join("backends/rust/runtime")
+        .canonicalize()
+        .expect("the runtime is in the tree");
+    let runtime =
+        format!("sce-rust-runtime = {{ path = {runtime:?}, default-features = false }}\n");
+
+    // A file generated for a bare-metal build is the root of a crate: it says
+    // `#![no_std]` of the crate it is. So each machine is a crate of the image.
+    let mut machines = String::new();
     for (module, code) in generated(&dir.join("generated")) {
         assert!(
             code.contains("pub fn held(&self)"),
             "{module} has no value to be put down as, so this image proves nothing of it"
         );
-        std::fs::write(src.join(format!("{module}.rs")), code).expect("write a module");
-        root.push_str(&format!("pub mod {module};\n"));
+        let machine = dir.join(&module);
+        std::fs::create_dir_all(&machine).expect("a folder of the machine");
+        std::fs::write(machine.join("lib.rs"), code).expect("write the machine's crate root");
+        std::fs::write(
+            machine.join("Cargo.toml"),
+            format!(
+                "[package]\nname = \"{module}\"\nversion = \"0.0.0\"\nedition = \"2021\"\n\
+                 publish = false\n\n\
+                 [lib]\npath = \"lib.rs\"\n\n\
+                 [dependencies]\n{runtime}"
+            ),
+        )
+        .expect("write the manifest of the machine");
+        machines.push_str(&format!("{module} = {{ path = \"{module}\" }}\n"));
     }
-    root.push_str(PROGRAM);
+    let root = format!("#![no_std]\n{PROGRAM}");
 
-    let runtime = repo_root()
-        .join("backends/rust/runtime")
-        .canonicalize()
-        .expect("the runtime is in the tree");
     std::fs::write(
         dir.join("Cargo.toml"),
         format!(
             "[package]\nname = \"sce-held-image\"\nversion = \"0.0.0\"\nedition = \"2021\"\n\
              publish = false\n\n\
              [lib]\ncrate-type = [\"staticlib\"]\n\n\
-             [dependencies]\n\
-             sce-rust-runtime = {{ path = {runtime:?}, default-features = false }}\n\n\
+             [dependencies]\n{runtime}{machines}\n\
              [profile.dev]\npanic = \"abort\"\n\n[workspace]\n"
         ),
     )
