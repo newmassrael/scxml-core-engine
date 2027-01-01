@@ -256,7 +256,10 @@ std::string failureOf(const CaseResult &result) {
 /// naming why, and no verdict of the test case; the test case reads its trace
 /// through its configuration's `input`.
 TEST(ATestSuite, HasNoVerdictOfATestCaseWhoseTraceDoesNotFit) {
-    EXPECT_TRUE(SCE::Generated::AnswersTheJob::testCase().inputs == &SCE::Generated::AskingConfiguration::input);
+    const auto testCase = SCE::Generated::AnswersTheJob::testCase();
+    const auto *input = testCase.inputs.target<decltype(&SCE::Generated::AskingConfiguration::input)>();
+    ASSERT_NE(input, nullptr);
+    EXPECT_EQ(*input, &SCE::Generated::AskingConfiguration::input);
     const std::string reply = "{\"inputs\":[{\"at\":\"500\",\"port\":\"oracle\",\"type\":\"job_reply\","
                               "\"value\":{\"code\":\"0\",\"job\":\"7\"}}],\"schema\":\"sce-test-trace.v1\","
                               "\"suite\":\"runtime_suite\",\"test_case\":\"answers_the_job\"}";

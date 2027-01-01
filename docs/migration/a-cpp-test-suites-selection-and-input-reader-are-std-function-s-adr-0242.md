@@ -10,5 +10,6 @@ function. The generated tables, and a program that only calls them or passes the
 
 ## What to do
 
-Hold the value as `SCE::Test::Selection` or `SCE::Test::InputReader`. A test for the absence of a selection is
+Hold the value as `SCE::Test::Selection` or `SCE::Test::InputReader`. To ask which function a reader holds, compare what
+`reader.target<decltype(&input)>()` points at with `&input`. A test for the absence of a selection is
 `!selection`, as `Execute::isSelected` does.
