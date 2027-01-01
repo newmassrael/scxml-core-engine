@@ -7097,6 +7097,16 @@ if("${_sce_c_runner_unmet}" STREQUAL "" AND NOT EMSCRIPTEN)
         list(APPEND _CS_HEADERS ${_CS_${_CS_DOCUMENT}_HEADERS})
         list(APPEND _CS_SOURCES ${_CS_${_CS_DOCUMENT}_SOURCES})
     endforeach()
+    # instant_suite (docs/adr/0242, D10): its components' machines and tables,
+    # over boundary_suite's signed port and template above.
+    foreach(_CS_DOCUMENT receive_first_tester timeout_first_tester receive_first_configuration
+                         timeout_first_configuration takes_the_message_written_first
+                         takes_the_expiry_written_first guard_falls_at_that_instant instant_suite)
+        sce_c_integration_generation(_CS_${_CS_DOCUMENT} "${_TP_FIXTURE_DIR}/instant/${_CS_DOCUMENT}.scxml"
+            INPUT_ROOT "${_TP_FIXTURE_DIR}")
+        list(APPEND _CS_HEADERS ${_CS_${_CS_DOCUMENT}_HEADERS})
+        list(APPEND _CS_SOURCES ${_CS_${_CS_DOCUMENT}_SOURCES})
+    endforeach()
     # limits_suite (docs/adr/0242, D7 to D9): its record, templates,
     # components' machines and tables.
     foreach(_CS_DOCUMENT limit_value limit_number limit_any

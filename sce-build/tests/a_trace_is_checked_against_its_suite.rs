@@ -220,6 +220,15 @@ const CORPUS_RUNS: &[CorpusRuns] = &[
         ],
     },
     CorpusRuns {
+        suite: "instant_suite",
+        document: "tests/fixtures/test_profile/instant/instant_suite.scxml",
+        cases: &[
+            "takes_the_message_written_first",
+            "takes_the_expiry_written_first",
+            "guard_falls_at_that_instant",
+        ],
+    },
+    CorpusRuns {
         suite: "job_suite",
         document: "tests/fixtures/test_profile/job_suite.scxml",
         cases: &["completes_in_time"],

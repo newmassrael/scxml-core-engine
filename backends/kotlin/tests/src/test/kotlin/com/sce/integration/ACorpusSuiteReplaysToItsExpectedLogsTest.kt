@@ -29,6 +29,8 @@ import com.sce.generated.boundary_suite.moduleParameter as boundaryModuleParamet
 import com.sce.generated.boundary_suite.suite as boundarySuite
 import com.sce.generated.cookie_suite.moduleParameter as cookieModuleParameter
 import com.sce.generated.cookie_suite.suite as cookieSuite
+import com.sce.generated.instant_suite.moduleParameter as instantModuleParameter
+import com.sce.generated.instant_suite.suite as instantSuite
 import com.sce.generated.job_suite.moduleParameter as jobModuleParameter
 import com.sce.generated.job_suite.suite as jobSuite
 import com.sce.generated.keepalive_suite.moduleParameter as keepaliveModuleParameter
@@ -167,6 +169,28 @@ class ACorpusSuiteReplaysToItsExpectedLogsTest {
                     "bounces_past_the_rounds error",
                     "overflows_in_an_assign error",
                     "overflows_in_a_cond error",
+                ),
+            ),
+        )
+    }
+
+    /**
+     * docs/adr/0242, D10: a message of the system under test at the instant a
+     * timer expires, taken by the branch written first, and a guard that falls
+     * there before anything is delivered.
+     */
+    @Test
+    fun `the instant suite replays to its expected logs`() {
+        replays(
+            Replayed(
+                name = "instant_suite",
+                suite = instantSuite(),
+                parameter = ::instantModuleParameter,
+                world = "",
+                verdicts = listOf(
+                    "takes_the_message_written_first pass",
+                    "takes_the_expiry_written_first fail",
+                    "guard_falls_at_that_instant error",
                 ),
             ),
         )

@@ -32,6 +32,7 @@ sys.path.insert(0, str(_HERE.parents[2] / "forge-runtime"))
 from integration.static_datamodel.generated import (  # noqa: E402 -- path inserted above
     boundary_suite,
     cookie_suite,
+    instant_suite,
     job_suite,
     keepalive_suite,
     limits_suite,
@@ -117,6 +118,24 @@ def test_the_limits_suite_replays_to_its_expected_logs(tmp_path: Path) -> None:
             "bounces_past_the_rounds error",
             "overflows_in_an_assign error",
             "overflows_in_a_cond error",
+        ],
+        tmp_path / "logs",
+    )
+
+
+def test_the_instant_suite_replays_to_its_expected_logs(tmp_path: Path) -> None:
+    """docs/adr/0242, D10: a message of the system under test at the instant a
+    timer expires, taken by the branch written first, and a guard that falls
+    there before anything is delivered."""
+    replays(
+        "instant_suite",
+        instant_suite.suite(),
+        instant_suite.module_parameter,
+        "",
+        [
+            "takes_the_message_written_first pass",
+            "takes_the_expiry_written_first fail",
+            "guard_falls_at_that_instant error",
         ],
         tmp_path / "logs",
     )

@@ -410,6 +410,7 @@ arguments = [
     "sce-build/tests/fixtures/test_profile/trace_forms/replays_every_form.scxml",
     "sce-build/tests/fixtures/test_profile/boundary/boundary_suite.scxml",
     "sce-build/tests/fixtures/test_profile/limits/limits_suite.scxml",
+    "sce-build/tests/fixtures/test_profile/instant/instant_suite.scxml",
     "sce-build/tests/fixtures/test_profile/codec_message/codec_message_suite.scxml",
     "sce-build/tests/fixtures/test_profile/codec_message/codec_message_tagged_suite.scxml",
     "sce-build/tests/fixtures/test_profile/cbor_message/cbor_message_suite.scxml",

@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/adr/0242, D10: a message of the system under test arrives at the instant
+     the tester's timer expires, and the test case takes nothing: its guard falls at that instant and ends it first. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="test-case" name="guard_falls_at_that_instant"
+       sce:configuration="ReceiveFirst">
+  <sce:import kind="test-configuration" src="receive_first_configuration.scxml" as="ReceiveFirst"/>
+</scxml>

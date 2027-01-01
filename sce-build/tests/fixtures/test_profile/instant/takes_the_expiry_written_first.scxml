@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/adr/0242, D10: a message of the system under test arrives at the instant
+     the tester's timer expires, and the test case takes the expiry, whose branch is written first, before the message. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="test-case" name="takes_the_expiry_written_first"
+       sce:configuration="TimeoutFirst">
+  <sce:import kind="test-configuration" src="timeout_first_configuration.scxml" as="TimeoutFirst"/>
+</scxml>

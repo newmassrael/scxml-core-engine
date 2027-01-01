@@ -135,6 +135,15 @@ final class ACorpusSuiteReplaysToItsExpectedLogsTests: XCTestCase {
                     + "overflows_in_a_cond error\n"))
     }
 
+    func testTheInstantSuiteReplaysToItsExpectedLogs() throws {
+        try replays(
+            CorpusReplayed(
+                name: "instant_suite", suite: InstantSuite.suite(), parameter: InstantSuite.moduleParameter(id:literal:),
+                world: "",
+                verdicts: "takes_the_message_written_first pass\ntakes_the_expiry_written_first fail\n"
+                    + "guard_falls_at_that_instant error\n"))
+    }
+
     func testTheJobSuiteReplaysToItsExpectedLogs() throws {
         try replays(
             CorpusReplayed(

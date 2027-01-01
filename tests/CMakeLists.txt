@@ -1138,6 +1138,20 @@ sce_add_algorithm(
     TARGET static_datamodel_generated_cpp_test
     SCXML_FILE ${CMAKE_SOURCE_DIR}/sce-build/kind-examples/event-schema.scxml
 )
+# instant_suite (docs/adr/0242, D10): its components' machines and its tables,
+# over the signed port and template of boundary_suite below.
+foreach(_INSTANT_COMPONENT receive_first_tester timeout_first_tester)
+    sce_add_state_machine(
+        TARGET static_datamodel_generated_cpp_test
+        SCXML_FILE ${CMAKE_SOURCE_DIR}/sce-build/tests/fixtures/test_profile/instant/${_INSTANT_COMPONENT}.scxml
+    )
+endforeach()
+foreach(_INSTANT_DOCUMENT receive_first_configuration timeout_first_configuration takes_the_message_written_first takes_the_expiry_written_first guard_falls_at_that_instant instant_suite)
+    sce_add_algorithm(
+        TARGET static_datamodel_generated_cpp_test
+        SCXML_FILE ${CMAKE_SOURCE_DIR}/sce-build/tests/fixtures/test_profile/instant/${_INSTANT_DOCUMENT}.scxml
+    )
+endforeach()
 # limits_suite (docs/adr/0242, D7 to D9): the ways a test case ends with
 # `error` that the profile adds, its record and templates, its components'
 # machines and its tables.

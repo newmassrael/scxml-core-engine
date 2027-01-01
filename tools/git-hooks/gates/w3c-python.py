@@ -37,6 +37,8 @@
               "sce-build/tests/fixtures/test_profile/boundary/**",
               # The documents of the corpus's limits_suite (docs/adr/0242).
               "sce-build/tests/fixtures/test_profile/limits/**",
+              # Those of instant_suite (docs/adr/0242, D10).
+              "sce-build/tests/fixtures/test_profile/instant/**",
               "sce-build/tests/fixtures/test_profile/runs/**",
               # The documents of job_suite the same regeneration writes,
               # and the job's completion of the kind examples its port

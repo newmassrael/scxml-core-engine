@@ -61,6 +61,11 @@ pub const CORPUS: &[CorpusSuite] = &[
         world: &[],
     },
     CorpusSuite {
+        document: "tests/fixtures/test_profile/instant/instant_suite.scxml",
+        runs: "tests/fixtures/test_profile/runs/instant_suite",
+        world: &[],
+    },
+    CorpusSuite {
         document: "tests/fixtures/ttcn3_export/keepalive_suite.scxml",
         runs: "tests/fixtures/test_profile/runs/keepalive_suite",
         world: &[],

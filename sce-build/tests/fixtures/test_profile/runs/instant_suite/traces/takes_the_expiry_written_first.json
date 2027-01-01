@@ -1,0 +1,1 @@
+{"inputs":[{"at":"1000","port":"sut","type":"signed_reading","value":{"change":"-5","level":"-70000","offset":"300","stamp":"-9000000000","total":"18000000000000000000"}}],"schema":"sce-test-trace.v1","suite":"instant_suite","test_case":"takes_the_expiry_written_first"}

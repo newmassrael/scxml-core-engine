@@ -597,6 +597,13 @@ to it, so a change of native behaviour shows in SCE before it reaches the lane. 
     at 0.
   - `meets_a_negative_duration`: a timer started for `per - lease`, seven seconds less than none, a negative timer
     value, which ends the test case with `error` at 0.
+- **`instant_suite`** (`sce-build/tests/fixtures/test_profile/instant/`, ADR 0242, D10) is exported and validated
+  and replayed on all seven backends, its three test cases from one trace each under `runs/instant_suite/traces/`,
+  the same in all three: a `signed_reading` at 1 ms, the instant the tester's timer expires.
+  - `takes_the_message_written_first` and `takes_the_expiry_written_first`: the two branches are written in the two
+    orders, and P3 takes the first, so one passes and the other fails.
+  - `guard_falls_at_that_instant`: its guard is 1 ms, so the test case ends with `error` before anything of the
+    instant is delivered.
 - **`unreadable_octets_suite`** (`sce-build/tests/fixtures/test_profile/unreadable_octets/`, ADR 0102's amendment of
   2026-12-26) is exported and validated, and replayed by the backends that read the messages of a codec for a test case
   (`codegen_matrix::CODEC_MESSAGE_BACKENDS`: Rust), its runner `unreadable_octets_suite_runner`, each test case from

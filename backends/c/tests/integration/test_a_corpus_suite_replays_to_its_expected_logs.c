@@ -28,6 +28,7 @@
 
 #include "boundary_suite.h"
 #include "cookie_suite.h"
+#include "instant_suite.h"
 #include "job_suite.h"
 #include "keepalive_suite.h"
 #include "limits_suite.h"
@@ -248,6 +249,7 @@ static void replays(const char *name, const sce_test_suite_t *suite, sce_test_pa
 }
 
 static boundary_suite_storage_t boundary_storage;
+static instant_suite_storage_t instant_storage;
 static job_suite_storage_t job_storage;
 static limits_suite_storage_t limits_storage;
 static orders_suite_storage_t orders_storage;
@@ -281,6 +283,15 @@ static void the_limits_suite_replays_to_its_expected_logs(void) {
     replays("limits_suite", limits_suite_suite(&limits_storage), limits_suite_module_parameter, "",
             "fills_a_queue error\nbounces_past_the_rounds error\noverflows_in_an_assign error\n"
             "overflows_in_a_cond error\n");
+}
+
+// docs/adr/0242, D10: a message of the system under test at the instant a timer
+// expires, taken by the branch written first, and a guard that falls there before
+// anything is delivered.
+static void the_instant_suite_replays_to_its_expected_logs(void) {
+    replays("instant_suite", instant_suite_suite(&instant_storage), instant_suite_module_parameter, "",
+            "takes_the_message_written_first pass\ntakes_the_expiry_written_first fail\n"
+            "guard_falls_at_that_instant error\n");
 }
 
 // docs/SCE_TEST_PROFILE.md §9.5: an order of two lines, a customer and a card,
@@ -321,6 +332,7 @@ static void the_keepalive_suite_replays_to_its_expected_logs(void) {
 int main(void) {
     the_boundary_suite_replays_to_its_expected_logs();
     the_job_suite_replays_to_its_expected_logs();
+    the_instant_suite_replays_to_its_expected_logs();
     the_orders_suite_replays_to_its_expected_logs();
     the_limits_suite_replays_to_its_expected_logs();
     the_nested_suite_replays_to_its_expected_logs();

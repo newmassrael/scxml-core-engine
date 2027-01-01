@@ -26,6 +26,7 @@
 
 #include "boundary_suite.h"
 #include "cookie_suite.h"
+#include "instant_suite.h"
 #include "integration/RuntimeSuiteExpectedLogs.h"
 #include "job_suite.h"
 #include "keepalive_suite.h"
@@ -134,6 +135,15 @@ TEST(TheCorpus, TheLimitsSuiteReplaysToItsExpectedLogs) {
     replays(Replayed{"limits_suite", SCE::Generated::LimitsSuite::suite(), "",
                      "fills_a_queue error\nbounces_past_the_rounds error\noverflows_in_an_assign error\n"
                      "overflows_in_a_cond error\n"});
+}
+
+/// docs/adr/0242, D10: a message of the system under test at the instant a
+/// timer expires, taken by the branch written first, and a guard that falls there
+/// before anything is delivered.
+TEST(TheCorpus, TheInstantSuiteReplaysToItsExpectedLogs) {
+    replays(Replayed{"instant_suite", SCE::Generated::InstantSuite::suite(), "",
+                     "takes_the_message_written_first pass\ntakes_the_expiry_written_first fail\n"
+                     "guard_falls_at_that_instant error\n"});
 }
 
 /// docs/SCE_TEST_PROFILE.md §9.5: an order of two lines, a customer and a card,

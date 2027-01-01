@@ -28,6 +28,7 @@ import (
 	"github.com/newmassrael/sce-go-runtime/testprofile"
 
 	"github.com/newmassrael/sce-go-tests/integration/static_datamodel/boundary_suite"
+	"github.com/newmassrael/sce-go-tests/integration/static_datamodel/instant_suite"
 	"github.com/newmassrael/sce-go-tests/integration/static_datamodel/cookie_suite"
 	"github.com/newmassrael/sce-go-tests/integration/static_datamodel/job_suite"
 	"github.com/newmassrael/sce-go-tests/integration/static_datamodel/keepalive_suite"
@@ -156,6 +157,20 @@ func TestTheCorpusReplaysToItsExpectedLogs_TheLimitsSuiteReplaysToItsExpectedLog
 		world:     "",
 		verdicts: "fills_a_queue error\nbounces_past_the_rounds error\noverflows_in_an_assign error\n" +
 			"overflows_in_a_cond error\n",
+	})
+}
+
+// docs/adr/0242, D10: a message of the system under test at the instant a
+// timer expires, taken by the branch written first, and a guard that falls
+// there before anything is delivered.
+func TestTheCorpusReplaysToItsExpectedLogs_TheInstantSuiteReplaysToItsExpectedLogs(t *testing.T) {
+	corpusReplays(t, corpusReplayed{
+		suite:     "instant_suite",
+		tables:    instant_suite.Suite(),
+		parameter: instant_suite.ModuleParameter,
+		world:     "",
+		verdicts: "takes_the_message_written_first pass\ntakes_the_expiry_written_first fail\n" +
+			"guard_falls_at_that_instant error\n",
 	})
 }
 

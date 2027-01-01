@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/adr/0242, D10: a main test component that writes its receive branch before its timeout
+     branch, so that
+     the one written first is taken where a message and the expiry of its timer
+     come at one instant (docs/SCE_TEST_PROFILE.md P3). -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="test-component" name="receive_first_tester"
+       datamodel="sce-static" initial="waiting">
+  <sce:import kind="test-port-type" src="../boundary/signed_port.scxml" as="SignedPort"/>
+  <sce:import kind="test-template" src="../boundary/signed_reading_within.scxml" as="ReadingWithin"/>
+  <sce:test-port id="sut" type="SignedPort"/>
+  <sce:test-timer id="deadline" duration="1ms"/>
+  <state id="waiting">
+    <onentry>
+      <sce:start-timer timer="deadline"/>
+    </onentry>
+    <transition sce:receive="sut" sce:test-template="ReadingWithin" target="done">
+      <sce:setverdict value="pass"/>
+    </transition>
+    <transition sce:timeout="deadline" target="done">
+      <sce:setverdict value="fail" reason="'the timer was taken first'"/>
+    </transition>
+  </state>
+  <final id="done"/>
+</scxml>

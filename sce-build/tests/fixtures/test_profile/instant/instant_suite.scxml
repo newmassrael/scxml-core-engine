@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/adr/0242, D10: an input and a timer expiry at one instant. The trace of
+     each case is the same, so that what differs in the logs is the order of the
+     branches and the guard. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="test-suite" name="instant_suite">
+  <sce:import kind="test-case" src="takes_the_message_written_first.scxml" as="MessageFirst"/>
+  <sce:import kind="test-case" src="takes_the_expiry_written_first.scxml" as="ExpiryFirst"/>
+  <sce:import kind="test-case" src="guard_falls_at_that_instant.scxml" as="GuardFalls"/>
+  <sce:execute test-case="MessageFirst" guard="5s"/>
+  <sce:execute test-case="ExpiryFirst" guard="5s"/>
+  <sce:execute test-case="GuardFalls" guard="1ms"/>
+</scxml>

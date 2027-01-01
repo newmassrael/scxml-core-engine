@@ -126,6 +126,17 @@ const LIMITS: Replayed = Replayed {
                overflows_in_a_cond error\n",
 };
 
+/// docs/adr/0242, D10: a message of the system under test at the instant a
+/// timer expires, taken by the branch written first, and a guard that falls
+/// there before anything is delivered.
+const INSTANT: Replayed = Replayed {
+    suite: "instant_suite",
+    runner: env!("CARGO_BIN_EXE_instant_suite_runner"),
+    world: "",
+    verdicts: "takes_the_message_written_first pass\ntakes_the_expiry_written_first fail\n\
+               guard_falls_at_that_instant error\n",
+};
+
 /// The directory of the runs of `suite`: its `traces/`, `expected_logs/` and
 /// `expected_records/`.
 fn runs_dir(suite: &str) -> PathBuf {
@@ -261,6 +272,11 @@ fn replays(replayed: &Replayed) {
 #[test]
 fn the_boundary_suite_replays_to_its_expected_logs() {
     replays(&BOUNDARY);
+}
+
+#[test]
+fn the_instant_suite_replays_to_its_expected_logs() {
+    replays(&INSTANT);
 }
 
 #[test]
