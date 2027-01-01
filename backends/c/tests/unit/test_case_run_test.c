@@ -99,7 +99,7 @@ static void scripted_release(sce_test_component_machine_t *machine) {
 }
 
 static const sce_test_component_machine_vtable_t SCRIPTED = {scripted_start, scripted_deliver_snapshot,
-                                                             scripted_terminated, scripted_release};
+                                                             scripted_terminated, NULL, scripted_release};
 
 // The two steps of the machines of one component type.
 typedef struct steps_s {
@@ -1319,7 +1319,7 @@ static bool door_tester_terminated(const sce_test_component_machine_t *machine) 
 }
 
 static const sce_test_component_machine_vtable_t DOOR_TESTER = {door_tester_start, door_tester_deliver_snapshot,
-                                                                door_tester_terminated, NULL};
+                                                                door_tester_terminated, NULL, NULL};
 
 static bool ping_is_three(const void *value, const void *closure) {
     (void)closure;
