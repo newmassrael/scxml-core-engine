@@ -17,6 +17,9 @@
 /* The test case's name in the suite and in the test log (docs/SCE_TEST_PROFILE.md §11.7). */
 #define {{ name_macro }} {{ name_literal }}
 
+/* The messages the queues of one run of the test case hold at most: its configuration's. */
+#define {{ queued_macro }} {{ configuration_queued_macro }}
+
 /* The storage the machines of the test case's components are made from: its configuration's,
  * placed by the caller and zeroed. */
 typedef {{ configuration }}_machines_t {{ prefix }}_machines_t;

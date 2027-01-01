@@ -74,7 +74,8 @@ fn a_configuration_is_its_table_its_machines_and_what_they_read() {
         "\n    static const sce_test_mapping_t mappings[] = {{{\"mtc\", \"sut\"}, \"sut\"}};\n",
         "\n    static const sce_test_configuration_t configuration = {\n        \"param_asker\",\n        \
          NULL, 0u,\n        ports, 1u,\n        timers, 1u,\n        NULL, 0u,\n        \
-         mappings, 1u,\n    };\n    return &configuration;\n}\n",
+         mappings, 1u,\n        NULL, 0u,\n    };\n    return &configuration;\n}\n",
+        "\n#define ASKING_CONFIGURATION_QUEUED_MESSAGES 16u\n",
         "\ntypedef struct asking_configuration_machines_s {\n    param_asker_component_t \
          param_asker_components[1];\n} asking_configuration_machines_t;\n",
         "\n    asking_configuration_machines_t *machines = (asking_configuration_machines_t \
@@ -107,7 +108,8 @@ fn a_configuration_is_its_table_its_machines_and_what_they_read() {
         "\n    static const sce_test_connection_t connections[] = {{{\"mtc\", \"peer\"}, \
          {\"answerer\", \"peer\"}}};\n",
         "\n        \"coordinator\",\n        ptcs, 1u,\n        ports, 2u,\n        NULL, 0u,\n        \
-         connections, 1u,\n        NULL, 0u,\n    };\n",
+         connections, 1u,\n        NULL, 0u,\n        NULL, 0u,\n    };\n",
+        "\n#define SERVING_CONFIGURATION_QUEUED_MESSAGES 32u\n",
         "\n    coordinator_component_t coordinator_components[1];\n    answerer_component_t \
          answerer_components[1];\n",
         "\n    return 0u;\n",
@@ -486,7 +488,13 @@ fn a_suite_holds_its_cases_in_order_with_guards_and_selections() {
          sce_test_execute_t executes[4];\n    answers_the_job_machines_t \
          answers_the_job_machines;\n    serves_a_ptc_machines_t serves_a_ptc_machines;\n    \
          keeps_a_ptc_machines_t keeps_a_ptc_machines;\n    answers_before_the_guard_machines_t \
-         answers_before_the_guard_machines;\n} runtime_suite_storage_t;\n",
+         answers_before_the_guard_machines;\n",
+        "\n    union {\n        sce_test_message_t \
+         answers_the_job[ANSWERS_THE_JOB_QUEUED_MESSAGES];\n",
+        "\n    } queued_links;\n} runtime_suite_storage_t;\n",
+        "\n    storage->suite.queue_slots = storage->queued_messages.answers_the_job;\n    \
+         storage->suite.queue_links = storage->queued_links.answers_the_job;\n    \
+         storage->suite.queue_count = sizeof(storage->queued_links) / sizeof(size_t);\n",
         "\nstatic inline const sce_test_suite_t *runtime_suite_suite(runtime_suite_storage_t \
          *storage) {\n    memset(storage, 0, sizeof(*storage));\n",
         "\n    storage->suite.name = \"runtime_suite\";\n",

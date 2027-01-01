@@ -188,6 +188,9 @@ typedef struct sce_test_trace_s {
     size_t lost;
     char text[SCE_TEST_TRACE_TEXT_SIZE];
     size_t text_used;
+    /** Set once the run ended in error: the trace takes nothing more of what a
+        component does, only that the test case ended. */
+    bool closed;
 } sce_test_trace_t;
 
 /* ── Recording ─────────────────────────────────────────────────────────── */
@@ -197,6 +200,9 @@ typedef struct sce_test_trace_s {
    by `sce_test_trace_keep_`. */
 static inline sce_test_trace_record_t *sce_test_trace_next_(sce_test_trace_t *trace, sce_test_instant_t at,
                                                             sce_test_trace_kind_t kind, const char *component) {
+    if (trace->closed && kind != SCE_TEST_TRACE_TEST_CASE_ENDED) {
+        return NULL;
+    }
     if (trace->count >= SCE_TEST_MAX_TRACE_RECORDS) {
         trace->lost++;
         return NULL;

@@ -94,6 +94,19 @@ pub(super) fn render_test_configuration_kotlin(
         .iter()
         .filter_map(|ty| entry(&ty.machine, &ty.timers))
         .collect();
+    let capacities_of_type: Vec<String> = rows
+        .component_types
+        .iter()
+        .filter(|ty| !ty.capacities.is_empty())
+        .map(|ty| {
+            let ports: Vec<String> = ty
+                .capacities
+                .iter()
+                .map(|(port, capacity)| format!("{} to {capacity}L", literal(port)))
+                .collect();
+            format!("{} to mapOf({})", literal(&ty.machine), ports.join(", "))
+        })
+        .collect();
     let machines: Vec<serde_json::Value> = rows
         .component_types
         .iter()
@@ -139,6 +152,10 @@ pub(super) fn render_test_configuration_kotlin(
     ctx.insert("ptc_types".into(), serde_json::json!(ptcs));
     ctx.insert("ports_of_type".into(), serde_json::json!(ports_of_type));
     ctx.insert("timers_of_type".into(), serde_json::json!(timers_of_type));
+    ctx.insert(
+        "capacities_of_type".into(),
+        serde_json::json!(capacities_of_type),
+    );
     ctx.insert("connections".into(), serde_json::json!(connections));
     ctx.insert("mappings".into(), serde_json::json!(mappings));
     ctx.insert("machines".into(), serde_json::Value::Array(machines));

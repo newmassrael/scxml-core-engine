@@ -61,6 +61,15 @@ pub fn configuration() -> ::sce_rust_runtime::test::Configuration {
 {% else %}
         timers_of_type: ::std::collections::BTreeMap::new(),
 {% endif %}
+{% if capacities_of_type %}
+        capacities_of_type: ::std::collections::BTreeMap::from([
+{% for entry in capacities_of_type %}
+            {{ entry }},
+{% endfor %}
+        ]),
+{% else %}
+        capacities_of_type: ::std::collections::BTreeMap::new(),
+{% endif %}
 {% if connections %}
         connections: vec![
 {% for connection in connections %}

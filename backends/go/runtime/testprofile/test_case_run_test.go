@@ -318,7 +318,9 @@ func TestTestVerdict_OnlyEverBecomesWorse(t *testing.T) {
 func TestTestPort_ASnapshotSeesOnlyWhatWasQueuedWhenItWasTaken(t *testing.T) {
 	var port Port
 	port.TakeSnapshot()
-	port.Enqueue(message("late"))
+	if !port.Enqueue(message("late")) {
+		t.Fatal("a port with room takes a message")
+	}
 	if _, saw := port.Snapshot(); saw {
 		t.Fatal("a message that arrives after the snapshot is not in it")
 	}
@@ -326,7 +328,9 @@ func TestTestPort_ASnapshotSeesOnlyWhatWasQueuedWhenItWasTaken(t *testing.T) {
 	if _, saw := port.Snapshot(); !saw {
 		t.Fatal("the second snapshot saw the message")
 	}
-	port.Enqueue(message("behind"))
+	if !port.Enqueue(message("behind")) {
+		t.Fatal("a port with room takes a message")
+	}
 	if head, _ := port.Snapshot(); head.Event != "late" {
 		t.Fatalf("a later message goes behind the head: %v", head)
 	}

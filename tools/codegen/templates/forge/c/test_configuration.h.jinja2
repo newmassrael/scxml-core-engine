@@ -33,6 +33,10 @@
 {{ reader.include }}
 {% endfor %}
 
+/* The messages the queues of one run of the configuration hold at most, the sum of the capacities
+ * of the ports of its components (docs/adr/0242, D8). */
+#define {{ queued_macro }} {{ queued_messages }}u
+
 /* The test configuration `{{ configuration_name }}` (docs/SCE_TEST_PROFILE.md §11.6) as the run reads it:
  * the MTC's component type and each PTC's, the ports and the timers each type declares, each
  * `<sce:connect>` and each `<sce:map>`. Constant storage, which every run of it is lent. */
@@ -52,6 +56,9 @@ static inline const sce_test_configuration_t *{{ prefix }}_configuration(void) {
 {% if mappings %}
     static const sce_test_mapping_t mappings[] = { {{- mappings | join(", ") -}} };
 {% endif %}
+{% if capacities %}
+    static const sce_test_capacity_t capacities[] = { {{- capacities | join(", ") -}} };
+{% endif %}
     static const sce_test_configuration_t configuration = {
         {{ mtc_type }},
         {{ ("ptcs, " ~ (ptcs | length) ~ "u") if ptcs else "NULL, 0u" }},
@@ -59,6 +66,7 @@ static inline const sce_test_configuration_t *{{ prefix }}_configuration(void) {
         {{ ("timers, " ~ (timers | length) ~ "u") if timers else "NULL, 0u" }},
         {{ ("connections, " ~ (connections | length) ~ "u") if connections else "NULL, 0u" }},
         {{ ("mappings, " ~ (mappings | length) ~ "u") if mappings else "NULL, 0u" }},
+        {{ ("capacities, " ~ (capacities | length) ~ "u") if capacities else "NULL, 0u" }},
     };
     return &configuration;
 }

@@ -101,7 +101,7 @@ pub use module_parameters::{
 };
 pub use port::{
     message_value, Duration, Instant, Message, MessageValue, Port, Queued, TestValue,
-    UnreadableOctets,
+    UnreadableOctets, DEFAULT_PORT_CAPACITY,
 };
 #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
 pub use real_clock::RealClock;

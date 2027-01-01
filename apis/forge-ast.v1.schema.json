@@ -12516,6 +12516,15 @@
     "TestPort": {
       "description": "One `<sce:test-port id type>`: a port of an imported `test-port-type`.",
       "properties": {
+        "capacity": {
+          "description": "The most messages its queue holds, where the port states it; the profile's [`DEFAULT_PORT_CAPACITY`] where it does not (docs/adr/0242, D8).",
+          "format": "uint32",
+          "minimum": 0.0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
         "id": {
           "type": "string"
         },

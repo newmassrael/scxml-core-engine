@@ -74,6 +74,12 @@ port is appended to the queue of the port it is connected to (-4 §8.3.3.1, §9.
 appended to the queue of the component port mapped to the system port it arrived on (-4 §8.6.1.2 b). Queues of
 different ports are never merged (ADR 0091 §5).
 
+A queue has a capacity: the `capacity` its `<sce:test-port>` states, and 16 where it states none (docs/adr/0242,
+D8). A message appended to a queue that holds its capacity already, a send to a connected port or an input of the
+system adapter, is a dynamic error (P13) at that `NOW`: of the sender for a send, and of the component the system port
+is mapped to for an input. Nothing is dropped. A send is recorded before the append, so the test log holds its
+`message-sent`; an input that does not fit has no `message-detected`.
+
 A message of the SUT that crosses as octets may be one nobody can read: octets their codec refuses, that end before the
 message does or of which some are left, or a frame past the bound of the octets message type (§11.3). It is a message of
 the queue as every other is, with its type's name and its octets in place of a value (ADR 0102, amendment of
@@ -355,6 +361,9 @@ not be carried out as its documents say, and it is a verdict on the test case. T
   are a message (§2.2);
 - the guard of §4.11;
 - the round past the most rounds the test case allows one instant (§4.11; docs/adr/0242, D7);
+- a message appended to a port queue that holds its capacity (§2.2; docs/adr/0242, D8). Once the run has ended in a
+  dynamic error, nothing more of what a component does happens or is recorded: the test log holds the `verdict-set` of
+  the error and then `test-case-ended`;
 - a test case that can never end: no branch of any component fires on a round's snapshot, and there is no instant to
   advance `NOW` to (§3.3), so every later round would be the same. -4 gives such a run no verdict, because it never
   ends; the profile ends it, and with `error`, because the document did not decide its outcome;
@@ -1287,7 +1296,9 @@ still there to receive it. It then waits half a second on a timer with no defaul
 that passes leaves `running`, which removes the helper (P9). No status in time fails, and leaves `running` too.
 
 - **Declarations**, children of `<scxml>`:
-  - `<sce:test-port id="p" type="<alias>">`, a port of an imported `test-port-type` (-1 §6.2.10);
+  - `<sce:test-port id="p" type="<alias>">`, a port of an imported `test-port-type` (-1 §6.2.10); `capacity`, a
+    positive integer that fits 32 bits, is the most messages its queue holds, 16 where it is not written (§2.2;
+    docs/adr/0242, D8), and any other value is refused (`validation/attribute-rule-violated`);
   - `<sce:test-timer id="T" duration="…">`, a timer with an optional default duration (P7).
 - **Variables** are `sce-static` `<data>`. A `<data sce:module-parameter="true">` has no `expr`. Its value is the
   module parameter of the same `id` that the suite declares (§11.8), it is exported as a reference to that
@@ -2670,8 +2681,8 @@ one set of bytes.
    its cases, allocating nothing: a run is one struct the caller places, each of its tables bounded at compile time
    and overridable with `-D` (the
    components present at once, `SCE_TEST_MAX_COMPONENTS` 8; a component's ports and timers, `SCE_TEST_MAX_PORTS` and
-   `SCE_TEST_MAX_TIMERS` 8 each; the messages waiting in all its queues, one pool of
-   `SCE_TEST_MAX_QUEUED_MESSAGES` 16, each value of at most `SCE_TEST_MAX_VALUE_SIZE` 256 bytes; the lines of its log,
+   `SCE_TEST_MAX_TIMERS` 8 each; the messages waiting in all its queues, one pool, which a generated suite sizes by
+   the capacities of its ports (§2.2) and which is otherwise of `SCE_TEST_MAX_QUEUED_MESSAGES` 16, each value of at most `SCE_TEST_MAX_VALUE_SIZE` 256 bytes; the lines of its log,
    `SCE_TEST_MAX_LOG_RECORDS` 64 of `SCE_TEST_MAX_LOG_DETAIL` 160 bytes; a suite's module parameters,
    `SCE_TEST_MAX_MODULE_PARAMETERS` 8). A run that would pass one of them ends with `error` (P13), the bound named in
    its log; a log line that does not fit is counted in the result's `log_lost`, never cut, and ends the run with

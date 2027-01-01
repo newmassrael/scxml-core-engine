@@ -26,6 +26,10 @@ Instant = int
 #: A length of logical time, in microseconds.
 Duration = int
 
+#: The most messages the queue of a port holds where its component states no
+#: capacity (docs/adr/0242, D8).
+DEFAULT_PORT_CAPACITY = 16
+
 
 class TestValue(ABC):
     """A value a message carries, its type's name and its canonical form in the
@@ -155,16 +159,27 @@ class Port:
     snapshot is not in it. A new port is empty, and its snapshot saw nothing.
     """
 
-    __slots__ = ("_queue", "_snapshot_holds")
+    __slots__ = ("_capacity", "_queue", "_snapshot_holds")
 
-    def __init__(self) -> None:
+    def __init__(self, capacity: int = DEFAULT_PORT_CAPACITY) -> None:
         self._queue: Deque[Message] = deque()
         self._snapshot_holds = False
+        self._capacity = capacity
 
-    def enqueue(self, message: Message) -> None:
+    @property
+    def capacity(self) -> int:
+        """The most messages the queue holds (docs/adr/0242, D8)."""
+        return self._capacity
+
+    def enqueue(self, message: Message) -> bool:
         """Append a message a connected port sent, or one from the SUT on a
-        mapped port, in arrival order (-4 §8.3.3.1)."""
+        mapped port, in arrival order (-4 §8.3.3.1). ``False``, with the queue
+        as it was, where it holds its capacity already, which ends the test
+        case (docs/adr/0242, D8)."""
+        if len(self._queue) >= self._capacity:
+            return False
         self._queue.append(message)
+        return True
 
     def take_snapshot(self) -> None:
         """Take ``SNAP-VALUE``, the head of the queue, in a round's snapshot

@@ -120,6 +120,9 @@ class Message(
     }
 }
 
+/** The most messages the queue of a port holds where its component states no capacity (docs/adr/0242, D8). */
+const val DEFAULT_PORT_CAPACITY: Long = 16
+
 /**
  * One component port: its queue and its snapshot (-4 §8.3.3).
  *
@@ -129,16 +132,25 @@ class Message(
  * the queue held a message: a message that arrives in an empty queue after the
  * snapshot is not in it.
  */
-class Port {
+class Port(
+    /** The most messages the queue holds (docs/adr/0242, D8). */
+    val capacity: Long = DEFAULT_PORT_CAPACITY,
+) {
     private val queue = ArrayDeque<Message>()
     private var snapshotHolds = false
 
     /**
      * A message a connected port sent, or one from the SUT on a mapped port,
-     * appended in arrival order (-4 §8.3.3.1).
+     * appended in arrival order (-4 §8.3.3.1). False, with the queue as it was,
+     * where it holds its capacity already, which ends the test case
+     * (docs/adr/0242, D8).
      */
-    fun enqueue(message: Message) {
+    fun enqueue(message: Message): Boolean {
+        if (queue.size >= capacity) {
+            return false
+        }
         queue.addLast(message)
+        return true
     }
 
     /**

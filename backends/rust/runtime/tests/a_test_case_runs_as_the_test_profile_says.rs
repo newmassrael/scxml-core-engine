@@ -229,6 +229,7 @@ fn mtc_and_echo() -> Configuration {
         ptc_types: BTreeMap::from([("echo".to_string(), "Echo".to_string())]),
         ports_of_type: by_type(&[("Tester", "p"), ("Echo", "q")]),
         timers_of_type: by_type(&[("Tester", "reply")]),
+        capacities_of_type: BTreeMap::new(),
         connections: vec![(Endpoint::new("mtc", "p"), Endpoint::new("echo", "q"))],
         mappings: Vec::new(),
     }
@@ -392,14 +393,14 @@ mod test_port {
     fn a_snapshot_sees_only_what_was_queued_when_it_was_taken() {
         let mut port = Port::default();
         port.take_snapshot();
-        port.enqueue(Queued::Message(message("late")));
+        assert!(port.enqueue(Queued::Message(message("late"))));
         assert!(
             port.snapshot().is_none(),
             "a message that arrives after the snapshot is not in it"
         );
         port.take_snapshot();
         assert!(port.snapshot().is_some());
-        port.enqueue(Queued::Message(message("behind")));
+        assert!(port.enqueue(Queued::Message(message("behind"))));
         assert_eq!(
             event(port.snapshot().unwrap()),
             "late",
@@ -419,9 +420,9 @@ mod test_port {
             why: "0xFF is no frame".to_string(),
         };
         let mut port = Port::default();
-        port.enqueue(Queued::Message(message("first")));
-        port.enqueue(Queued::Unreadable(unreadable.clone()));
-        port.enqueue(Queued::Message(message("last")));
+        assert!(port.enqueue(Queued::Message(message("first"))));
+        assert!(port.enqueue(Queued::Unreadable(unreadable.clone())));
+        assert!(port.enqueue(Queued::Message(message("last"))));
         assert_eq!(event(&port.remove_head()), "first");
         port.take_snapshot();
         assert_eq!(port.snapshot().unwrap().type_name(), "frame");
@@ -1751,6 +1752,7 @@ mod the_test_log {
             ptc_types: BTreeMap::from([("echo".to_string(), "Echo".to_string())]),
             ports_of_type: by_type(&[("Tester", "p"), ("Echo", "q")]),
             timers_of_type: by_type(&[("Tester", "t"), ("Tester", "s")]),
+            capacities_of_type: BTreeMap::new(),
             connections: vec![(Endpoint::new("mtc", "p"), Endpoint::new("echo", "q"))],
             mappings: Vec::new(),
         }
@@ -3030,4 +3032,98 @@ fn the_rounds_of_one_instant_are_not_those_of_another() {
     .run()
     .expect("no call of the adapter fails");
     assert_eq!(result.verdict, Verdict::Pass, "{:?}", result.log);
+}
+
+/// An MTC whose echo's port holds one message and which sends it `sends` at
+/// once, and then sets a verdict and sends again, which nothing after a
+/// dynamic error may do.
+fn sends_to_a_full_queue(sends: usize) -> (Configuration, Machines) {
+    let configuration = Configuration {
+        capacities_of_type: BTreeMap::from([(
+            "Echo".to_string(),
+            BTreeMap::from([("q".to_string(), 1)]),
+        )]),
+        ..mtc_and_echo()
+    };
+    let machines = Machines::default()
+        .with(
+            "Tester",
+            (
+                step(move |context, this| {
+                    context.create("echo");
+                    for _ in 0..sends {
+                        context.send("p", message("ping"));
+                    }
+                    context.setverdict(Verdict::Pass, "");
+                    this.end();
+                }),
+                idle(),
+            ),
+        )
+        .with("Echo", (idle(), idle()));
+    (configuration, machines)
+}
+
+// docs/adr/0242, D8: a message appended to a full queue is a dynamic error of
+// the sender; the test log holds its `message-sent`, the error verdict and the
+// end of the test case, and nothing the component did after.
+#[test]
+fn a_send_past_the_capacity_of_a_queue_ends_the_test_case() {
+    let (configuration, machines) = sends_to_a_full_queue(1);
+    let within = run(configuration, &machines, TraceAdapter::default(), None);
+    assert_eq!(within.verdict, Verdict::Pass, "{:?}", within.log);
+
+    let (configuration, machines) = sends_to_a_full_queue(3);
+    let past = run(configuration, &machines, TraceAdapter::default(), None);
+    assert_eq!(past.verdict, Verdict::Error, "{:?}", past.log);
+    let kinds: Vec<String> = past
+        .records
+        .iter()
+        .map(|record| match &record.event {
+            TestLogEvent::MessageSent { .. } => "sent".to_string(),
+            TestLogEvent::VerdictSet { verdict, .. } => format!("verdict {verdict:?}"),
+            TestLogEvent::TestCaseEnded { .. } => "ended".to_string(),
+            _ => "other".to_string(),
+        })
+        .collect();
+    assert_eq!(
+        kinds
+            .iter()
+            .skip_while(|kind| *kind != "sent")
+            .collect::<Vec<_>>(),
+        ["sent", "sent", "verdict Error", "ended"],
+        "{kinds:?}"
+    );
+}
+
+// The same of what the system adapter delivers, which the log does not record
+// as detected: it was never queued.
+#[test]
+fn an_input_past_the_capacity_of_a_queue_ends_the_test_case() {
+    let configuration = Configuration {
+        capacities_of_type: BTreeMap::from([(
+            "Tester".to_string(),
+            BTreeMap::from([("p".to_string(), 1)]),
+        )]),
+        ..mapped("Tester")
+    };
+    let machines = Machines::default().with("Tester", (idle(), idle()));
+    let result = run(
+        configuration,
+        &machines,
+        TraceAdapter::replaying(vec![
+            input(5, "sut", "first"),
+            input(5, "sut", "second"),
+            input(5, "sut", "third"),
+        ]),
+        None,
+    );
+    assert_eq!(result.verdict, Verdict::Error, "{:?}", result.log);
+    assert_eq!(result.ended_at, 5);
+    let detected = result
+        .records
+        .iter()
+        .filter(|record| matches!(record.event, TestLogEvent::MessageDetected { .. }))
+        .count();
+    assert_eq!(detected, 1, "{:?}", result.records);
 }

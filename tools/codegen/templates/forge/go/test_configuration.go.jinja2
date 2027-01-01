@@ -69,6 +69,13 @@ func Configuration() {{ runtime }}.Configuration {
 {% else %}
 		TimersOfType: map[string][]string{},
 {% endif %}
+{% if capacities_of_type %}
+		CapacitiesOfType: map[string]map[string]uint32{
+{% for entry in capacities_of_type %}
+			{{ entry }},
+{% endfor %}
+		},
+{% endif %}
 {% if connections %}
 		Connections: []{{ runtime }}.Connection{
 {% for connection in connections %}

@@ -222,6 +222,7 @@ fn asker_configuration() -> Configuration {
         mtc_type: "asker".to_string(),
         ports_of_type: [("asker".to_string(), strings(&["sut"]))].into(),
         timers_of_type: [("asker".to_string(), strings(&["reply"]))].into(),
+        capacities_of_type: Default::default(),
         mappings: vec![(Endpoint::new("mtc", "sut"), "sut".to_string())],
         ..Configuration::default()
     }

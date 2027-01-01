@@ -2140,6 +2140,7 @@
     <xs:complexType>
       <xs:attribute name="id" type="xs:string" use="required"/>
       <xs:attribute name="type" type="xs:string" use="required"/>
+      <xs:attribute name="capacity" type="xs:string"/>
     </xs:complexType>
   </xs:element>
 

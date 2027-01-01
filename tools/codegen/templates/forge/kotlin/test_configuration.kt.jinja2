@@ -48,6 +48,13 @@ fun configuration(): {{ runtime }}.Configuration = {{ runtime }}.Configuration(
 {% else %}
     timersOfType = emptyMap(),
 {% endif %}
+{% if capacities_of_type %}
+    capacitiesOfType = mapOf(
+{% for entry in capacities_of_type %}
+        {{ entry }},
+{% endfor %}
+    ),
+{% endif %}
 {% if connections %}
     connections = listOf(
 {% for connection in connections %}

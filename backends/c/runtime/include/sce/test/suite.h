@@ -111,6 +111,12 @@ typedef struct sce_test_suite_s {
     sce_test_module_parameters_t module_parameters;
     const sce_test_execute_t *executes;
     size_t execute_count;
+    /** The slots each run's queues are held in and their links, `queue_count`
+     *  of each (`sce_test_message_pool_lend`, docs/adr/0242, D8); none, zero,
+     *  for the run's own `SCE_TEST_MAX_QUEUED_MESSAGES`. */
+    sce_test_message_t *queue_slots;
+    size_t *queue_links;
+    size_t queue_count;
 } sce_test_suite_t;
 
 /**
@@ -230,6 +236,9 @@ static inline bool sce_test_run_selected_(const sce_test_suite_t *suite, const s
         sce_test_case_run_init(run, test_case->configuration, test_case->machines, adapter,
                                execute->guarded ? &execute->guard : NULL, &parameters);
         run->max_rounds = execute->max_rounds;
+        if (suite->queue_count > 0u) {
+            sce_test_message_pool_lend(&run->pool, suite->queue_slots, suite->queue_links, suite->queue_count);
+        }
         report(user_data, test_case->name, sce_test_case_run_run(run));
         if (adapter->vtable->release != NULL) {
             adapter->vtable->release(adapter);

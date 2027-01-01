@@ -140,12 +140,33 @@ func ValueAs[V any](message Message) (V, bool) {
 type Port struct {
 	queue         []Message
 	snapshotHolds bool
+	// capacity is the most messages the queue holds, zero for
+	// DefaultPortCapacity.
+	capacity uint32
+}
+
+// DefaultPortCapacity is the most messages the queue of a port holds where its
+// component states no capacity (docs/adr/0242, D8).
+const DefaultPortCapacity uint32 = 16
+
+// Capacity is the most messages the queue holds.
+func (p *Port) Capacity() uint32 {
+	if p.capacity == 0 {
+		return DefaultPortCapacity
+	}
+	return p.capacity
 }
 
 // Enqueue appends a message a connected port sent, or one from the SUT on a
-// mapped port, in arrival order (-4 §8.3.3.1).
-func (p *Port) Enqueue(message Message) {
+// mapped port, in arrival order (-4 §8.3.3.1). It answers false, with the queue
+// as it was, where it holds its capacity already, which ends the test case
+// (docs/adr/0242, D8).
+func (p *Port) Enqueue(message Message) bool {
+	if uint64(len(p.queue)) >= uint64(p.Capacity()) {
+		return false
+	}
 	p.queue = append(p.queue, message)
+	return true
 }
 
 // TakeSnapshot takes `SNAP-VALUE`, the head of the queue, in a round's snapshot

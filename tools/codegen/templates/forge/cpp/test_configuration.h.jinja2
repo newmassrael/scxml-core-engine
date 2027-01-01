@@ -69,6 +69,9 @@ inline ::SCE::Test::Configuration configuration() {
 {% if declared.timers %}
     configuration.timersOfType.emplace({{ declared.name }}, ::std::vector<::std::string>{ {{- declared.timers -}} });
 {% endif %}
+{% if declared.capacities %}
+    configuration.capacitiesOfType.emplace({{ declared.name }}, ::std::map<::std::string, ::std::uint32_t>{ {{- declared.capacities -}} });
+{% endif %}
 {% endfor %}
 {% for connection in connections %}
     configuration.connections.push_back({{ connection }});

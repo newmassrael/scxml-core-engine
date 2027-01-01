@@ -62,6 +62,13 @@ def configuration() -> {{ runtime }}.Configuration:
 {% else %}
         timers_of_type={},
 {% endif %}
+{% if capacities_of_type %}
+        capacities_of_type={
+{% for entry in capacities_of_type %}
+            {{ entry }},
+{% endfor %}
+        },
+{% endif %}
 {% if connections %}
         connections=[
 {% for connection in connections %}

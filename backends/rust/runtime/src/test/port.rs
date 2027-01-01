@@ -203,18 +203,51 @@ impl Queued {
 /// saw; what others append goes to the back. The snapshot records only whether
 /// the queue held an entry: one that arrives in an empty queue after the
 /// snapshot is not in it.
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub struct Port {
     queue: VecDeque<Queued>,
     snapshot_holds: bool,
+    capacity: u32,
+}
+
+/// The most messages the queue of a port holds where its component states no
+/// capacity (docs/adr/0242, D8).
+pub const DEFAULT_PORT_CAPACITY: u32 = 16;
+
+impl Default for Port {
+    fn default() -> Self {
+        Port::with_capacity(DEFAULT_PORT_CAPACITY)
+    }
 }
 
 impl Port {
     /// A message a connected port sent, or what came from the SUT on a mapped
     /// port, a message or octets no codec read, appended in arrival order
     /// (-4 §8.3.3.1).
-    pub fn enqueue(&mut self, entry: Queued) {
+    ///
+    /// False, with the queue as it was, where it holds its capacity already,
+    /// which ends the test case (docs/adr/0242, D8).
+    #[must_use]
+    pub fn enqueue(&mut self, entry: Queued) -> bool {
+        if self.queue.len() >= self.capacity as usize {
+            return false;
+        }
         self.queue.push_back(entry);
+        true
+    }
+
+    /// The most messages the queue holds.
+    pub fn capacity(&self) -> u32 {
+        self.capacity
+    }
+
+    /// An empty port whose queue holds at most `capacity` messages.
+    pub fn with_capacity(capacity: u32) -> Self {
+        Port {
+            queue: VecDeque::new(),
+            snapshot_holds: false,
+            capacity,
+        }
     }
 
     /// `SNAP-VALUE`: the head of the queue, taken in a round's snapshot step

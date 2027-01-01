@@ -57,7 +57,9 @@ use super::clock::Clock;
 use super::crossing::{Codecs, Crossing};
 use super::failure::{FailureClass, RunFailure};
 use super::module_parameters::ModuleParameters;
-use super::port::{Duration, Instant, Message, Port, Queued, UnreadableOctets};
+use super::port::{
+    Duration, Instant, Message, Port, Queued, UnreadableOctets, DEFAULT_PORT_CAPACITY,
+};
 use super::stop::Stop;
 use super::system_adapter::SystemAdapter;
 use super::test_log::{MessageContent, TestLogEvent, TestLogRecord};
@@ -123,6 +125,9 @@ pub struct Configuration {
     pub ports_of_type: BTreeMap<String, Vec<String>>,
     /// The timer ids each component type declares.
     pub timers_of_type: BTreeMap<String, Vec<String>>,
+    /// The queue capacity of each port of a component type that states one;
+    /// every other port holds [`DEFAULT_PORT_CAPACITY`] (docs/adr/0242, D8).
+    pub capacities_of_type: BTreeMap<String, BTreeMap<String, u32>>,
     /// The `<sce:connect>` pairs (-4 §9.10).
     pub connections: Vec<(Endpoint, Endpoint)>,
     /// The `<sce:map>` entries: a component port and its system port (-4 §9.32).
@@ -818,8 +823,12 @@ impl RunState {
         self.created += 1;
         let mut state = ComponentState::default();
         if let Some(ports) = self.configuration.ports_of_type.get(component_type) {
+            let stated = self.configuration.capacities_of_type.get(component_type);
             for port in ports {
-                state.ports.entry(port.clone()).or_default();
+                let capacity = stated.and_then(|of| of.get(port)).copied();
+                state.ports.entry(port.clone()).or_insert_with(|| {
+                    Port::with_capacity(capacity.unwrap_or(DEFAULT_PORT_CAPACITY))
+                });
             }
         }
         if let Some(timers) = self.configuration.timers_of_type.get(component_type) {
@@ -903,6 +912,11 @@ impl RunState {
     // ── Ports (§2.2, P6) ─────────────────────────────────────────────
 
     fn send(&mut self, sender: &str, port: &str, message: Message) {
+        // Nothing a component does after the run ended in error happens: a
+        // system under test would be sent what no test case says.
+        if self.result.error.is_some() {
+            return;
+        }
         self.record(sender, LogKind::Send, format!("{port} {}", message.event));
         self.trace(TestLogEvent::MessageSent {
             component: sender.to_string(),
@@ -921,12 +935,11 @@ impl RunState {
         });
         if let Some(to) = peer {
             if let Some(entity) = self.entities.get_mut(&to.component) {
-                entity
-                    .state
-                    .ports
-                    .entry(to.port)
-                    .or_default()
-                    .enqueue(Queued::Message(message));
+                let queue = entity.state.ports.entry(to.port.clone()).or_default();
+                if !queue.enqueue(Queued::Message(message)) {
+                    let why = full_queue(&to.component, &to.port, queue.capacity());
+                    self.fail(sender, why);
+                }
                 return;
             }
             self.fail(
@@ -1056,12 +1069,12 @@ impl RunState {
                 endpoint.port, unreadable.type_name, unreadable.why
             )),
         };
-        entity
-            .state
-            .ports
-            .entry(endpoint.port)
-            .or_default()
-            .enqueue(entry);
+        let queue = entity.state.ports.entry(endpoint.port.clone()).or_default();
+        if !queue.enqueue(entry) {
+            let why = full_queue(&endpoint.component, &endpoint.port, queue.capacity());
+            self.fail(&endpoint.component, why);
+            return;
+        }
         if let Some(detail) = unread {
             self.record(&endpoint.component, LogKind::Unreadable, detail);
         }
@@ -1205,16 +1218,18 @@ impl RunState {
     /// run ends with `error`. The test log records the verdict without `why`,
     /// which is this runtime's own prose.
     fn fail_by(&mut self, cause: ErrorCause, component: &str, why: String) {
-        self.result.error.get_or_insert_with(|| TestCaseError {
-            cause,
-            component: component.to_string(),
-            detail: why.clone(),
-        });
-        self.record(component, LogKind::Error, why);
+        self.record(component, LogKind::Error, why.clone());
         self.trace(TestLogEvent::VerdictSet {
             component: component.to_string(),
             verdict: Verdict::Error,
             reason: None,
+        });
+        // Set after the record of it, which is the last the test log holds
+        // before the test case ends.
+        self.result.error.get_or_insert_with(|| TestCaseError {
+            cause,
+            component: component.to_string(),
+            detail: why,
         });
     }
 
@@ -1234,6 +1249,11 @@ impl RunState {
     /// A record of the test log, at `NOW`: told to whoever is told of the run,
     /// and kept where the run keeps them. The one place a record is written.
     fn trace(&mut self, event: TestLogEvent) {
+        // Once the run ended in error, the test log holds nothing more of what
+        // a component does, only that the test case ended.
+        if self.result.error.is_some() && !matches!(event, TestLogEvent::TestCaseEnded { .. }) {
+            return;
+        }
         let record = TestLogRecord {
             at: self.now,
             event,
@@ -1243,6 +1263,12 @@ impl RunState {
             self.result.records.push(record);
         }
     }
+}
+
+/// Why an append to the port `port` of `component`, whose queue holds its
+/// `capacity` already, ends the run (docs/adr/0242, D8).
+fn full_queue(component: &str, port: &str, capacity: u32) -> String {
+    format!("the queue of the port '{port}' of '{component}' holds its {capacity} messages and takes no more")
 }
 
 /// Why octets of `type_name` on `system_port` end the run: no codec type of the

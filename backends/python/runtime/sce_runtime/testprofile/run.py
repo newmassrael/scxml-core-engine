@@ -37,7 +37,7 @@ from typing import (
 
 from ..saved_state import StateRefusal
 from .module_parameters import ModuleParameters, copy_of
-from .port import Duration, Instant, Message, Port
+from .port import DEFAULT_PORT_CAPACITY, Duration, Instant, Message, Port
 from .testlog import (
     ComponentCreated,
     ComponentDone,
@@ -118,6 +118,9 @@ class Configuration:
     ports_of_type: Dict[str, List[str]] = field(default_factory=dict)
     #: The timer ids each component type declares.
     timers_of_type: Dict[str, List[str]] = field(default_factory=dict)
+    #: The queue capacity of each port of a component type that states one;
+    #: every other port holds ``DEFAULT_PORT_CAPACITY`` (docs/adr/0242, D8).
+    capacities_of_type: Dict[str, Dict[str, int]] = field(default_factory=dict)
     #: The ``<sce:connect>`` pairs.
     connections: List[Connection] = field(default_factory=list)
     #: The ``<sce:map>`` entries.
@@ -464,8 +467,9 @@ class _RunState:
         component's serial."""
         self.created += 1
         state = _ComponentState()
+        stated = self.configuration.capacities_of_type.get(component_type, {})
         for port in self.configuration.ports_of_type.get(component_type, []):
-            state.port(port)
+            state.ports[port] = Port(stated.get(port, DEFAULT_PORT_CAPACITY))
         for timer in self.configuration.timers_of_type.get(component_type, []):
             state.timer(timer)
         self.entities[name] = _Entity(self.created, state)
@@ -517,6 +521,10 @@ class _RunState:
     # -- Ports (§2.2, P6) -----------------------------------------------------
 
     def send(self, sender: str, port: str, message: Message) -> None:
+        # Nothing a component does after the run ended in error happens: a
+        # system under test would be sent what no test case says.
+        if self.failed:
+            return
         self.record(sender, LogKind.SEND, f"{port} {message.event}")
         self.trace(MessageSent(sender, port, message.type_name, message.canonical_value()))
         for connection in self.configuration.connections:
@@ -528,7 +536,9 @@ class _RunState:
                 continue
             entity = self.entities.get(peer.component)
             if entity is not None:
-                entity.state.port(peer.port).enqueue(message)
+                queue = entity.state.port(peer.port)
+                if not queue.enqueue(message):
+                    self.fail(sender, _full_queue(peer.component, peer.port, queue.capacity))
                 return
             self.fail(sender, f"sends on '{port}', whose peer '{peer.component}' is not present")
             return
@@ -544,7 +554,13 @@ class _RunState:
                 continue
             entity = self.entities.get(mapping.port.component)
             if entity is not None:
-                entity.state.port(mapping.port.port).enqueue(message)
+                queue = entity.state.port(mapping.port.port)
+                if not queue.enqueue(message):
+                    self.fail(
+                        mapping.port.component,
+                        _full_queue(mapping.port.component, mapping.port.port, queue.capacity),
+                    )
+                    return
                 # docs/adr/0102, section 2.4: the input is recorded as it is
                 # queued, before any snapshot of the round.
                 self.trace(
@@ -604,16 +620,28 @@ class _RunState:
         """A dynamic error (P13): the run ends with ``error``. The test log
         records the verdict without ``why``, which is this runtime's own
         prose."""
-        self.failed = True
         self.record(component, LogKind.ERROR, why)
         self.trace(VerdictSet(component, Verdict.ERROR, None))
+        # Set after the record of it, which is the last the test log holds
+        # before the test case ends.
+        self.failed = True
 
     def record(self, component: str, kind: LogKind, detail: str) -> None:
         self.log.append(LogRecord(at=self.now, component=component, kind=kind, detail=detail))
 
     def trace(self, event: TestLogEvent) -> None:
-        """A record of the test log, at ``NOW``."""
+        """A record of the test log, at ``NOW``. Once the run ended in error,
+        the test log holds nothing more of what a component does, only that the
+        test case ended."""
+        if self.failed and not isinstance(event, TestCaseEnded):
+            return
         self.records.append(TestLogRecord(self.now, event))
+
+
+def _full_queue(component: str, port: str, capacity: int) -> str:
+    """Why an append to a port whose queue holds its capacity already ends the
+    run (docs/adr/0242, D8)."""
+    return f"the queue of the port '{port}' of '{component}' holds its {capacity} messages and takes no more"
 
 
 @contextmanager

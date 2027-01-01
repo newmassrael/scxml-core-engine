@@ -69,6 +69,10 @@ type Configuration struct {
 	PortsOfType map[string][]string
 	// TimersOfType is the timer ids each component type declares.
 	TimersOfType map[string][]string
+	// CapacitiesOfType is the queue capacity of each port of a component type
+	// that states one; every other port holds DefaultPortCapacity
+	// (docs/adr/0242, D8).
+	CapacitiesOfType map[string]map[string]uint32
 	// Connections are the `<sce:connect>` pairs.
 	Connections []Connection
 	// Mappings are the `<sce:map>` entries.
@@ -482,7 +486,7 @@ func (r *runState) enter(name, componentType string) uint64 {
 		timers: map[string]*Timer{},
 	}
 	for _, port := range r.configuration.PortsOfType[componentType] {
-		state.port(port)
+		state.port(port).capacity = r.configuration.CapacitiesOfType[componentType][port]
 	}
 	for _, timer := range r.configuration.TimersOfType[componentType] {
 		state.timer(timer)
@@ -554,7 +558,19 @@ func (r *runState) removeEntity(name string) {
 
 // -- Ports (§2.2, P6) -------------------------------------------------------
 
+// fullQueue is why an append to the port of a component, whose queue holds its
+// capacity already, ends the run (docs/adr/0242, D8).
+func fullQueue(component, port string, capacity uint32) string {
+	return fmt.Sprintf("the queue of the port '%s' of '%s' holds its %d messages and takes no more",
+		port, component, capacity)
+}
+
 func (r *runState) send(sender, port string, message Message) {
+	// Nothing a component does after the run ended in error happens: a system
+	// under test would be sent what no test case says.
+	if r.failed {
+		return
+	}
 	r.record(sender, LogSend, port+" "+message.Event)
 	r.trace(MessageSent{
 		Component:   sender,
@@ -573,7 +589,9 @@ func (r *runState) send(sender, port string, message Message) {
 			continue
 		}
 		if e, ok := r.entities[peer.Component]; ok {
-			e.state.port(peer.Port).Enqueue(message)
+			if queue := e.state.port(peer.Port); !queue.Enqueue(message) {
+				r.fail(sender, fullQueue(peer.Component, peer.Port, queue.Capacity()))
+			}
 			return
 		}
 		r.fail(sender, fmt.Sprintf("sends on '%s', whose peer '%s' is not present", port, peer.Component))
@@ -594,7 +612,11 @@ func (r *runState) deliverInput(systemPort string, message Message) {
 			continue
 		}
 		if e, ok := r.entities[mapping.Port.Component]; ok {
-			e.state.port(mapping.Port.Port).Enqueue(message)
+			if queue := e.state.port(mapping.Port.Port); !queue.Enqueue(message) {
+				r.fail(mapping.Port.Component,
+					fullQueue(mapping.Port.Component, mapping.Port.Port, queue.Capacity()))
+				return
+			}
 			// docs/adr/0102, section 2.4: the input is recorded as it is
 			// queued, before any snapshot of the round.
 			r.trace(MessageDetected{
@@ -668,9 +690,11 @@ func (r *runState) setverdict(name string, serial uint64, verdict Verdict, reaso
 // fail is a dynamic error (P13): the run ends with `error`. The test log
 // records the verdict without why, which is this runtime's own prose.
 func (r *runState) fail(component, why string) {
-	r.failed = true
 	r.record(component, LogError, why)
 	r.trace(VerdictSet{Component: component, Verdict: VerdictError})
+	// Set after the record of it, which is the last the test log holds before
+	// the test case ends.
+	r.failed = true
 }
 
 func (r *runState) record(component string, kind LogKind, detail string) {
@@ -679,6 +703,11 @@ func (r *runState) record(component string, kind LogKind, detail string) {
 
 // trace is a record of the test log, at `NOW`.
 func (r *runState) trace(event TestLogEvent) {
+	// Once the run ended in error, the test log holds nothing more of what a
+	// component does, only that the test case ended.
+	if _, ended := event.(TestCaseEnded); r.failed && !ended {
+		return
+	}
 	r.records = append(r.records, TestLogRecord{At: r.now, Event: event})
 }
 

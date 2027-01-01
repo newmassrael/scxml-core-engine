@@ -100,6 +100,9 @@ public struct Configuration: Equatable, Sendable {
     public var portsOfType: [String: [String]]
     /// The timer ids each component type declares.
     public var timersOfType: [String: [String]]
+    /// The queue capacity of each port of a component type that states one; every other port holds
+    /// `defaultPortCapacity` (docs/adr/0242, D8).
+    public var capacitiesOfType: [String: [String: UInt32]]
     /// The `<sce:connect>` pairs.
     public var connections: [Connection]
     /// The `<sce:map>` entries.
@@ -110,6 +113,7 @@ public struct Configuration: Equatable, Sendable {
         ptcTypes: [String: String] = [:],
         portsOfType: [String: [String]] = [:],
         timersOfType: [String: [String]] = [:],
+        capacitiesOfType: [String: [String: UInt32]] = [:],
         connections: [Connection] = [],
         mappings: [Mapping] = []
     ) {
@@ -117,6 +121,7 @@ public struct Configuration: Equatable, Sendable {
         self.ptcTypes = ptcTypes
         self.portsOfType = portsOfType
         self.timersOfType = timersOfType
+        self.capacitiesOfType = capacitiesOfType
         self.connections = connections
         self.mappings = mappings
     }
@@ -491,8 +496,9 @@ final class RunState {
     func enter(_ name: String, _ componentType: String) -> Int64 {
         created += 1
         let state = ComponentState()
+        let stated = configuration.capacitiesOfType[componentType] ?? [:]
         for port in configuration.portsOfType[componentType] ?? [] {
-            _ = state.port(port)
+            state.ports[port] = TestPort(capacity: stated[port] ?? defaultPortCapacity)
         }
         for timer in configuration.timersOfType[componentType] ?? [] {
             _ = state.timer(timer)
@@ -549,7 +555,17 @@ final class RunState {
 
     // MARK: Ports (§2.2, P6)
 
+    /// Why an append to a port whose queue holds its capacity already ends the run (docs/adr/0242, D8).
+    private func fullQueue(_ component: String, _ port: String, _ capacity: UInt32) -> String {
+        "the queue of the port '\(port)' of '\(component)' holds its \(capacity) messages and takes no more"
+    }
+
     func send(_ sender: String, _ port: String, _ message: Message) {
+        // Nothing a component does after the run ended in error happens: a system under test would be
+        // sent what no test case says.
+        if failed {
+            return
+        }
         record(sender, .send, "\(port) \(message.event)")
         trace(
             .messageSent(
@@ -565,7 +581,10 @@ final class RunState {
         }.first
         if let peer {
             if let entity = entities[peer.component] {
-                entity.state.port(peer.port).enqueue(message)
+                let queue = entity.state.port(peer.port)
+                if !queue.enqueue(message) {
+                    fail(sender, fullQueue(peer.component, peer.port, queue.capacity))
+                }
                 return
             }
             fail(sender, "sends on '\(port)', whose peer '\(peer.component)' is not present")
@@ -584,7 +603,11 @@ final class RunState {
             return
         }
         if let entity = entities[endpoint.component] {
-            entity.state.port(endpoint.port).enqueue(message)
+            let queue = entity.state.port(endpoint.port)
+            if !queue.enqueue(message) {
+                fail(endpoint.component, fullQueue(endpoint.component, endpoint.port, queue.capacity))
+                return
+            }
             // docs/adr/0102, section 2.4: the input is recorded as it is queued, before any snapshot
             // of the round.
             trace(
@@ -643,9 +666,10 @@ final class RunState {
     /// A dynamic error (P13): the run ends with `error`. The test log records the verdict without `why`,
     /// which is this runtime's own prose.
     func fail(_ component: String, _ why: String) {
-        failed = true
         record(component, .error, why)
         trace(.verdictSet(component: component, verdict: .error, reason: nil))
+        // Set after the record of it, which is the last the test log holds before the test case ends.
+        failed = true
     }
 
     func record(_ component: String, _ kind: LogKind, _ detail: String) {
@@ -654,6 +678,13 @@ final class RunState {
 
     /// A record of the test log, at `NOW`.
     func trace(_ event: TestLogEvent) {
+        // Once the run ended in error, the test log holds nothing more of what a component does, only
+        // that the test case ended.
+        if failed {
+            guard case .testCaseEnded = event else {
+                return
+            }
+        }
         records.append(TestLogRecord(at: now, event: event))
     }
 }

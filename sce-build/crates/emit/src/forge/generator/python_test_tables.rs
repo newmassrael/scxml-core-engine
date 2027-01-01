@@ -148,6 +148,19 @@ pub(super) fn render_test_configuration_python(
         .iter()
         .filter_map(|ty| entry(&ty.machine, &ty.timers))
         .collect();
+    let capacities_of_type: Vec<String> = rows
+        .component_types
+        .iter()
+        .filter(|ty| !ty.capacities.is_empty())
+        .map(|ty| {
+            let ports: Vec<String> = ty
+                .capacities
+                .iter()
+                .map(|(port, capacity)| format!("{}: {capacity}", literal(port)))
+                .collect();
+            format!("{}: {{{}}}", literal(&ty.machine), ports.join(", "))
+        })
+        .collect();
     let mut python_imports = Vec::new();
     let mut machines = Vec::new();
     for ty in &rows.component_types {
@@ -226,6 +239,10 @@ pub(super) fn render_test_configuration_python(
     ctx.insert("ptc_types".into(), serde_json::json!(ptcs));
     ctx.insert("ports_of_type".into(), serde_json::json!(ports_of_type));
     ctx.insert("timers_of_type".into(), serde_json::json!(timers_of_type));
+    ctx.insert(
+        "capacities_of_type".into(),
+        serde_json::json!(capacities_of_type),
+    );
     ctx.insert("connections".into(), serde_json::json!(connections));
     ctx.insert("mappings".into(), serde_json::json!(mappings));
     ctx.insert("machines".into(), serde_json::Value::Array(machines));

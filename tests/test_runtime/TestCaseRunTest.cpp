@@ -90,11 +90,11 @@ TEST(TestVerdict, OnlyEverBecomesWorse) {
 TEST(TestPort, ASnapshotSeesOnlyWhatWasQueuedWhenItWasTaken) {
     Port port;
     port.takeSnapshot();
-    port.enqueue(message("late"));
+    EXPECT_TRUE(port.enqueue(message("late")));
     EXPECT_EQ(port.snapshot(), nullptr) << "a message that arrives after the snapshot is not in it";
     port.takeSnapshot();
     ASSERT_NE(port.snapshot(), nullptr);
-    port.enqueue(message("behind"));
+    EXPECT_TRUE(port.enqueue(message("behind")));
     EXPECT_EQ(port.snapshot()->event, "late") << "a later message goes behind the head";
     EXPECT_EQ(port.removeHead().event, "late");
     EXPECT_EQ(port.size(), 1u);

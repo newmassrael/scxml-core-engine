@@ -55,6 +55,13 @@ public enum {{ struct_name }} {
 {% else %}
             timersOfType: [:],
 {% endif %}
+{% if capacities_of_type %}
+            capacitiesOfType: [
+{% for entry in capacities_of_type %}
+                {{ entry }},
+{% endfor %}
+            ],
+{% endif %}
 {% if connections %}
             connections: [
 {% for connection in connections %}

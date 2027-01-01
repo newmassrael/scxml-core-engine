@@ -81,6 +81,11 @@ data class Configuration(
     val portsOfType: Map<String, List<String>> = emptyMap(),
     /** The timer ids each component type declares. */
     val timersOfType: Map<String, List<String>> = emptyMap(),
+    /**
+     * The queue capacity of each port of a component type that states one; every other port holds
+     * [DEFAULT_PORT_CAPACITY] (docs/adr/0242, D8).
+     */
+    val capacitiesOfType: Map<String, Map<String, Long>> = emptyMap(),
     /** The `<sce:connect>` pairs (-4 §9.10). */
     val connections: List<Pair<Endpoint, Endpoint>> = emptyList(),
     /** The `<sce:map>` entries: a component port and its system port (-4 §9.32). */
@@ -442,8 +447,9 @@ internal class RunState(
     fun enter(name: String, componentType: String): Long {
         created += 1
         val state = ComponentState()
+        val stated = configuration.capacitiesOfType[componentType].orEmpty()
         for (port in configuration.portsOfType[componentType].orEmpty()) {
-            state.ports.getOrPut(port) { Port() }
+            state.ports.getOrPut(port) { Port(stated[port] ?: DEFAULT_PORT_CAPACITY) }
         }
         for (timer in configuration.timersOfType[componentType].orEmpty()) {
             state.timers.getOrPut(timer) { Timer() }
@@ -505,7 +511,16 @@ internal class RunState(
 
     // -- Ports (§2.2, P6) ---------------------------------------------
 
+    /** Why an append to a port whose queue holds its capacity already ends the run (docs/adr/0242, D8). */
+    private fun fullQueue(component: String, port: String, capacity: Long): String =
+        "the queue of the port '$port' of '$component' holds its $capacity messages and takes no more"
+
     fun send(sender: String, port: String, message: Message) {
+        // Nothing a component does after the run ended in error happens: a system
+        // under test would be sent what no test case says.
+        if (failed) {
+            return
+        }
         record(sender, LogKind.SEND, "$port ${message.event}")
         trace(TestLogEvent.MessageSent(sender, port, message.typeName, message.canonicalValue()))
         val peer = configuration.connections.firstNotNullOfOrNull { (a, b) ->
@@ -518,7 +533,10 @@ internal class RunState(
         if (peer != null) {
             val entity = entities[peer.component]
             if (entity != null) {
-                entity.state.ports.getOrPut(peer.port) { Port() }.enqueue(message)
+                val queue = entity.state.ports.getOrPut(peer.port) { Port() }
+                if (!queue.enqueue(message)) {
+                    fail(sender, fullQueue(peer.component, peer.port, queue.capacity))
+                }
                 return
             }
             fail(sender, "sends on '$port', whose peer '${peer.component}' is not present")
@@ -540,7 +558,11 @@ internal class RunState(
         }
         val entity = entities[endpoint.component]
         if (entity != null) {
-            entity.state.ports.getOrPut(endpoint.port) { Port() }.enqueue(message)
+            val queue = entity.state.ports.getOrPut(endpoint.port) { Port() }
+            if (!queue.enqueue(message)) {
+                fail(endpoint.component, fullQueue(endpoint.component, endpoint.port, queue.capacity))
+                return
+            }
             // docs/adr/0102, section 2.4: the input is recorded as it is
             // queued, before any snapshot of the round.
             trace(
@@ -593,9 +615,11 @@ internal class RunState(
      * the verdict without [why], which is this runtime's own prose.
      */
     fun fail(component: String, why: String) {
-        failed = true
         record(component, LogKind.ERROR, why)
         trace(TestLogEvent.VerdictSet(component, Verdict.ERROR, null))
+        // Set after the record of it, which is the last the test log holds
+        // before the test case ends.
+        failed = true
     }
 
     fun record(component: String, kind: LogKind, detail: String) {
@@ -604,6 +628,11 @@ internal class RunState(
 
     /** A record of the test log, at `NOW`. */
     fun trace(event: TestLogEvent) {
+        // Once the run ended in error, the test log holds nothing more of what a
+        // component does, only that the test case ended.
+        if (failed && event !is TestLogEvent.TestCaseEnded) {
+            return
+        }
         records.add(TestLogRecord(at = now, event = event))
     }
 }

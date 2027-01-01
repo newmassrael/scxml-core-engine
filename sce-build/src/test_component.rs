@@ -108,6 +108,10 @@ pub struct TestComponentProfile {
     pub invocations: Vec<TestInvocation>,
 }
 
+/// The most messages the queue of a port holds where the port states no
+/// `capacity` (docs/adr/0242, D8).
+pub const DEFAULT_PORT_CAPACITY: u32 = 16;
+
 /// One `<sce:test-port id type>`: a port of an imported `test-port-type`.
 #[derive(Debug, Clone, Serialize)]
 #[cfg_attr(test, derive(schemars::JsonSchema))]
@@ -115,6 +119,11 @@ pub struct TestPort {
     pub id: String,
     /// The alias of the imported `test-port-type`.
     pub port_type: String,
+    /// The most messages its queue holds, where the port states it; the
+    /// profile's [`DEFAULT_PORT_CAPACITY`] where it does not (docs/adr/0242,
+    /// D8).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub capacity: Option<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source_location: Option<SourceLocation>,
 }
@@ -349,6 +358,35 @@ fn is_scxml(node: &roxmltree::Node, local: &str) -> bool {
 
 /// The value of `node`'s attribute `attr`, which a record of the element
 /// cannot be made without.
+/// The `capacity` of a `<sce:test-port>`, where it states one: a whole number
+/// of messages that fits 32 bits, and at least one.
+fn port_capacity(
+    node: &roxmltree::Node,
+    diag_label: &str,
+) -> Result<Option<u32>, Located<ForgeError>> {
+    let Some(written) = node.attribute("capacity") else {
+        return Ok(None);
+    };
+    written
+        .trim()
+        .parse::<u32>()
+        .ok()
+        .filter(|capacity| *capacity > 0)
+        .map(Some)
+        .ok_or_else(|| {
+            crate::forge::parser::located(
+                node,
+                diag_label,
+                ValidationError::AttributeRuleViolated {
+                    element: "<sce:test-port>".to_string(),
+                    attr: "capacity".to_string(),
+                    value: written.to_string(),
+                    rule: "a whole number of messages from 1 to 4294967295".to_string(),
+                },
+            )
+        })
+}
+
 fn required(
     node: &roxmltree::Node,
     element: &str,
@@ -409,6 +447,7 @@ pub(crate) fn read(
         profile.ports.push(TestPort {
             id: required(&node, "<sce:test-port>", "id", diag_label)?,
             port_type: required(&node, "<sce:test-port>", "type", diag_label)?,
+            capacity: port_capacity(&node, diag_label)?,
             source_location: crate::parser::source_location_of(&node, diag_label),
         });
     }

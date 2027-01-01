@@ -64,6 +64,10 @@ typedef int64_t sce_test_duration_t;
 #define SCE_TEST_MAX_QUEUED_MESSAGES 16u
 #endif
 
+/** The most messages the queue of a port holds where its component states no
+ *  capacity (docs/adr/0242, D8). */
+#define SCE_TEST_DEFAULT_PORT_CAPACITY 16u
+
 /** The slot no message is in: the end of a queue and of the pool's free list. */
 #define SCE_TEST_NO_MESSAGE SIZE_MAX
 
@@ -205,17 +209,32 @@ static inline const void *sce_test_message_value_as(const sce_test_message_t *me
  * next free slot.
  */
 typedef struct sce_test_message_pool_s {
-    sce_test_message_t slots[SCE_TEST_MAX_QUEUED_MESSAGES];
-    size_t next[SCE_TEST_MAX_QUEUED_MESSAGES];
+    /** The slots and their links: the pool's own, or storage the run was lent
+     *  that is as large as the queues of its ports together. */
+    sce_test_message_t *slots;
+    size_t *next;
+    size_t count;
     size_t free_head;
+    sce_test_message_t own_slots[SCE_TEST_MAX_QUEUED_MESSAGES];
+    size_t own_next[SCE_TEST_MAX_QUEUED_MESSAGES];
 } sce_test_message_pool_t;
 
-/** Every slot of `pool` free. */
-static inline void sce_test_message_pool_init(sce_test_message_pool_t *pool) {
-    for (size_t slot = 0u; slot < SCE_TEST_MAX_QUEUED_MESSAGES; ++slot) {
-        pool->next[slot] = slot + 1u < SCE_TEST_MAX_QUEUED_MESSAGES ? slot + 1u : SCE_TEST_NO_MESSAGE;
+/** Every slot of `pool` free: the `count` of `slots`, linked by `next`, which
+ *  are lent and outlive the pool. */
+static inline void sce_test_message_pool_lend(sce_test_message_pool_t *pool, sce_test_message_t *slots, size_t *next,
+                                              size_t count) {
+    pool->slots = slots;
+    pool->next = next;
+    pool->count = count;
+    for (size_t slot = 0u; slot < count; ++slot) {
+        pool->next[slot] = slot + 1u < count ? slot + 1u : SCE_TEST_NO_MESSAGE;
     }
-    pool->free_head = 0u;
+    pool->free_head = count > 0u ? 0u : SCE_TEST_NO_MESSAGE;
+}
+
+/** Every slot of `pool` free, its own. */
+static inline void sce_test_message_pool_init(sce_test_message_pool_t *pool) {
+    sce_test_message_pool_lend(pool, pool->own_slots, pool->own_next, SCE_TEST_MAX_QUEUED_MESSAGES);
 }
 
 /**
@@ -233,27 +252,32 @@ typedef struct sce_test_port_s {
     size_t head;
     size_t tail;
     size_t count;
+    /** The most messages the queue holds (docs/adr/0242, D8). */
+    uint32_t capacity;
     bool snapshot_holds;
 } sce_test_port_t;
 
-/** An empty port of the id `id`. */
+/** An empty port of the id `id`, of the profile's default capacity. */
 static inline void sce_test_port_init(sce_test_port_t *port, const char *id) {
     port->id = id;
     port->head = SCE_TEST_NO_MESSAGE;
     port->tail = SCE_TEST_NO_MESSAGE;
     port->count = 0u;
+    port->capacity = SCE_TEST_DEFAULT_PORT_CAPACITY;
     port->snapshot_holds = false;
 }
 
 /**
  * A message a connected port sent, or one from the SUT on a mapped port,
  * appended in arrival order (-4 §8.3.3.1), copied into a slot of `pool`.
- * False, with the queue as it was, when every slot of `pool` is taken.
+ * False, with the queue as it was, where it holds its capacity already, which
+ * ends the test case (docs/adr/0242, D8), or when every slot of `pool` is
+ * taken.
  */
 static inline bool sce_test_port_enqueue(sce_test_port_t *port, sce_test_message_pool_t *pool,
                                          const sce_test_message_t *message) {
     const size_t slot = pool->free_head;
-    if (slot == SCE_TEST_NO_MESSAGE) {
+    if (port->count >= port->capacity || slot == SCE_TEST_NO_MESSAGE) {
         return false;
     }
     pool->free_head = pool->next[slot];

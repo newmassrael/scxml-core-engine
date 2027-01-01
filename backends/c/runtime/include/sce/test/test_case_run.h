@@ -126,6 +126,13 @@ typedef struct sce_test_declared_s {
     const char *id;
 } sce_test_declared_t;
 
+/** The queue capacity one port of a component type states (docs/adr/0242, D8). */
+typedef struct sce_test_capacity_s {
+    const char *component_type;
+    const char *port;
+    uint32_t capacity;
+} sce_test_capacity_t;
+
 /** A `<sce:connect>` pair (-4 §9.10). */
 typedef struct sce_test_connection_s {
     sce_test_endpoint_t a;
@@ -159,6 +166,11 @@ typedef struct sce_test_configuration_s {
     size_t connection_count;
     const sce_test_mapping_t *mappings;
     size_t mapping_count;
+    /** The queue capacity of each port of a component type that states one;
+     *  every other port holds `SCE_TEST_DEFAULT_PORT_CAPACITY` (docs/adr/0242,
+     *  D8). */
+    const sce_test_capacity_t *capacities;
+    size_t capacity_count;
 } sce_test_configuration_t;
 
 /* ── The log and the result (§12.5) ────────────────────────────────────── */
@@ -432,6 +444,7 @@ static inline void sce_test_run_fail_(sce_test_case_run_t *run, const char *comp
     sce_test_run_vrecord_(run, component, SCE_TEST_LOG_ERROR, format, args);
     va_end(args);
     sce_test_trace_verdict(&run->result.trace, run->now, component, SCE_TEST_VERDICT_ERROR, NULL);
+    run->result.trace.closed = true;
 }
 
 static inline bool sce_test_run_ended_(const sce_test_case_run_t *run) {
@@ -547,12 +560,19 @@ static inline sce_test_entity_t *sce_test_run_enter_(sce_test_case_run_t *run, c
         if (strcmp(configuration->ports[i].component_type, component_type) != 0) {
             continue;
         }
-        if (sce_test_entity_port_(entity, configuration->ports[i].id, true) == NULL) {
+        sce_test_port_t *port = sce_test_entity_port_(entity, configuration->ports[i].id, true);
+        if (port == NULL) {
             sce_test_run_fail_(run, name,
                                "is of the component type '%s', which declares more ports than a component holds (%u, "
                                "SCE_TEST_MAX_PORTS)",
                                component_type, (unsigned)SCE_TEST_MAX_PORTS);
             return NULL;
+        }
+        for (size_t at = 0u; at < configuration->capacity_count; ++at) {
+            const sce_test_capacity_t *stated = &configuration->capacities[at];
+            if (strcmp(stated->component_type, component_type) == 0 && strcmp(stated->port, port->id) == 0) {
+                port->capacity = stated->capacity;
+            }
         }
     }
     for (size_t i = 0u; i < configuration->timer_count; ++i) {
@@ -659,10 +679,15 @@ static inline bool sce_test_run_enqueue_(sce_test_case_run_t *run, const char *a
         return false;
     }
     if (!sce_test_port_enqueue(queue, &run->pool, message)) {
-        sce_test_run_fail_(run, actor,
-                           "queues '%s' on the port '%s' of '%s', but the queues of a run hold no more than %u "
-                           "messages (SCE_TEST_MAX_QUEUED_MESSAGES)",
-                           message->event, port, entity->name, (unsigned)SCE_TEST_MAX_QUEUED_MESSAGES);
+        if (queue->count >= queue->capacity) {
+            sce_test_run_fail_(run, actor, "the queue of the port '%s' of '%s' holds its %u messages and takes no more",
+                               port, entity->name, (unsigned)queue->capacity);
+        } else {
+            sce_test_run_fail_(run, actor,
+                               "queues '%s' on the port '%s' of '%s', but the queues of the run hold no more than %lu "
+                               "messages (SCE_TEST_MAX_QUEUED_MESSAGES)",
+                               message->event, port, entity->name, (unsigned long)run->pool.count);
+        }
         return false;
     }
     return true;
@@ -671,6 +696,11 @@ static inline bool sce_test_run_enqueue_(sce_test_case_run_t *run, const char *a
 static inline void sce_test_run_send_(sce_test_case_run_t *run, const char *sender, const char *port, const char *event,
                                       sce_test_message_value_t value) {
     sce_test_message_t message;
+    /* Nothing a component does after the run ended in error happens: a system
+       under test would be sent what no test case says. */
+    if (run->error) {
+        return;
+    }
     switch (sce_test_message_set(&message, event, value)) {
     case SCE_TEST_MESSAGE_HELD:
         break;
@@ -741,7 +771,7 @@ static inline void sce_test_run_deliver_input_(sce_test_case_run_t *run, const c
         }
         /* docs/adr/0102, section 2.4: the input is recorded as it is queued,
            before any snapshot of the round. */
-        if (sce_test_run_enqueue_(run, SCE_TEST_MTC_NAME, component, mapping->endpoint.port, message)) {
+        if (sce_test_run_enqueue_(run, mapping->endpoint.component, component, mapping->endpoint.port, message)) {
             sce_test_trace_message(&run->result.trace, run->now, SCE_TEST_TRACE_MESSAGE_DETECTED,
                                    mapping->endpoint.component, mapping->endpoint.port, message);
         }

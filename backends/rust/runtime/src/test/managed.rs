@@ -707,6 +707,7 @@ mod tests {
                     mtc_type: "Asker".to_string(),
                     ports_of_type: one("p"),
                     timers_of_type: one("reply"),
+                    capacities_of_type: BTreeMap::new(),
                     mappings: vec![(Endpoint::new("mtc", "p"), "sut".to_string())],
                     ..Configuration::default()
                 },

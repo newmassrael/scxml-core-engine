@@ -49,6 +49,20 @@ typedef struct {{ prefix }}_storage_s {
 {% for case in cases %}
     {{ case }}_machines_t {{ case }}_machines;
 {% endfor %}
+{% if queues %}
+    /* The slots of the queues of one run and their links, as many as the test case that holds the
+     * most messages at once (docs/adr/0242, D8), lent to each run in turn. */
+    union {
+{% for queue in queues %}
+        sce_test_message_t {{ queue.case }}[{{ queue.macro }}];
+{% endfor %}
+    } queued_messages;
+    union {
+{% for queue in queues %}
+        size_t {{ queue.case }}[{{ queue.macro }}];
+{% endfor %}
+    } queued_links;
+{% endif %}
 } {{ prefix }}_storage_t;
 
 /* The test suite `{{ suite_name }}` (docs/SCE_TEST_PROFILE.md §11.8) in `*storage`, as the runner reads it
@@ -72,6 +86,11 @@ static inline const sce_test_suite_t *{{ prefix }}_suite({{ prefix }}_storage_t 
 {% endif %}
     storage->executes[{{ loop.index0 }}].selection = {{ execute.selection }};
 {% endfor %}
+{% if queues %}
+    storage->suite.queue_slots = storage->queued_messages.{{ queues[0].case }};
+    storage->suite.queue_links = storage->queued_links.{{ queues[0].case }};
+    storage->suite.queue_count = sizeof(storage->queued_links) / sizeof(size_t);
+{% endif %}
 {% if executes %}
     storage->suite.executes = storage->executes;
 {% else %}

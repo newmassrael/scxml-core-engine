@@ -991,8 +991,15 @@ private:
         entity.type = type;
         entity.context = std::make_unique<ComponentContext>(*this, name);
         if (auto ports = configuration_.portsOfType.find(type); ports != configuration_.portsOfType.end()) {
+            const auto stated = configuration_.capacitiesOfType.find(type);
             for (const auto &port : ports->second) {
-                entity.context->ports_[port];
+                std::uint32_t capacity = DEFAULT_PORT_CAPACITY;
+                if (stated != configuration_.capacitiesOfType.end()) {
+                    if (auto of = stated->second.find(port); of != stated->second.end()) {
+                        capacity = of->second;
+                    }
+                }
+                entity.context->ports_.try_emplace(port, capacity);
             }
         }
         if (auto timers = configuration_.timersOfType.find(type); timers != configuration_.timersOfType.end()) {
@@ -1054,7 +1061,19 @@ private:
 
     // ── Ports (§2.2, P6) ─────────────────────────────────────────────
 
+    /// Why an append to the port @p port of @p component, whose queue holds its
+    /// @p capacity already, ends the run (docs/adr/0242, D8).
+    static std::string fullQueue(const std::string &component, const std::string &port, std::uint32_t capacity) {
+        return "the queue of the port '" + port + "' of '" + component + "' holds its " + std::to_string(capacity) +
+               " messages and takes no more";
+    }
+
     void send(const std::string &sender, const std::string &port, Message message) {
+        // Nothing a component does after the run ended in error happens: a
+        // system under test would be sent what no test case says.
+        if (result_.error) {
+            return;
+        }
         const Endpoint from{sender, port};
         record(sender, LogKind::Send, port + " " + message.event);
         trace(TestLog::MessageSent{sender, port, message.value.typeName(), message.value.canonical()});
@@ -1066,7 +1085,10 @@ private:
                     fail(sender, "sends on '" + port + "', whose peer '" + to.component + "' is not present");
                     return;
                 }
-                peer->second.context->ports_[to.port].enqueue(std::move(message));
+                Port &queue = peer->second.context->ports_[to.port];
+                if (!queue.enqueue(std::move(message))) {
+                    fail(sender, fullQueue(to.component, to.port, queue.capacity()));
+                }
                 return;
             }
         }
@@ -1119,7 +1141,11 @@ private:
             // the round.
             TestLog::MessageDetected detected{endpoint.component, endpoint.port, message->value.typeName(),
                                               message->value.canonical()};
-            component->second.context->ports_[endpoint.port].enqueue(std::move(*message));
+            Port &queue = component->second.context->ports_[endpoint.port];
+            if (!queue.enqueue(std::move(*message))) {
+                fail(endpoint.component, fullQueue(endpoint.component, endpoint.port, queue.capacity()));
+                return;
+            }
             trace(std::move(detected));
             return;
         }
@@ -1174,11 +1200,13 @@ private:
     /// run ends with `error`. The test log records the verdict without @p why,
     /// which is this runtime's own prose.
     void failBy(ErrorCause cause, const std::string &component, const std::string &why) {
+        record(component, LogKind::Error, why);
+        trace(TestLog::VerdictSet{component, Verdict::Error, std::nullopt});
+        // Set after the record of it, which is the last the test log holds
+        // before the test case ends.
         if (!result_.error) {
             result_.error = TestCaseError{cause, component, why};
         }
-        record(component, LogKind::Error, why);
-        trace(TestLog::VerdictSet{component, Verdict::Error, std::nullopt});
     }
 
     void record(const std::string &component, LogKind kind, std::string detail) {
@@ -1191,6 +1219,11 @@ private:
     /// A record of the test log, at `NOW`: told to whoever is told of the run, and
     /// kept where its end is to hold it. The one place a record is written.
     void trace(TestLogEvent event) {
+        // Once the run ended in error, the test log holds nothing more of what
+        // a component does, only that the test case ended.
+        if (result_.error && !std::holds_alternative<TestLog::TestCaseEnded>(event)) {
+            return;
+        }
         TestLogRecord written{now_, std::move(event)};
         tell([&written](RunObserver &observer) { return observer.recorded(written); });
         if (keeps_) {

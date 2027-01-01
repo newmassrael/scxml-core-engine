@@ -134,6 +134,10 @@ public struct Message: Sendable {
     }
 }
 
+/// The most messages the queue of a port holds where its component states no capacity
+/// (docs/adr/0242, D8).
+public let defaultPortCapacity: UInt32 = 16
+
 /// One component port: its queue and its snapshot (-4 §8.3.3).
 ///
 /// Only the component that owns the port removes from it, so between the snapshot and the removal of
@@ -143,13 +147,23 @@ public struct Message: Sendable {
 public final class TestPort {
     private var queue: [Message] = []
     private var snapshotHolds = false
+    /// The most messages the queue holds (docs/adr/0242, D8).
+    public let capacity: UInt32
 
-    public init() {}
+    public init(capacity: UInt32 = defaultPortCapacity) {
+        self.capacity = capacity
+    }
 
     /// A message a connected port sent, or one from the SUT on a mapped port, appended in arrival order
-    /// (-4 §8.3.3.1).
-    public func enqueue(_ message: Message) {
+    /// (-4 §8.3.3.1). False, with the queue as it was, where it holds its capacity already, which ends
+    /// the test case (docs/adr/0242, D8).
+    @discardableResult
+    public func enqueue(_ message: Message) -> Bool {
+        if queue.count >= Int(capacity) {
+            return false
+        }
         queue.append(message)
+        return true
     }
 
     /// `SNAP-VALUE`: the head of the queue, taken in a round's snapshot step

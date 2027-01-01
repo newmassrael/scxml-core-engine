@@ -149,12 +149,33 @@ struct Message {
  * the queue held a message: a message that arrives in an empty queue after the
  * snapshot is not in it.
  */
+/// The most messages the queue of a port holds where its component states no
+/// capacity (docs/adr/0242, D8).
+inline constexpr std::uint32_t DEFAULT_PORT_CAPACITY = 16;
+
 class Port {
 public:
+    Port() = default;
+
+    /// An empty port whose queue holds at most @p capacity messages.
+    explicit Port(std::uint32_t capacity) : capacity_(capacity) {}
+
     /// A message a connected port sent, or one from the SUT on a mapped port,
     /// appended in arrival order (-4 §8.3.3.1).
-    void enqueue(Message message) {
+    ///
+    /// False, with the queue as it was, where it holds its capacity already,
+    /// which ends the test case (docs/adr/0242, D8).
+    [[nodiscard]] bool enqueue(Message message) {
+        if (queue_.size() >= capacity_) {
+            return false;
+        }
         queue_.push_back(std::move(message));
+        return true;
+    }
+
+    /// The most messages the queue holds.
+    std::uint32_t capacity() const {
+        return capacity_;
     }
 
     /// `SNAP-VALUE`: the head of the queue, taken in a round's snapshot step
@@ -185,6 +206,7 @@ public:
 private:
     std::deque<Message> queue_;
     bool snapshotHolds_ = false;
+    std::uint32_t capacity_ = DEFAULT_PORT_CAPACITY;
 };
 
 }  // namespace SCE::Test

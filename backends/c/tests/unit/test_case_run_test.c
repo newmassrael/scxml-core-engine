@@ -1408,7 +1408,7 @@ static void the_bounds_an_input_past_the_queues_of_a_run_is_an_error(void) {
     const sce_test_case_result_t *result = run_case(
         &configuration, &machines, &replaying(&adapter, flood, SCE_TEST_MAX_QUEUED_MESSAGES + 1u)->adapter, NULL);
     CHECK(result->verdict == SCE_TEST_VERDICT_ERROR, "verdict %d", (int)result->verdict);
-    CHECK(ends_in_error_naming(result, "SCE_TEST_MAX_QUEUED_MESSAGES"), "the bound is named");
+    CHECK(ends_in_error_naming(result, "holds its 16 messages"), "the bound is named");
 }
 
 // A value larger than a message holds.

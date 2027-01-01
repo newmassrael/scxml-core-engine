@@ -4724,11 +4724,15 @@ fn render_test_component_profile(
     out: &mut Out<'_>,
 ) {
     for port in &profile.ports {
-        out.line(&format!(
+        let mut line = format!(
             "test-port {} type {}",
             text(&port.id),
             text(&port.port_type)
-        ));
+        );
+        if let Some(capacity) = port.capacity {
+            let _ = write!(line, " capacity {capacity}");
+        }
+        out.line(&line);
     }
     for timer in &profile.timers {
         let mut line = format!("test-timer {}", text(&timer.id));

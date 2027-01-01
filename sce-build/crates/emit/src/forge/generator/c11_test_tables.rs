@@ -110,6 +110,27 @@ pub(super) fn render_test_configuration_c11(
         .iter()
         .map(|(port, system_port)| format!("{{{}, {}}}", endpoint(*port), literal(system_port)))
         .collect();
+    let capacities: Vec<String> = rows
+        .component_types
+        .iter()
+        .flat_map(|ty| {
+            ty.capacities.iter().map(move |(port, capacity)| {
+                format!(
+                    "{{{}, {}, UINT32_C({capacity})}}",
+                    literal(&ty.machine),
+                    literal(port)
+                )
+            })
+        })
+        .collect();
+    // The messages the queues of the components one run holds at once hold at
+    // most, which the pool of a run is sized by (docs/adr/0242, D8): never no
+    // slot, since C has no empty array.
+    let queued: u64 = std::iter::once(rows.mtc)
+        .chain(rows.ptcs.iter().map(|(_, component)| *component))
+        .map(TestComponentImport::queued_messages)
+        .sum::<u64>()
+        .max(1);
     // A run holds at once at most the components of the configuration, each
     // created once while it is present: the MTC and each PTC of a type.
     let machines: Vec<serde_json::Value> = rows
@@ -151,6 +172,12 @@ pub(super) fn render_test_configuration_c11(
     ctx.insert("timers".into(), serde_json::json!(timers));
     ctx.insert("connections".into(), serde_json::json!(connections));
     ctx.insert("mappings".into(), serde_json::json!(mappings));
+    ctx.insert("capacities".into(), serde_json::json!(capacities));
+    ctx.insert(
+        "queued_macro".into(),
+        format!("{}_QUEUED_MESSAGES", to_upper_snake(&m.name)).into(),
+    );
+    ctx.insert("queued_messages".into(), queued.into());
     ctx.insert("machines".into(), serde_json::Value::Array(machines));
     ctx.insert(
         "module_parameters".into(),
@@ -285,6 +312,18 @@ pub(super) fn render_test_case_c11(
         "configuration".into(),
         configuration.namespace.clone().into(),
     );
+    ctx.insert(
+        "queued_macro".into(),
+        format!("{}_QUEUED_MESSAGES", to_upper_snake(&m.name)).into(),
+    );
+    ctx.insert(
+        "configuration_queued_macro".into(),
+        format!(
+            "{}_QUEUED_MESSAGES",
+            to_upper_snake(&configuration.namespace)
+        )
+        .into(),
+    );
     l.render(env, "test_case", ctx)
 }
 
@@ -348,6 +387,16 @@ pub(super) fn render_test_suite_c11(
     ctx.insert("parameters".into(), serde_json::Value::Array(parameters));
     ctx.insert("selections".into(), serde_json::Value::Array(selections));
     ctx.insert("executes".into(), serde_json::Value::Array(executes));
+    let queues: Vec<serde_json::Value> = cases
+        .iter()
+        .map(|case| {
+            serde_json::json!({
+                "case": case,
+                "macro": format!("{}_QUEUED_MESSAGES", to_upper_snake(case)),
+            })
+        })
+        .collect();
+    ctx.insert("queues".into(), serde_json::Value::Array(queues));
     ctx.insert("cases".into(), serde_json::json!(cases));
     ctx.insert("case_includes".into(), serde_json::json!(includes));
     l.render(env, "test_suite", ctx)

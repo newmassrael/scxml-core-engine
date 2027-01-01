@@ -8,6 +8,7 @@
 #ifndef SCE_CPP_TEST_CONFIGURATION_H
 #define SCE_CPP_TEST_CONFIGURATION_H
 
+#include <cstdint>
 #include <map>
 #include <string>
 #include <tuple>
@@ -51,6 +52,9 @@ struct Configuration {
     std::map<std::string, std::vector<std::string>> portsOfType;
     /// The timer ids each component type declares.
     std::map<std::string, std::vector<std::string>> timersOfType;
+    /// The queue capacity of each port of a component type that states one;
+    /// every other port holds DEFAULT_PORT_CAPACITY (docs/adr/0242, D8).
+    std::map<std::string, std::map<std::string, std::uint32_t>> capacitiesOfType;
     /// The `<sce:connect>` pairs (-4 §9.10).
     std::vector<std::pair<Endpoint, Endpoint>> connections;
     /// The `<sce:map>` entries: a component port and its system port (-4 §9.32).

@@ -389,6 +389,41 @@ fn a_suites_execute_reads_the_most_rounds_one_instant_takes() {
     }
 }
 
+/// docs/adr/0242, D8: a port of a test component may state the capacity of its
+/// queue, which its page says; a capacity of no message is refused.
+#[test]
+fn a_test_port_reads_the_capacity_its_queue_holds() {
+    let written = read(&fixture("job_tester.scxml"));
+    let start = written.find("<sce:test-port ").expect("a port");
+    let stated = |capacity: &str| {
+        let text = format!(
+            "{}<sce:test-port capacity=\"{capacity}\" {}",
+            &written[..start],
+            &written[start + "<sce:test-port ".len()..]
+        );
+        // The component's imports are read beside it, so it is written beside
+        // a copy of the documents it stands among.
+        let dir = tempfile::tempdir().expect("a directory");
+        let among = fixture("job_tester.scxml");
+        let among = among.parent().expect("the fixtures' directory");
+        for entry in std::fs::read_dir(among).expect("the fixtures") {
+            let entry = entry.expect("a fixture");
+            if entry.path().is_file() {
+                std::fs::copy(entry.path(), dir.path().join(entry.file_name())).expect("copied");
+            }
+        }
+        let path = dir.path().join("job_tester.scxml");
+        std::fs::write(&path, text).expect("written");
+        SCXMLParser::new()
+            .parse_file(path.to_str().expect("a UTF-8 path"))
+            .map(|model| model.test_component.expect("a component").ports[0].capacity)
+    };
+    assert!(matches!(stated("3"), Ok(Some(3))));
+    for refused in ["0", "-1", "many"] {
+        assert!(stated(refused).is_err(), "capacity=\"{refused}\" is read");
+    }
+}
+
 #[test]
 fn a_test_case_and_a_suite_read_what_they_say_to_a_person() {
     let case = |attributes: &str| {

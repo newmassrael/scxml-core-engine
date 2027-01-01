@@ -203,6 +203,7 @@ fn configuration() -> Configuration {
         mtc_type: "Asker".to_string(),
         ports_of_type: [("Asker".to_string(), vec!["p".to_string()])].into(),
         timers_of_type: [("Asker".to_string(), vec!["deadline".to_string()])].into(),
+        capacities_of_type: Default::default(),
         mappings: vec![(Endpoint::new("mtc", "p"), "sut".to_string())],
         ..Configuration::default()
     }

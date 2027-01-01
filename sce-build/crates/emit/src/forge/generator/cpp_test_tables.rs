@@ -97,6 +97,14 @@ pub(super) fn render_test_configuration_cpp(
                 "component": format!("::SCE::Generated::{0}::{0}Component", ty.machine),
                 "ports": (!ty.ports.is_empty()).then(|| strings(ty.ports.iter())),
                 "timers": (!ty.timers.is_empty()).then(|| strings(ty.timers.iter())),
+                "capacities": (!ty.capacities.is_empty()).then(|| {
+                    let entries: Vec<String> = ty
+                        .capacities
+                        .iter()
+                        .map(|(port, capacity)| format!("{{{}, {capacity}}}", literal(port)))
+                        .collect();
+                    entries.join(", ")
+                }),
             })
         })
         .collect();

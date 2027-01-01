@@ -1291,11 +1291,28 @@ pub struct TestComponentImport {
     /// machine is named ([`crate::model::statechart_machine_name`]).
     pub machine: String,
     pub ports: Vec<String>,
+    /// Each port that states a `capacity`, and it, in document order.
+    pub capacities: Vec<(String, u32)>,
     pub timers: Vec<String>,
     pub module_parameters: Vec<String>,
 }
 
 impl TestComponentImport {
+    /// The messages the queues of one component of this type hold at most.
+    pub fn queued_messages(&self) -> u64 {
+        self.ports
+            .iter()
+            .map(|port| {
+                let stated = self
+                    .capacities
+                    .iter()
+                    .find(|(id, _)| id == port)
+                    .map(|(_, capacity)| *capacity);
+                u64::from(stated.unwrap_or(crate::test_component::DEFAULT_PORT_CAPACITY))
+            })
+            .sum()
+    }
+
     /// What a configuration reads of `component`, a test component read by
     /// the statechart parser; `None` for a statechart that is no test
     /// component.
@@ -1304,6 +1321,11 @@ impl TestComponentImport {
         Some(Self {
             machine: component.name.clone(),
             ports: profile.ports.iter().map(|port| port.id.clone()).collect(),
+            capacities: profile
+                .ports
+                .iter()
+                .filter_map(|port| Some((port.id.clone(), port.capacity?)))
+                .collect(),
             timers: profile
                 .timers
                 .iter()
