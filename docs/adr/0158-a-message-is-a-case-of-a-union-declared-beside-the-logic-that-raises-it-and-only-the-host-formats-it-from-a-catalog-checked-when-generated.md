@@ -7,6 +7,9 @@
 - Numbered 0148 when first written; renumbered on 2026-11-28 because that number also named ADR 0148, "A machine
   whose document leaves Appendix D's main loop one step per event takes a reactive turn", an accepted record the
   runtimes' code cites.
+- Amended by: ADR 0162 (D9), built with this record's order of work from step 4: `:number` takes a decimal field, read
+  from its canonical text, its fraction digits by default the field's scale (D4), and the plural categories it can
+  reach are those of the numbers so written (D3).
 - Amends (each amended document gains an "Amended by: ADR 0158" line in the landing that moves it):
   - `docs/SCE_ACCEPTED_SUBSET.md` §2.1 (a new kind, `message-catalog`, counted when it lands) and its appendix (the
     codes of D3 and D8);
@@ -187,7 +190,11 @@ person reads the text. Three new codes, each with its appendix row (`acceptance_
 whose value is a literal (above): `plural`, the default, selects by CLDR's cardinal categories of the catalog's
 language; `ordinal` by its ordinal categories; `exact` by the number alone. At the pinned CLDR (UTS #35 Part 3), a
 category is reachable for a selector when its rule has a sample of the operand's kind: an `@integer` sample for
-`:integer`, an `@integer` or `@decimal` sample for `:number`. The build refuses:
+`:integer`, an `@integer` or `@decimal` sample for `:number`. A decimal field's numbers are known more exactly: its
+operand is its canonical text, whose fraction digits are its scale unless the selector's own options say otherwise
+(ADR 0162 D9), so a category is reachable for it when a number of the field's type, written with those digits, has
+it. `one` is not reachable in an `en` cardinal selector over a `decimal(10, 2)`, whose one is `1.00`, and is
+reachable where the selector states `maximumFractionDigits=0`. The build refuses:
 
 - a category key that is not reachable (`one` in a `ko` cardinal selector; `few` is reachable in an `en` ordinal
   one, and is accepted there);
@@ -214,7 +221,7 @@ writes. A function not in the registry is `validation/message-argument`.
 |---|---|---|
 | `:string` | a text field; an enum field, in a selector only | the text as it is; selection by exact match on the variant's declared name |
 | `:integer` | an integer field | the number in the language's digits and grouping; selection by the integer (D3) |
-| `:number` | an integer or a real field | the number, with the options the specification defines that the pin serves; selection (D3) |
+| `:number` | an integer or a real field, or a decimal field, its fraction digits by default its scale | the number, with the options the specification defines that the pin serves; selection (D3) |
 | `:sce:date` | a `record:CivilDate`, a `record:CivilDateTime` or a `record:Instant` | the date in the language's pattern of the chosen length |
 | `:sce:time` | a `record:CivilDateTime` or a `record:Instant` | the time in the language's pattern of the chosen length and precision |
 | `:sce:datetime` | a `record:CivilDateTime` or a `record:Instant` | the date and the time, as the two above |
@@ -237,9 +244,9 @@ writes. A function not in the registry is `validation/message-argument`.
   on a wall clock, with no zone. It is written as it is, in no zone. A machine that must speak of the time of a zone
   other than the user's sends the civil date-time it means (Open question 4).
 - **A placeholder without a function takes its type's.** `{$x}` is read as `{$x :string}` for a text field,
-  `:integer` for an integer, `:number` for a real, `:sce:date` for a `CivilDate`, and `:sce:datetime` for a
-  `CivilDateTime` and an `Instant`. An enum field placed without a selector is refused: its variant's name is a
-  program's identifier, not a word.
+  `:integer` for an integer, `:number` for a real and for a decimal, `:sce:date` for a `CivilDate`, and
+  `:sce:datetime` for a `CivilDateTime` and an `Instant`. An enum field placed without a selector is refused: its
+  variant's name is a program's identifier, not a word.
 - A `bool`, a byte string, an optional value, a list, a record other than the three above, and a union are taken by no
   function, so a catalog that places one is refused: a document that wants one sends the text or the enum it means.
 - `:string`, `:integer` and `:number` read their options as the specification at the pinned LDML version defines
