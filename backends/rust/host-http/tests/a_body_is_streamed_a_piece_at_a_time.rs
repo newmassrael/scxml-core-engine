@@ -191,9 +191,7 @@ fn a_request_and_its_response_are_streamed_past_the_bound_of_a_record() {
         .expect("not held");
     assert_eq!((answer.status, answer.body.len()), (200, 0));
     assert_eq!(taken.bytes, 3 * PIECE);
-    for value in 1..=3 {
-        assert_eq!(taken.of_each[value], PIECE, "piece {value}");
-    }
+    assert_eq!(taken.of_each[1..=3], [PIECE; 3], "the bytes of each piece");
     assert!(taken.largest < PIECE, "a piece of {} bytes", taken.largest);
     let seen = seen.recv().expect("the request");
     assert!(
