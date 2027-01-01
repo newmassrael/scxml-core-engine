@@ -1,5 +1,5 @@
 {
-  "checksum": "292ce34b3a33baa8d898a90985cff910c5c3f131dc580151e75272f58c20b204",
+  "checksum": "6486cce6007eeb46710c36c9f7f6aa9d8ae640ac368666cb95c6c97bbb87e95c",
   "conditions": {
     "aarch64-linux-android": [],
     "aarch64-pc-windows-gnullvm": [],
@@ -1676,6 +1676,46 @@
       ],
       "version": "1.11.1"
     },
+    "calendrical_calculations 0.2.4": {
+      "common_attrs": {
+        "deps": [
+          {
+            "id": "core_maths 0.1.1",
+            "target": "core_maths"
+          }
+        ],
+        "edition": "2021",
+        "proc_macro_deps": [
+          {
+            "id": "displaydoc 0.2.5",
+            "target": "displaydoc"
+          }
+        ]
+      },
+      "library_target_name": "calendrical_calculations",
+      "license": "Apache-2.0",
+      "license_file": "LICENSE",
+      "license_ids": [
+        "Apache-2.0"
+      ],
+      "name": "calendrical_calculations",
+      "package_url": "https://github.com/unicode-org/icu4x",
+      "repository": {
+        "Http": {
+          "sha256": "5abbd6eeda6885048d357edc66748eea6e0268e3dd11f326fff5bd248d779c26",
+          "url": "https://static.crates.io/crates/calendrical_calculations/0.2.4/download"
+        }
+      },
+      "targets": [
+        {
+          "Library": {
+            "crate_name": "calendrical_calculations",
+            "crate_root": "src/lib.rs"
+          }
+        }
+      ],
+      "version": "0.2.4"
+    },
     "cc 1.2.59": {
       "common_attrs": {
         "crate_features": [
@@ -2701,6 +2741,40 @@
         }
       ],
       "version": "0.0.7"
+    },
+    "core_maths 0.1.1": {
+      "common_attrs": {
+        "deps": [
+          {
+            "id": "libm 0.2.16",
+            "target": "libm"
+          }
+        ],
+        "edition": "2015"
+      },
+      "library_target_name": "core_maths",
+      "license": "MIT",
+      "license_file": "LICENSE",
+      "license_ids": [
+        "MIT"
+      ],
+      "name": "core_maths",
+      "package_url": "https://github.com/robertbastian/core_maths",
+      "repository": {
+        "Http": {
+          "sha256": "77745e017f5edba1a9c1d854f6f3a52dac8a12dd5af5d2f54aecf61e43d80d30",
+          "url": "https://static.crates.io/crates/core_maths/0.1.1/download"
+        }
+      },
+      "targets": [
+        {
+          "Library": {
+            "crate_name": "core_maths",
+            "crate_root": "src/lib.rs"
+          }
+        }
+      ],
+      "version": "0.1.1"
     },
     "cpufeatures 0.2.17": {
       "common_attrs": {
@@ -7462,6 +7536,111 @@
       ],
       "version": "0.1.23"
     },
+    "icu_calendar 2.2.1": {
+      "common_attrs": {
+        "crate_features": [
+          "compiled_data"
+        ],
+        "deps": [
+          {
+            "id": "calendrical_calculations 0.2.4",
+            "target": "calendrical_calculations"
+          },
+          {
+            "id": "icu_calendar_data 2.2.0",
+            "target": "icu_calendar_data"
+          },
+          {
+            "id": "icu_locale 2.2.0",
+            "target": "icu_locale"
+          },
+          {
+            "id": "icu_locale_core 2.2.0",
+            "target": "icu_locale_core"
+          },
+          {
+            "id": "icu_provider 2.2.0",
+            "target": "icu_provider"
+          },
+          {
+            "id": "tinystr 0.8.3",
+            "target": "tinystr"
+          },
+          {
+            "id": "zerovec 0.11.6",
+            "target": "zerovec"
+          }
+        ],
+        "edition": "2021",
+        "proc_macro_deps": [
+          {
+            "id": "displaydoc 0.2.5",
+            "target": "displaydoc"
+          }
+        ]
+      },
+      "library_target_name": "icu_calendar",
+      "license": "Unicode-3.0",
+      "license_file": "LICENSE",
+      "license_ids": [
+        "Unicode-3.0"
+      ],
+      "name": "icu_calendar",
+      "package_url": "https://github.com/unicode-org/icu4x",
+      "repository": {
+        "Http": {
+          "sha256": "a2b2acc6263f494f1df50685b53ff8e57869e47d5c6fe39c23d518ae9a4f3e45",
+          "url": "https://static.crates.io/crates/icu_calendar/2.2.1/download"
+        }
+      },
+      "targets": [
+        {
+          "Library": {
+            "crate_name": "icu_calendar",
+            "crate_root": "src/lib.rs"
+          }
+        }
+      ],
+      "version": "2.2.1"
+    },
+    "icu_calendar_data 2.2.0": {
+      "build_script_attrs": {},
+      "common_attrs": {
+        "edition": "2021",
+        "extra_deps": [
+          ":build_script_build"
+        ]
+      },
+      "library_target_name": "icu_calendar_data",
+      "license": "Unicode-3.0",
+      "license_file": "LICENSE",
+      "license_ids": [
+        "Unicode-3.0"
+      ],
+      "name": "icu_calendar_data",
+      "package_url": "https://github.com/unicode-org/icu4x",
+      "repository": {
+        "Http": {
+          "sha256": "118577bcf3a0fa7c6ac0a7d6e951814da84ee56b9b1f68fb4d8d10b08cefaf4d",
+          "url": "https://static.crates.io/crates/icu_calendar_data/2.2.0/download"
+        }
+      },
+      "targets": [
+        {
+          "Library": {
+            "crate_name": "icu_calendar_data",
+            "crate_root": "src/lib.rs"
+          }
+        },
+        {
+          "BuildScript": {
+            "crate_name": "build_script_build",
+            "crate_root": "build.rs"
+          }
+        }
+      ],
+      "version": "2.2.0"
+    },
     "icu_collections 2.2.0": {
       "common_attrs": {
         "deps": [
@@ -7513,6 +7692,244 @@
           "Library": {
             "crate_name": "icu_collections",
             "crate_root": "src/lib.rs"
+          }
+        }
+      ],
+      "version": "2.2.0"
+    },
+    "icu_datetime 2.2.0": {
+      "common_attrs": {
+        "crate_features": [
+          "compiled_data"
+        ],
+        "deps": [
+          {
+            "id": "fixed_decimal 0.7.2",
+            "target": "fixed_decimal"
+          },
+          {
+            "id": "icu_calendar 2.2.1",
+            "target": "icu_calendar"
+          },
+          {
+            "id": "icu_datetime_data 2.2.0",
+            "target": "icu_datetime_data"
+          },
+          {
+            "id": "icu_decimal 2.2.0",
+            "target": "icu_decimal"
+          },
+          {
+            "id": "icu_locale 2.2.0",
+            "target": "icu_locale"
+          },
+          {
+            "id": "icu_locale_core 2.2.0",
+            "target": "icu_locale_core"
+          },
+          {
+            "id": "icu_pattern 0.4.2",
+            "target": "icu_pattern"
+          },
+          {
+            "id": "icu_plurals 2.2.0",
+            "target": "icu_plurals"
+          },
+          {
+            "id": "icu_provider 2.2.0",
+            "target": "icu_provider"
+          },
+          {
+            "id": "icu_time 2.2.0",
+            "target": "icu_time"
+          },
+          {
+            "id": "potential_utf 0.1.5",
+            "target": "potential_utf"
+          },
+          {
+            "id": "tinystr 0.8.3",
+            "target": "tinystr"
+          },
+          {
+            "id": "writeable 0.6.3",
+            "target": "writeable"
+          },
+          {
+            "id": "zerovec 0.11.6",
+            "target": "zerovec"
+          }
+        ],
+        "edition": "2021",
+        "proc_macro_deps": [
+          {
+            "id": "displaydoc 0.2.5",
+            "target": "displaydoc"
+          }
+        ]
+      },
+      "library_target_name": "icu_datetime",
+      "license": "Unicode-3.0",
+      "license_file": "LICENSE",
+      "license_ids": [
+        "Unicode-3.0"
+      ],
+      "name": "icu_datetime",
+      "package_url": "https://github.com/unicode-org/icu4x",
+      "repository": {
+        "Http": {
+          "sha256": "989d56ea5bbc43ae2b4e0388874b002884eaf4ed3a76c84a6c8c5ad575e04d72",
+          "url": "https://static.crates.io/crates/icu_datetime/2.2.0/download"
+        }
+      },
+      "targets": [
+        {
+          "Library": {
+            "crate_name": "icu_datetime",
+            "crate_root": "src/lib.rs"
+          }
+        }
+      ],
+      "version": "2.2.0"
+    },
+    "icu_datetime_data 2.2.0": {
+      "build_script_attrs": {},
+      "common_attrs": {
+        "edition": "2021",
+        "extra_deps": [
+          ":build_script_build"
+        ]
+      },
+      "library_target_name": "icu_datetime_data",
+      "license": "Unicode-3.0",
+      "license_file": "LICENSE",
+      "license_ids": [
+        "Unicode-3.0"
+      ],
+      "name": "icu_datetime_data",
+      "package_url": "https://github.com/unicode-org/icu4x",
+      "repository": {
+        "Http": {
+          "sha256": "40d3cc1b690d9703202bc319692ac8a1f3a6390686f0930ff40542450fa34f0b",
+          "url": "https://static.crates.io/crates/icu_datetime_data/2.2.0/download"
+        }
+      },
+      "targets": [
+        {
+          "Library": {
+            "crate_name": "icu_datetime_data",
+            "crate_root": "src/lib.rs"
+          }
+        },
+        {
+          "BuildScript": {
+            "crate_name": "build_script_build",
+            "crate_root": "build.rs"
+          }
+        }
+      ],
+      "version": "2.2.0"
+    },
+    "icu_decimal 2.2.0": {
+      "common_attrs": {
+        "crate_features": [
+          "compiled_data"
+        ],
+        "deps": [
+          {
+            "id": "fixed_decimal 0.7.2",
+            "target": "fixed_decimal"
+          },
+          {
+            "id": "icu_decimal_data 2.2.0",
+            "target": "icu_decimal_data"
+          },
+          {
+            "id": "icu_locale 2.2.0",
+            "target": "icu_locale"
+          },
+          {
+            "id": "icu_locale_core 2.2.0",
+            "target": "icu_locale_core"
+          },
+          {
+            "id": "icu_provider 2.2.0",
+            "target": "icu_provider"
+          },
+          {
+            "id": "writeable 0.6.3",
+            "target": "writeable"
+          },
+          {
+            "id": "zerovec 0.11.6",
+            "target": "zerovec"
+          }
+        ],
+        "edition": "2021",
+        "proc_macro_deps": [
+          {
+            "id": "displaydoc 0.2.5",
+            "target": "displaydoc"
+          }
+        ]
+      },
+      "library_target_name": "icu_decimal",
+      "license": "Unicode-3.0",
+      "license_file": "LICENSE",
+      "license_ids": [
+        "Unicode-3.0"
+      ],
+      "name": "icu_decimal",
+      "package_url": "https://github.com/unicode-org/icu4x",
+      "repository": {
+        "Http": {
+          "sha256": "288247df2e32aa776ac54fdd64de552149ac43cb840f2761811f0e8d09719dd4",
+          "url": "https://static.crates.io/crates/icu_decimal/2.2.0/download"
+        }
+      },
+      "targets": [
+        {
+          "Library": {
+            "crate_name": "icu_decimal",
+            "crate_root": "src/lib.rs"
+          }
+        }
+      ],
+      "version": "2.2.0"
+    },
+    "icu_decimal_data 2.2.0": {
+      "build_script_attrs": {},
+      "common_attrs": {
+        "edition": "2021",
+        "extra_deps": [
+          ":build_script_build"
+        ]
+      },
+      "library_target_name": "icu_decimal_data",
+      "license": "Unicode-3.0",
+      "license_file": "LICENSE",
+      "license_ids": [
+        "Unicode-3.0"
+      ],
+      "name": "icu_decimal_data",
+      "package_url": "https://github.com/unicode-org/icu4x",
+      "repository": {
+        "Http": {
+          "sha256": "6f14a5ca9e8af29eef62064f269078424283d90dbaffeac5225addf62aaabc22",
+          "url": "https://static.crates.io/crates/icu_decimal_data/2.2.0/download"
+        }
+      },
+      "targets": [
+        {
+          "Library": {
+            "crate_name": "icu_decimal_data",
+            "crate_root": "src/lib.rs"
+          }
+        },
+        {
+          "BuildScript": {
+            "crate_name": "build_script_build",
+            "crate_root": "build.rs"
           }
         }
       ],
@@ -7763,6 +8180,58 @@
         }
       ],
       "version": "2.2.0"
+    },
+    "icu_pattern 0.4.2": {
+      "common_attrs": {
+        "crate_features": [
+          "alloc",
+          "zerovec"
+        ],
+        "deps": [
+          {
+            "id": "either 1.15.0",
+            "target": "either"
+          },
+          {
+            "id": "writeable 0.6.3",
+            "target": "writeable"
+          },
+          {
+            "id": "zerovec 0.11.6",
+            "target": "zerovec"
+          }
+        ],
+        "edition": "2021",
+        "proc_macro_deps": [
+          {
+            "id": "displaydoc 0.2.5",
+            "target": "displaydoc"
+          }
+        ]
+      },
+      "library_target_name": "icu_pattern",
+      "license": "Unicode-3.0",
+      "license_file": "LICENSE",
+      "license_ids": [
+        "Unicode-3.0"
+      ],
+      "name": "icu_pattern",
+      "package_url": "https://github.com/unicode-org/icu4x",
+      "repository": {
+        "Http": {
+          "sha256": "1c4c568054ffe735398a9f4c55aec37ad7c768844553cc0978f09cc9b933a1fb",
+          "url": "https://static.crates.io/crates/icu_pattern/0.4.2/download"
+        }
+      },
+      "targets": [
+        {
+          "Library": {
+            "crate_name": "icu_pattern",
+            "crate_root": "src/lib.rs"
+          }
+        }
+      ],
+      "version": "0.4.2"
     },
     "icu_plurals 2.2.0": {
       "common_attrs": {
@@ -8017,6 +8486,112 @@
         }
       ],
       "version": "2.2.0"
+    },
+    "icu_time 2.2.0": {
+      "common_attrs": {
+        "crate_features": [
+          "alloc",
+          "compiled_data"
+        ],
+        "deps": [
+          {
+            "id": "calendrical_calculations 0.2.4",
+            "target": "calendrical_calculations"
+          },
+          {
+            "id": "icu_calendar 2.2.1",
+            "target": "icu_calendar"
+          },
+          {
+            "id": "icu_locale_core 2.2.0",
+            "target": "icu_locale_core"
+          },
+          {
+            "id": "icu_provider 2.2.0",
+            "target": "icu_provider"
+          },
+          {
+            "id": "icu_time_data 2.2.1",
+            "target": "icu_time_data"
+          },
+          {
+            "id": "zerotrie 0.2.4",
+            "target": "zerotrie"
+          },
+          {
+            "id": "zerovec 0.11.6",
+            "target": "zerovec"
+          }
+        ],
+        "edition": "2021",
+        "proc_macro_deps": [
+          {
+            "id": "displaydoc 0.2.5",
+            "target": "displaydoc"
+          }
+        ]
+      },
+      "library_target_name": "icu_time",
+      "license": "Unicode-3.0",
+      "license_file": "LICENSE",
+      "license_ids": [
+        "Unicode-3.0"
+      ],
+      "name": "icu_time",
+      "package_url": "https://github.com/unicode-org/icu4x",
+      "repository": {
+        "Http": {
+          "sha256": "ec3af0c141da0a61d4f6970cd1d5f4b388b17ea22f8124f8f6049d3d5147586a",
+          "url": "https://static.crates.io/crates/icu_time/2.2.0/download"
+        }
+      },
+      "targets": [
+        {
+          "Library": {
+            "crate_name": "icu_time",
+            "crate_root": "src/lib.rs"
+          }
+        }
+      ],
+      "version": "2.2.0"
+    },
+    "icu_time_data 2.2.1": {
+      "build_script_attrs": {},
+      "common_attrs": {
+        "edition": "2021",
+        "extra_deps": [
+          ":build_script_build"
+        ]
+      },
+      "library_target_name": "icu_time_data",
+      "license": "Unicode-3.0",
+      "license_file": "LICENSE",
+      "license_ids": [
+        "Unicode-3.0"
+      ],
+      "name": "icu_time_data",
+      "package_url": "https://github.com/unicode-org/icu4x",
+      "repository": {
+        "Http": {
+          "sha256": "2e0ee79a0bb29772465234bfbad6ea04fbc5220bef9fa4f318cc53eb8897070e",
+          "url": "https://static.crates.io/crates/icu_time_data/2.2.1/download"
+        }
+      },
+      "targets": [
+        {
+          "Library": {
+            "crate_name": "icu_time_data",
+            "crate_root": "src/lib.rs"
+          }
+        },
+        {
+          "BuildScript": {
+            "crate_name": "build_script_build",
+            "crate_root": "build.rs"
+          }
+        }
+      ],
+      "version": "2.2.1"
     },
     "id-arena 2.3.0": {
       "common_attrs": {
@@ -10086,6 +10661,48 @@
         }
       ],
       "version": "0.8.9"
+    },
+    "libm 0.2.16": {
+      "build_script_attrs": {},
+      "common_attrs": {
+        "crate_features": [
+          "arch",
+          "default"
+        ],
+        "edition": "2021",
+        "extra_deps": [
+          ":build_script_build"
+        ]
+      },
+      "library_target_name": "libm",
+      "license": "MIT",
+      "license_file": "LICENSE.txt",
+      "license_ids": [
+        "MIT"
+      ],
+      "name": "libm",
+      "package_url": "https://github.com/rust-lang/compiler-builtins",
+      "repository": {
+        "Http": {
+          "sha256": "b6d2cec3eae94f9f509c767b45932f1ada8350c4bdb85af2fcab4a3c14807981",
+          "url": "https://static.crates.io/crates/libm/0.2.16/download"
+        }
+      },
+      "targets": [
+        {
+          "Library": {
+            "crate_name": "libm",
+            "crate_root": "src/lib.rs"
+          }
+        },
+        {
+          "BuildScript": {
+            "crate_name": "build_script_build",
+            "crate_root": "build.rs"
+          }
+        }
+      ],
+      "version": "0.2.16"
     },
     "libsqlite3-sys 0.35.0": {
       "build_script_attrs": {
@@ -17666,6 +18283,69 @@
       ],
       "version": "0.1.0"
     },
+    "sce-rust-text 0.1.0": {
+      "common_attrs": {
+        "crate_features": [
+          "default",
+          "format"
+        ],
+        "deps": [
+          {
+            "id": "fixed_decimal 0.7.2",
+            "target": "fixed_decimal"
+          },
+          {
+            "id": "icu_calendar 2.2.1",
+            "target": "icu_calendar"
+          },
+          {
+            "id": "icu_datetime 2.2.0",
+            "target": "icu_datetime"
+          },
+          {
+            "id": "icu_decimal 2.2.0",
+            "target": "icu_decimal"
+          },
+          {
+            "id": "icu_locale 2.2.0",
+            "target": "icu_locale"
+          },
+          {
+            "id": "icu_locale_core 2.2.0",
+            "target": "icu_locale_core"
+          },
+          {
+            "id": "icu_plurals 2.2.0",
+            "target": "icu_plurals"
+          },
+          {
+            "id": "icu_time 2.2.0",
+            "target": "icu_time"
+          }
+        ],
+        "deps_dev": [
+          {
+            "id": "roxmltree 0.20.0",
+            "target": "roxmltree"
+          }
+        ],
+        "edition": "2021"
+      },
+      "library_target_name": "sce_rust_text",
+      "license": "AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial",
+      "name": "sce-rust-text",
+      "package_url": "https://github.com/newmassrael/scxml-core-engine",
+      "repository": null,
+      "targets": [
+        {
+          "Library": {
+            "crate_name": "sce_rust_text",
+            "crate_root": "src/lib.rs"
+          }
+        }
+      ],
+      "version": "0.1.0"
+    },
     "sce-rust-tls 0.1.0": {
       "common_attrs": {
         "crate_features": [
@@ -24820,7 +25500,14 @@
     "writeable 0.6.3": {
       "common_attrs": {
         "crate_features": [
-          "alloc"
+          "alloc",
+          "either"
+        ],
+        "deps": [
+          {
+            "id": "either 1.15.0",
+            "target": "either"
+          }
         ],
         "edition": "2021"
       },
@@ -25621,11 +26308,15 @@
     "http-body-util 0.1.3",
     "hyper 1.9.0",
     "hyper-util 0.1.23",
+    "icu_calendar 2.2.1",
+    "icu_datetime 2.2.0",
+    "icu_decimal 2.2.0",
     "icu_locale 2.2.0",
     "icu_locale_core 2.2.0",
     "icu_normalizer 2.2.0",
     "icu_plurals 2.2.0",
     "icu_properties 2.2.0",
+    "icu_time 2.2.0",
     "jobserver 0.1.36",
     "jsonschema 0.18.3",
     "libc 0.2.184",
@@ -25732,6 +26423,7 @@
     "sce-rust-session-store 0.1.0": "backends/rust/session-store",
     "sce-rust-suite-runners 0.1.0": "backends/rust/suite-runners",
     "sce-rust-tests 0.1.0": "backends/rust/tests",
+    "sce-rust-text 0.1.0": "backends/rust/text",
     "sce-rust-tls 0.1.0": "backends/rust/tls",
     "sce-rust-trust 0.1.0": "backends/rust/trust",
     "sce-rust-world 0.1.0": "backends/rust/world",
