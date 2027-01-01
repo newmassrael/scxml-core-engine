@@ -52,6 +52,7 @@ cargo_build_script(
         "//backends/rust/regexp:witness",
         "//backends/rust/runtime:witness",
         "//backends/rust/tensor-graph-reference:witness",
+        "//backends/rust/text:witness",
         "//backends/rust/view-reference:witness",
         "//sce-build:kind_examples",
         "//sce-build/crates/emit:witness",

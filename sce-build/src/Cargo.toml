@@ -72,6 +72,10 @@ icu_locale_core = { workspace = true }
 icu_locale = { workspace = true }
 icu_plurals = { workspace = true }
 fixed_decimal = { workspace = true }
+# What a host writes a message by and a build checks it by (docs/adr/0158, D5): the digits a number
+# is written with, the plural category it then has, and the plan a message is compiled to. Without
+# the crate's `format`, so the generator carries no data of a language's numbers and dates.
+sce-rust-text = { path = "../../backends/rust/text", default-features = false }
 # Where a program of others the generator runs is found: `clang-format`, which formats what is
 # written in C and C++ (`formatter` of `sce-gen-emit`), and the compilers the unit tests compile
 # that with. Given on at the root of this crate, so a consumer names it by `sce_build::toolchain`.

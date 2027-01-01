@@ -80,6 +80,7 @@ cargo_build_script(
         "//backends/rust/portable-bytes:witness",
         "//backends/rust/decimal:witness",
         "//backends/rust/regexp:witness",
+        "//backends/rust/text:witness",
         "//backends/rust/json-text:witness",
         "//backends/rust/contract-observer:witness",
         "//backends/rust/view-reference:witness",

@@ -251,6 +251,9 @@ scan_exclusions = [
     # I-Regexp (RFC 9485) read, built into an automaton and matched (`sce-rust-regexp`, ADR
     # 0149). Measured 2026-12-02 over its 19 Rust sources: no citation of any ledger.
     "backends/rust/regexp/",
+    # The messages of a catalog as a person reads them (`sce-rust-text`, ADR 0158 D5). Measured
+    # 2027-01-02 over its 9 Rust sources: no citation of any ledger.
+    "backends/rust/text/",
     # The reference evaluator of a view (`sce-view-reference`, ADR 0151 D11). Measured
     # 2026-12-02 over its 9 Rust sources: no citation of any ledger.
     "backends/rust/view-reference/",

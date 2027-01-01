@@ -729,6 +729,12 @@ fn a_plural_selector_has_a_variant_for_each_category_and_no_other() {
             "cartItems",
             ".input {$count :integer} .match $count one {{a}} few {{b}} many {{c}} * {{d}}",
         ),
+        // A language counts alike in each of its scripts.
+        (
+            "sr-Latn",
+            "cartItems",
+            ".input {$count :integer} .match $count one {{a}} few {{b}} * {{c}}",
+        ),
         (
             "en",
             "total",

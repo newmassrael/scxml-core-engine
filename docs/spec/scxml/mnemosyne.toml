@@ -239,6 +239,11 @@ scan_exclusions = [
     # Rust sources: not one carries a `§` citation, so excluding them swallows no section
     # from this gate.
     "backends/rust/regexp/",
+    # The messages of a catalog as a person reads them (`sce-rust-text`, ADR 0158 D5): UTS #35's
+    # functions over the pinned CLDR data. It implements no clause of the Recommendation.
+    # Measured 2027-01-02 over its 9 Rust sources: not one carries a `§` citation, so
+    # excluding them swallows no section from this gate.
+    "backends/rust/text/",
     # The reference evaluator of a view (`sce-view-reference`, ADR 0151 D11): what a view's
     # plan means over a machine's tables, and the viewer's rules proved by Verus with T1
     # (D7). A view is a read model of SCE's own, so the crate implements no clause of the

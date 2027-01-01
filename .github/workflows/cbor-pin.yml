@@ -118,6 +118,7 @@ on:
       - 'backends/c/forge-runtime/include/**'
       - 'backends/rust/runtime/src/**'
       - 'backends/rust/view-reference/src/**'
+      - 'backends/rust/text/src/**'
       - 'backends/rust/tensor-graph-reference/src/**'
       - 'backends/rust/crypto/src/**'
       - 'backends/rust/session-store/src/**'

@@ -198,6 +198,20 @@ const THE_SCRIPT_IS_THE_SUBJECT: &[(&str, &str)] = &[
          test checks the Korean word order, which an escape would hide",
     ),
     (
+        "backends/rust/text/src/particle.rs",
+        "holds the particles of Korean, two forms of each, which ARE what the \
+         function writes, and the words its tests read the final sound of: a \
+         reader checks a form against its word by reading both, which an \
+         escape would hide, and no other script has the syllables whose final \
+         consonant is asked for",
+    ),
+    (
+        "backends/rust/text/tests/a_particle_follows_the_final_sound_of_its_word.rs",
+        "asserts each word with the particle written after it, Korean dates \
+         and times among them: the spelling IS what a Korean reader is shown, \
+         so an escape would hide the one thing the assertion compares",
+    ),
+    (
         "docs/adr/0156-a-system-is-written-as-documents-and-thin-seams-its-code-models-and-proof-obligations-are-generated-from-them-and-one-command-judges-it-under-the-assumptions-it-names.md",
         "quotes word for word the owner's sentences that set the record's \
          goal and accept it, each beside an English reading: an acceptance \

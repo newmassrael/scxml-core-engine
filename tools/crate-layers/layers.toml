@@ -401,6 +401,9 @@ name = "sce_json_text"
 name = "sce_rust_regexp"
 
 [[linked]]
+name = "sce_rust_text"
+
+[[linked]]
 name = "sce_tensor_graph_reference"
 
 [[linked]]

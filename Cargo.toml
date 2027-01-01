@@ -20,6 +20,9 @@ members = [
     # The regular expressions of docs/adr/0149: the reader of I-Regexp, the construction and the
     # simulation, shared by the build and the machines.
     "backends/rust/regexp",
+    # The messages of a catalog as a person reads them (docs/adr/0158, D5): the plan a build
+    # compiles each message to, and the host's formatter of one.
+    "backends/rust/text",
     "backends/rust/runtime",
     # The digest of the runtime's sources, which the program of a test suite states to a test
     # manager (docs/adr/0247, D3).
@@ -169,6 +172,11 @@ icu_normalizer = { version = "=2.2.0", default-features = false, features = ["co
 icu_locale_core = { version = "=2.2.0", default-features = false, features = ["alloc"] }
 icu_locale = { version = "=2.2.0", default-features = false, features = ["compiled_data"] }
 icu_plurals = { version = "=2.2.0", default-features = false, features = ["compiled_data"] }
+icu_decimal = { version = "=2.2.0", default-features = false, features = ["compiled_data"] }
+icu_datetime = { version = "=2.2.0", default-features = false, features = ["compiled_data"] }
+icu_time = { version = "=2.2.0", default-features = false, features = ["compiled_data"] }
+# The patch release of 2.2 that ICU4X made of this crate alone, as of `icu_time_data`.
+icu_calendar = { version = "=2.2.1", default-features = false, features = ["compiled_data"] }
 # What `icu_plurals` counts the digits of a number in, at the version ICU4X 2.2.0 was released with.
 fixed_decimal = { version = "=0.7.2", default-features = false }
 

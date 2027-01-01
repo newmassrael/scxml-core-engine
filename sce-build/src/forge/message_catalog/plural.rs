@@ -11,14 +11,18 @@
 //! small ranges: the numbers here hold each class of both, and a test holds them to a scan of every
 //! integer below two million and to every category the data has a rule for.
 
-use fixed_decimal::{Decimal, RoundingIncrement, Sign, SignedRoundingMode, UnsignedDecimal};
+use fixed_decimal::{Decimal, Sign, SignedRoundingMode, UnsignedDecimal};
 use icu_locale_core::LanguageIdentifier;
-use icu_plurals::{PluralCategory, PluralOperands, PluralRuleType, PluralRules};
+use icu_plurals::{PluralOperands, PluralRules};
+use sce_rust_text::plural::{self, name, CATEGORIES};
+use sce_rust_text::Digits;
 
 use crate::forge::value_type::DecimalType;
 
 /// The names of the plural categories, in the order of the specification.
-pub(super) const CATEGORIES: [&str; 6] = ["zero", "one", "two", "few", "many", "other"];
+pub(super) fn names() -> [&'static str; 6] {
+    CATEGORIES.map(name)
+}
 
 /// The numbers a selector reads.
 pub(super) enum Numbers {
@@ -28,66 +32,6 @@ pub(super) enum Numbers {
     Any,
     /// The values of a decimal type, each written with the digits its options say.
     Decimals(DecimalType, Digits),
-}
-
-/// How many digits a number is written with, and how it is rounded to them: the digit size options
-/// of the specification's number functions, each option a message leaves out at its default.
-pub(super) struct Digits {
-    pub least_fraction: i16,
-    pub most_fraction: i16,
-    /// The least and the most significant digits, where an option counts them.
-    pub significant: Option<(i16, i16)>,
-    pub priority: Priority,
-    /// The increment of the last place, and how many places above it that place stands.
-    pub increment: (RoundingIncrement, i16),
-    pub mode: SignedRoundingMode,
-    pub strips_zeros_of_an_integer: bool,
-}
-
-/// Which count decides where fraction and significant digits are both counted.
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(super) enum Priority {
-    /// The significant digits where they are counted.
-    Auto,
-    More,
-    Less,
-}
-
-/// The significant digits a number has where the two counts are compared and neither option counts
-/// them: one at least, and as many as a number has.
-const ANY_SIGNIFICANT: (i16, i16) = (1, 99);
-
-impl Digits {
-    /// `value` as a message writes it.
-    fn written(&self, value: &Decimal) -> Decimal {
-        let by_fraction = (-self.most_fraction, -self.least_fraction);
-        let counted = |(least, most): (i16, i16)| {
-            let first = value.absolute.nonzero_magnitude_start();
-            (first - most + 1, first - least + 1)
-        };
-        let (place, shown) = match (self.priority, self.significant) {
-            (Priority::Auto, None) => by_fraction,
-            (Priority::Auto, Some(significant)) => counted(significant),
-            (priority, significant) => {
-                let by_significant = counted(significant.unwrap_or(ANY_SIGNIFICANT));
-                let finer = by_significant.0 <= by_fraction.0;
-                if finer == (priority == Priority::More) {
-                    by_significant
-                } else {
-                    by_fraction
-                }
-            }
-        };
-        let (increment, above) = self.increment;
-        let mut written = value.clone();
-        written.round_with_mode_and_increment(place + above, self.mode, increment);
-        written.absolute.trim_end();
-        written.absolute.pad_end(shown.min(0));
-        if self.strips_zeros_of_an_integer {
-            written.absolute.trim_end_if_integer();
-        }
-        written
-    }
 }
 
 /// The categories the numbers `numbers` have in `language`, in the order of the specification: its
@@ -121,7 +65,7 @@ pub(super) fn reached(language: &str, ordinal: bool, numbers: &Numbers) -> Vec<&
             }
         }
     }
-    CATEGORIES
+    names()
         .into_iter()
         .filter(|name| found.0.contains(name))
         .collect()
@@ -139,29 +83,10 @@ impl Found {
     }
 }
 
+/// The rules of `language`, a tag as a catalog writes it, and the root's for a text that is none.
 fn rules(language: &str, ordinal: bool) -> PluralRules {
-    let kind = if ordinal {
-        PluralRuleType::Ordinal
-    } else {
-        PluralRuleType::Cardinal
-    };
-    let of = |identifier: &LanguageIdentifier| PluralRules::try_new(identifier.into(), kind.into());
-    LanguageIdentifier::try_from_str(language)
-        .ok()
-        .and_then(|identifier| of(&identifier).ok())
-        .or_else(|| of(&LanguageIdentifier::UNKNOWN).ok())
-        .expect("the compiled data holds the root's rules")
-}
-
-fn name(category: PluralCategory) -> &'static str {
-    match category {
-        PluralCategory::Zero => "zero",
-        PluralCategory::One => "one",
-        PluralCategory::Two => "two",
-        PluralCategory::Few => "few",
-        PluralCategory::Many => "many",
-        PluralCategory::Other => "other",
-    }
+    let identifier = LanguageIdentifier::try_from_str(language);
+    plural::rules(&identifier.unwrap_or(LanguageIdentifier::UNKNOWN), ordinal)
 }
 
 fn decimal(coefficient: u128, scale: u32) -> Decimal {
@@ -214,30 +139,18 @@ fn values(ty: DecimalType) -> impl Iterator<Item = Decimal> {
 
 #[cfg(test)]
 mod tests {
-    use fixed_decimal::UnsignedRoundingMode;
-
     use super::*;
 
     /// A language of each set of cardinal and of ordinal rules that reads more than the last digits.
     const LANGUAGES: [&str; 32] = [
-        "en", "ko", "pl", "ru", "uk", "cs", "sl", "lt", "lv", "ar", "cy", "kw", "br", "ga", "gv",
+        "en", "ko", "pl", "ru", "uk", "cs", "sl", "lt", "lv", "ar", "cy", "mt", "br", "ga", "gd",
         "fr", "es", "it", "pt", "pt-PT", "he", "mk", "is", "da", "fil", "az", "ka", "gu", "bn",
         "hu", "sq", "be",
     ];
 
-    impl Digits {
-        /// The digits of a decimal of scale `scale` written with no option.
-        fn of_scale(scale: u8) -> Self {
-            Self {
-                least_fraction: scale.into(),
-                most_fraction: scale.into(),
-                significant: None,
-                priority: Priority::Auto,
-                increment: (RoundingIncrement::MultiplesOf1, 0),
-                mode: SignedRoundingMode::Unsigned(UnsignedRoundingMode::HalfExpand),
-                strips_zeros_of_an_integer: false,
-            }
-        }
+    /// The digits of a decimal of scale `scale` written with no option.
+    fn of_scale(scale: i16) -> Digits {
+        Digits::of_fraction(scale, scale)
     }
 
     fn decimal_type(precision: u8, scale: u8) -> DecimalType {
@@ -267,7 +180,7 @@ mod tests {
                 vec!["one", "few", "other"],
                 vec!["one", "few", "many", "other"],
             ),
-            ("ar", false, CATEGORIES.to_vec(), CATEGORIES.to_vec()),
+            ("ar", false, names().to_vec(), names().to_vec()),
             (
                 "fr",
                 false,
@@ -293,6 +206,10 @@ mod tests {
     #[test]
     fn the_numbers_asked_of_hold_each_class_the_rules_tell_apart() {
         for language in LANGUAGES {
+            // A language the compiled data leaves out has the root's one category, and would be
+            // held to nothing here.
+            let cardinals = rules(language, false).categories().count();
+            assert!(cardinals > 1 || language == "ko", "{language}");
             for ordinal in [false, true] {
                 let rules = rules(language, ordinal);
                 let declared: Vec<_> = rules.categories().map(name).collect();
@@ -314,79 +231,17 @@ mod tests {
     }
 
     #[test]
-    fn a_number_is_written_with_the_digits_its_options_say() {
-        let scale_2 = || Digits::of_scale(2);
-        let least_most = |least_fraction, most_fraction| Digits {
-            least_fraction,
-            most_fraction,
-            ..scale_2()
-        };
-        let significant = |least, most, priority| Digits {
-            significant: Some((least, most)),
-            priority,
-            ..scale_2()
-        };
-        for (value, digits, text) in [
-            ("1.50", scale_2(), "1.50"),
-            ("1.00", scale_2(), "1.00"),
-            ("1.00", least_most(0, 2), "1"),
-            ("1.25", least_most(0, 1), "1.3"),
-            ("999999.99", least_most(0, 0), "1000000"),
-            ("1.00", least_most(4, 4), "1.0000"),
-            ("1234.56", significant(1, 2, Priority::Auto), "1200"),
-            ("1.00", significant(3, 99, Priority::Auto), "1.00"),
-            ("0.00", significant(1, 99, Priority::Auto), "0"),
-            ("1234.56", significant(1, 2, Priority::More), "1234.56"),
-            ("1234.56", significant(1, 2, Priority::Less), "1200"),
-            (
-                "1.00",
-                Digits {
-                    strips_zeros_of_an_integer: true,
-                    ..scale_2()
-                },
-                "1",
-            ),
-            (
-                "1.13",
-                Digits {
-                    increment: (RoundingIncrement::MultiplesOf5, 1),
-                    ..scale_2()
-                },
-                "1.00",
-            ),
-            (
-                "-1.50",
-                Digits {
-                    mode: SignedRoundingMode::Ceil,
-                    ..least_most(0, 0)
-                },
-                "-1",
-            ),
-        ] {
-            let value = Decimal::try_from_str(value).expect("a number");
-            assert_eq!(digits.written(&value).to_string(), text, "{value}");
-        }
-    }
-
-    #[test]
     fn a_decimals_categories_are_those_of_the_digits_it_is_written_with() {
         let cents = decimal_type(10, 2);
-        let whole = || Digits {
-            least_fraction: 0,
-            most_fraction: 0,
-            ..Digits::of_scale(2)
-        };
+        let whole = || of_scale(0);
         for (language, ty, digits, held) in [
-            ("en", cents, Digits::of_scale(2), vec!["other"]),
+            ("en", cents, of_scale(2), vec!["other"]),
             ("en", cents, whole(), vec!["one", "other"]),
-            ("cs", cents, Digits::of_scale(2), vec!["many"]),
+            ("cs", cents, of_scale(2), vec!["many"]),
             (
                 "cs",
                 cents,
-                Digits {
-                    least_fraction: 0,
-                    ..Digits::of_scale(2)
-                },
+                Digits::of_fraction(0, 2),
                 vec!["one", "few", "many", "other"],
             ),
             ("fr", cents, whole(), vec!["one", "many", "other"]),
@@ -399,12 +254,7 @@ mod tests {
                 whole(),
                 vec!["one", "many", "other"],
             ),
-            (
-                "en",
-                decimal_type(38, 38),
-                Digits::of_scale(38),
-                vec!["other"],
-            ),
+            ("en", decimal_type(38, 38), of_scale(38), vec!["other"]),
         ] {
             assert_eq!(
                 reached(language, false, &Numbers::Decimals(ty, digits)),

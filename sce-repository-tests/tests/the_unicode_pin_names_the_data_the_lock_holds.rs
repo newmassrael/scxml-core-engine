@@ -2,9 +2,9 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael
 
 //! The Unicode pin names the data the lock holds (docs/adr/0158, D6): every `icu_*` crate
-//! `Cargo.lock` resolves is at the ICU4X version `unicode/pin.toml` names, and every `icu_*`
-//! crate the workspace requires, it requires exactly at that version. So the Unicode a build
-//! reads moves only with the pin, never with a refresh of the lock.
+//! `Cargo.lock` resolves is at the ICU4X version `unicode/pin.toml` names, or at the one it names
+//! for that crate, and every `icu_*` crate the workspace requires, it requires exactly at that
+//! version. So the Unicode a build reads moves only with the pin, never with a refresh of the lock.
 //!
 //! The conformance data of the normal forms is part of the pin (docs/adr/0188, D7): the committed
 //! `unicode/NormalizationTest.txt` is the file the pin hashes, of the Unicode version it names, and
@@ -13,7 +13,8 @@
 //!
 //! So is the published test suite of MessageFormat 2 (docs/adr/0158, order of work 3): the files
 //! under `unicode/message_format` are the ones the pin hashes, of the specification of the CLDR
-//! version it names.
+//! version it names. And so are CLDR's plural rules under `unicode/cldr`, whose samples the plural
+//! categories of a message are held to (order of work 5).
 
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -48,6 +49,13 @@ fn the_unicode_pin_names_the_data_the_lock_holds() {
         );
     }
     let icu4x = versions["icu4x"].as_str().expect("checked above");
+    let apart = pin["icu4x_apart"]
+        .as_table()
+        .expect("unicode/pin.toml has an [icu4x_apart] table");
+    let named = |name: &str| {
+        let version = apart.get(name).map(|version| version.as_str());
+        version.map_or(icu4x, |version| version.expect("a version is a string"))
+    };
 
     let lock = table(LOCK, "Cargo.lock");
     let packages = lock["package"]
@@ -68,9 +76,21 @@ fn the_unicode_pin_names_the_data_the_lock_holds() {
         "Cargo.lock holds icu_properties: {locked:?}"
     );
     for (name, version) in &locked {
+        let pinned = named(name);
         assert_eq!(
-            *version, icu4x,
-            "Cargo.lock holds {name} {version}, and unicode/pin.toml names ICU4X {icu4x}"
+            *version, pinned,
+            "Cargo.lock holds {name} {version}, and unicode/pin.toml names it at {pinned}"
+        );
+    }
+    for (name, version) in apart {
+        assert!(
+            locked.iter().any(|(held, _)| held == name),
+            "unicode/pin.toml names {name} at {version}, and Cargo.lock holds no such crate"
+        );
+        assert_ne!(
+            named(name),
+            icu4x,
+            "unicode/pin.toml names {name} apart, at the version of every other crate"
         );
     }
 
@@ -78,7 +98,6 @@ fn the_unicode_pin_names_the_data_the_lock_holds() {
     let required = workspace["workspace"]["dependencies"]
         .as_table()
         .expect("the root Cargo.toml has [workspace.dependencies]");
-    let exactly = format!("={icu4x}");
     let mut pinned = 0;
     for (name, requirement) in required {
         if name.starts_with("icu_") {
@@ -87,7 +106,7 @@ fn the_unicode_pin_names_the_data_the_lock_holds() {
                 .or_else(|| requirement.get("version").and_then(toml::Value::as_str));
             assert_eq!(
                 version,
-                Some(exactly.as_str()),
+                Some(format!("={}", named(name)).as_str()),
                 "[workspace.dependencies] requires {name} as {requirement}, not exactly at the pin"
             );
             pinned += 1;
@@ -153,35 +172,60 @@ fn digests_under(root: &Path, current: &Path, out: &mut BTreeMap<String, String>
     }
 }
 
-#[test]
-fn the_message_format_suite_is_the_files_the_pin_hashes() {
-    let pin = table(PIN, "unicode/pin.toml");
-    let suite = &pin["message_format"];
-    let named: BTreeMap<String, String> = suite["sha256"]
+/// Holds the directory `directory` under `unicode/` to the files the table `vendored` of the pin
+/// hashes.
+fn holds_the_files_of(vendored: &toml::Value, directory: &str) {
+    let named: BTreeMap<String, String> = vendored["sha256"]
         .as_table()
-        .expect("unicode/pin.toml has a [message_format.sha256] table")
+        .expect("the pin hashes the files of a directory in a table sha256")
         .iter()
         .map(|(path, digest)| {
             let digest = digest.as_str().expect("a digest is a string");
             (path.clone(), digest.to_string())
         })
         .collect();
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../unicode/message_format");
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../unicode")
+        .join(directory);
     let mut held = BTreeMap::new();
     digests_under(&root, &root, &mut held);
     assert_eq!(
         held, named,
-        "unicode/message_format holds the files unicode/pin.toml names, each at its SHA-256"
+        "unicode/{directory} holds the files unicode/pin.toml names, each at its SHA-256"
     );
+}
 
+/// The CLDR version `pin` names, as CLDR writes a release of it: with no last part that is zero.
+fn cldr_release(pin: &toml::Table) -> &str {
     let cldr = pin["versions"]["cldr"]
         .as_str()
         .expect("unicode/pin.toml names the CLDR version");
-    let released = cldr.strip_suffix(".0").unwrap_or(cldr);
+    cldr.strip_suffix(".0").unwrap_or(cldr)
+}
+
+#[test]
+fn the_message_format_suite_is_the_files_the_pin_hashes() {
+    let pin = table(PIN, "unicode/pin.toml");
+    let suite = &pin["message_format"];
+    holds_the_files_of(suite, "message_format");
+    let released = cldr_release(&pin);
     assert_eq!(
         suite["tag"].as_str(),
         Some(format!("LDML{released}").as_str()),
-        "the suite is the one of the specification of CLDR {cldr}"
+        "the suite is the one of the specification of CLDR {released}"
+    );
+}
+
+#[test]
+fn the_plural_rules_are_the_files_the_pin_hashes() {
+    let pin = table(PIN, "unicode/pin.toml");
+    let rules = &pin["cldr_plurals"];
+    holds_the_files_of(rules, "cldr");
+    let released = cldr_release(&pin);
+    assert_eq!(
+        rules["tag"].as_str(),
+        Some(format!("release-{}", released.replace('.', "-")).as_str()),
+        "the rules are those of CLDR {released}"
     );
 }
 

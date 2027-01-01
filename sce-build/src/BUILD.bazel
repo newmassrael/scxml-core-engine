@@ -122,6 +122,7 @@ rust_library(
         "//backends/rust/json-text:sce_json_text",
         "//backends/rust/regexp:sce_rust_regexp",
         "//backends/rust/tensor-graph-reference:sce_tensor_graph_reference",
+        "//backends/rust/text:sce_rust_text",
         "//backends/rust/view-reference:sce_view_reference",
         "//sce-build/crates/toolchain:sce_gen_toolchain",
     ] + crate_deps([

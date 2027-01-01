@@ -80,6 +80,7 @@
               "backends/rust/json-text/**",
               "backends/rust/contract-observer/**",
               "backends/rust/view-reference/**",
+              "backends/rust/text/**",
               "backends/rust/tensor-graph-reference/**",
               "backends/rust/forge-runtime/**", "backends/rust/crypto/**",
               "backends/rust/session-store/**",

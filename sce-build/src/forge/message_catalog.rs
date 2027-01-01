@@ -33,7 +33,9 @@ use std::collections::BTreeMap;
 use std::fmt;
 use std::path::Path;
 
-use fixed_decimal::{RoundingIncrement, SignedRoundingMode, UnsignedRoundingMode};
+use sce_rust_text::{
+    Digits, Priority, RoundingIncrement, SignedRoundingMode, UnsignedRoundingMode,
+};
 
 use crate::forge::error::{ForgeError, GenerateError, Located, ValidationError};
 use crate::forge::import_source::type_scope;
@@ -46,7 +48,7 @@ use crate::forge::model::{
 };
 use crate::forge::value_type::{DecimalType, ScopedRecord, TypeScope, ValueType};
 
-use plural::{Digits, Numbers, Priority, CATEGORIES};
+use plural::Numbers;
 
 /// Why a backend does not generate a message catalog, as every refusal of one says it.
 pub const NOT_GENERATED: &str =
@@ -1424,7 +1426,7 @@ impl Resolved {
         language: &str,
         reached: Option<&[&str]>,
     ) -> Result<(), String> {
-        if CATEGORIES.contains(&key) {
+        if plural::names().contains(&key) {
             return match reached {
                 None => Err(format!(
                     "is a plural category, and {SELECT}=exact selects by the number alone"
@@ -1443,7 +1445,7 @@ impl Resolved {
             } else {
                 format!(
                     "is neither a plural category, which are {}, nor a number",
-                    CATEGORIES.join(", ")
+                    plural::names().join(", ")
                 )
             });
         };

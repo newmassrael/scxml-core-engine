@@ -6,7 +6,8 @@
 # CLDR versions that data was made from. The regular expressions' classes read it
 # (docs/adr/0149), as do the normal forms of a text (docs/adr/0149, D5; docs/adr/0188) and, of a
 # message catalog, its language's plural rules, aliases and parent locales (docs/adr/0158, D2 and
-# D3); and so will collation.
+# D3), as do the numbers, dates and particles a host writes a message with (docs/adr/0158, D5);
+# and so will collation.
 #
 # A change of the pin is one change: the exact requirements, this file and Cargo.lock together,
 # judged by every test that reads the data. `the_unicode_pin_names_the_data_the_lock_holds`
@@ -18,6 +19,14 @@ icu4x = "2.2.0"
 # `icu_properties_data` 2.2.0: icuexport `release-78.1rc`, cldr `48.2.0`); ICU 78 is Unicode 17.
 unicode = "17.0.0"
 cldr = "48.2.0"
+
+# The crates of that release ICU4X numbers otherwise: a patch release of one crate alone, and a
+# crate of a count of its own. `icu_time_data` 2.2.1 is exported from CLDR 48.2.1, whose change is
+# the time-zone data; a message names no zone, so nothing SCE writes reads it.
+[icu4x_apart]
+icu_calendar = "2.2.1"
+icu_pattern = "0.4.2"
+icu_time_data = "2.2.1"
 
 # The most NFKC multiplies the UTF-8 length of a text at the pinned Unicode version, rounded up
 # (docs/adr/0188, D1): U+FDFA, three bytes, is 33 in NFKC. No stability policy keeps it for a later
@@ -38,6 +47,18 @@ nfkc_growth = 11
 normalization_test = "NormalizationTest.txt"
 published_sha256 = "5019ffd530751a741900c849c0e010332f142a3612234639bd200b82138a87db"
 sha256 = "437f84e715febc5bd8285020560768318045eb51d3e06cfa8c2a54fed2dddcc3"
+
+# CLDR's plural rules with their samples, which the compiled data leaves out (docs/adr/0158, order
+# of work 5), under `cldr/`: `common/supplemental/plurals.xml` and `ordinals.xml` of
+# https://github.com/unicode-org/cldr at the tag of the CLDR version above, and its licence, each
+# byte for byte. `the_plural_rules_are_the_files_the_pin_hashes` holds the directory to this list.
+[cldr_plurals]
+tag = "release-48-2"
+
+[cldr_plurals.sha256]
+"LICENSE" = "b49d0e9f8ead51ca8b7df6fec89cc3ae6809198b4b9d43c74216da0118f23f5b"
+"ordinals.xml" = "129bf4aa6f41d47931bf908ebaa261ec0b73b768f1fe3be90c06ab11fb49880a"
+"plurals.xml" = "d701d8b461afd2ba5eb21f9c1d645c8a661de225596afcf0f492ee36c69d727d"
 
 # The published test suite of MessageFormat 2 (docs/adr/0158, order of work 3), under
 # `message_format/`: the files of `test/tests` of https://github.com/unicode-org/message-format-wg

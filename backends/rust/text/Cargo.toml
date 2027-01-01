@@ -1,0 +1,56 @@
+# SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial
+# SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael
+
+[package]
+name = "sce-rust-text"
+version.workspace = true
+edition.workspace = true
+# ICU4X 2.2 declares 1.86; 1.87 is the release the workspace's packages above the floor build with.
+rust-version = "1.87"
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+description = "The messages of a catalog as a person reads them: the plan a build compiles each message to, the choice of its variant by CLDR's plural rules, and its text in the numbers, the dates and the particles of a language, by the pinned Unicode and CLDR data"
+publish = false
+
+# Formatting at the edge where text meets a person (docs/adr/0158, D4 and D5). A build reads a
+# catalog and writes a plan for each case and language; this crate formats a value by one, and
+# parses no message. On native targets and on `wasm32-unknown-unknown`, which is the Rust lane
+# (docs/adr/0117).
+
+[lib]
+name = "sce_rust_text"
+path = "src/lib.rs"
+
+[features]
+default = ["format"]
+# The writing of a message, over ICU4X's compiled data of every language. Without it the crate is
+# what a build and a host agree on: the plan, how many digits a number is written with and the
+# plural category it then has, which the build checks a catalog by (docs/adr/0158, D3).
+format = [
+    "dep:icu_calendar",
+    "dep:icu_datetime",
+    "dep:icu_decimal",
+    "dep:icu_locale",
+    "dep:icu_time",
+    "dep:sce-rust-regexp",
+]
+
+[dependencies]
+fixed_decimal.workspace = true
+icu_locale_core.workspace = true
+icu_plurals.workspace = true
+icu_calendar = { workspace = true, optional = true }
+icu_datetime = { workspace = true, optional = true }
+icu_decimal = { workspace = true, optional = true }
+icu_locale = { workspace = true, optional = true }
+icu_time = { workspace = true, optional = true }
+# The normal form a key is compared in (UTS #35 Part 9), at the same pinned Unicode version.
+sce-rust-regexp = { path = "../regexp", optional = true }
+
+[dev-dependencies]
+# The reader of CLDR's plural rules, whose samples the test of them asks (unicode/cldr).
+roxmltree = "0.20"
+
+[lints]
+workspace = true
