@@ -7,7 +7,7 @@
 
 use std::path::Path;
 
-use super::{inherited, judge};
+use super::{compile, inherited};
 use crate::forge::error::{ForgeError, Located, ValidationError};
 use crate::forge::import_source::type_scope;
 use crate::forge::language_tag;
@@ -76,12 +76,12 @@ pub fn check_set(members: &[Member<'_>], supported: &[String]) -> Result<(), Set
                 // Its own generation holds it to its language.
                 continue;
             }
-            judge(
+            compile(
                 nearest.catalog,
                 nearest.imports,
                 nearest.base_dir,
                 nearest.document,
-                &[language],
+                language,
             )
             .map_err(|refusal| SetRefusal::Catalog(Box::new(refusal)))?;
         }

@@ -4227,6 +4227,7 @@ dependencies = [
  "sce-rust-lua",
  "sce-rust-regexp",
  "sce-rust-runtime",
+ "sce-rust-text",
  "sce-ttcn3-validator",
  "sce-view-reference",
  "serde",

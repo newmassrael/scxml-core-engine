@@ -165,6 +165,8 @@ quote = "1"
 minijinja = { version = "2", features = ["builtins", "loader"] }
 serde_yaml_ng = "0.9"
 sce-rust-regexp = { path = "../backends/rust/regexp", features = ["build"] }
+# What writes a message by the plan a catalog is compiled to, as a host does.
+sce-rust-text = { path = "../backends/rust/text", features = ["format"] }
 # What the tests hold an answer of a command to: the digest of the document it names, the evaluator
 # of a view and the client a build outside this repository runs the program by.
 sha2 = { workspace = true }

@@ -22,6 +22,10 @@
 //! The plural categories a language has are CLDR's ([`plural`]): a key names one its numbers have,
 //! and a choice writes a variant for each one they have. A key a selector of `select=exact` can
 //! choose is a number.
+//!
+//! A message is compiled as it is checked ([`compile`]): what the check resolves, each value with
+//! its function and its options, is the plan the host writes the message by ([`sce_rust_text`]), so
+//! nothing of a catalog is decided twice.
 
 mod inherited;
 mod plural;
@@ -29,12 +33,15 @@ mod set;
 
 pub use set::{check_set, Member, SetRefusal};
 
+use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::fmt;
 use std::path::Path;
 
+use sce_rust_text::plural::named;
 use sce_rust_text::{
-    Digits, Priority, RoundingIncrement, SignedRoundingMode, UnsignedRoundingMode,
+    self as plan, Digits, Grouping, Length, NumberOptions, Pair, Placed, Plan, Precision, Priority,
+    RoundingIncrement, SignDisplay, SignedRoundingMode, UnsignedRoundingMode, Writes,
 };
 
 use crate::forge::error::{ForgeError, GenerateError, Located, ValidationError};
@@ -79,19 +86,32 @@ pub fn check(
     let ForgeDocument::MessageCatalog(catalog) = &parsed.document else {
         return Ok(());
     };
-    let languages = [catalog.language.as_str()];
-    judge(catalog, &parsed.imports, base_dir, document, &languages)
+    let language = &catalog.language;
+    compile(catalog, &parsed.imports, base_dir, document, language).map(drop)
 }
 
-/// Holds `catalog` to its message set and to the catalogs it inherits from, and each message a case
-/// reaches through it to each of `languages`.
-fn judge(
+/// A case of a message set, and the plan of its message in one language.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Compiled {
+    pub case: String,
+    pub plan: Plan,
+}
+
+/// The message of each case of the message set of `catalog`, in the order of the set, compiled for
+/// `language`, the catalog's own or one the nearest catalog to it is this one: the catalog's message,
+/// or the one of the nearest catalog it inherits from that holds the case. An argument of a plan
+/// stands at the place of its field in the case's record.
+///
+/// # Errors
+///
+/// What [`check`] refuses, the messages held to `language`.
+pub fn compile(
     catalog: &MessageCatalogModel,
     imports: &[ForgeImport],
     base_dir: &Path,
     document: &str,
-    languages: &[&str],
-) -> Result<(), Located<ForgeError>> {
+    language: &str,
+) -> Result<Vec<Compiled>, Located<ForgeError>> {
     let root = catalog.source_location.as_ref().and_then(|at| at.line);
     let refused = |subject: &str, detail: String, line: Option<u32>| {
         Located::new(
@@ -155,28 +175,35 @@ fn judge(
         };
         taken.push((from, message, case));
     }
-    for language in languages {
-        for (message, case) in &paired {
-            let told = Told {
-                catalog,
-                language,
-                from: None,
-            };
-            check_message(&told, message, case).map_err(|(error, at)| {
-                Located::new((*error).into(), document, message.line_at(at), None)
-            })?;
-        }
-        for (from, message, case) in &taken {
-            let told = Told {
-                catalog,
-                language,
-                from: Some(&from.catalog),
-            };
-            check_message(&told, message, case)
-                .map_err(|(error, _)| Located::new((*error).into(), document, from.line, None))?;
-        }
+    let mut plans = BTreeMap::new();
+    for (message, case) in &paired {
+        let told = Told {
+            catalog,
+            language,
+            from: None,
+        };
+        let plan = compile_message(&told, message, case).map_err(|(error, at)| {
+            Located::new((*error).into(), document, message.line_at(at), None)
+        })?;
+        plans.insert(case.name, plan);
     }
-    Ok(())
+    for (from, message, case) in &taken {
+        let told = Told {
+            catalog,
+            language,
+            from: Some(&from.catalog),
+        };
+        let plan = compile_message(&told, message, case)
+            .map_err(|(error, _)| Located::new((*error).into(), document, from.line, None))?;
+        plans.insert(case.name, plan);
+    }
+    Ok(cases
+        .iter()
+        .map(|case| Compiled {
+            case: case.name.into(),
+            plan: plans.remove(case.name).expect("each case has a message"),
+        })
+        .collect())
 }
 
 /// The catalog a refusal of a message names, the language the message is held to, and the catalog it
@@ -277,12 +304,14 @@ fn arguments_of(record: &ScopedRecord) -> BTreeMap<&str, Argument> {
     record
         .fields
         .iter()
-        .map(|(id, ty)| {
+        .enumerate()
+        .map(|(place, (id, ty))| {
             (
                 id.as_str(),
                 Argument {
                     operand: Operand::of(ty, &record.scope),
                     spelled: ty.to_string(),
+                    read: plan::Operand::Argument(place),
                 },
             )
         })
@@ -291,11 +320,13 @@ fn arguments_of(record: &ScopedRecord) -> BTreeMap<&str, Argument> {
 
 // ── Arguments ───────────────────────────────────────────────────
 
-/// A value a function is applied to: what of it a function reads, and how a refusal names it.
+/// A value a function is applied to: what of it a function reads, how a refusal names it, and where
+/// the host finds it.
 #[derive(Clone)]
 struct Argument {
     operand: Operand,
     spelled: String,
+    read: plan::Operand,
 }
 
 /// What a value is to the functions of the registry (docs/adr/0158, D4).
@@ -696,17 +727,19 @@ struct Refusal {
 struct Resolved {
     argument: Argument,
     function: Function,
+    /// The function that writes the value: itself, or the one the word before a particle has.
+    writes: Function,
     /// The options that function reads, the message's literals by their names.
     options: BTreeMap<String, String>,
 }
 
-/// One message held to the grammar and then to the arguments of its case, each refusal with the
-/// byte of the text it is about.
-fn check_message(
+/// The plan of one message, held to the grammar and then to the arguments of its case, each refusal
+/// with the byte of the text it is about.
+fn compile_message(
     told: &Told<'_>,
     message: &CatalogMessage,
     case: &Case<'_>,
-) -> Result<(), (Box<ValidationError>, usize)> {
+) -> Result<Plan, (Box<ValidationError>, usize)> {
     let syntax = |error: &str, detail: String| ValidationError::MessageSyntax {
         catalog: told.catalog.name.clone(),
         language: told.language.into(),
@@ -789,7 +822,7 @@ struct Checker<'a> {
 }
 
 impl Checker<'_> {
-    fn message(mut self, message: &Message) -> Result<(), Refusal> {
+    fn message(mut self, message: &Message) -> Result<Plan, Refusal> {
         for declaration in &message.declarations {
             let resolved = match declaration {
                 Declaration::Input { variable, function } => {
@@ -800,23 +833,51 @@ impl Checker<'_> {
             let name = declaration.variable().name.clone();
             self.declared.insert(name, resolved);
         }
-        if let Body::Select(select) = &message.body {
-            self.select(select)?;
+        match &message.body {
+            Body::Pattern(pattern) => Ok(Plan {
+                selectors: Cow::Borrowed(&[]),
+                variants: vec![plan::Variant {
+                    keys: Cow::Borrowed(&[]),
+                    pattern: self.pattern(pattern)?.into(),
+                }]
+                .into(),
+            }),
+            Body::Select(select) => {
+                let selectors = self.select(select)?;
+                let mut variants = Vec::new();
+                for variant in &select.variants {
+                    let keys = variant.keys.iter().zip(&selectors);
+                    variants.push(plan::Variant {
+                        keys: keys.map(|(key, selector)| key_of(key, selector)).collect(),
+                        pattern: self.pattern(&variant.pattern)?.into(),
+                    });
+                }
+                // The order the specification's pattern selection prefers them in, whatever the
+                // values: a key of the first selector decides before one of the next.
+                variants.sort_by_key(|variant| variant.keys.iter().map(rank).collect::<Vec<u8>>());
+                Ok(Plan {
+                    selectors: selectors.into(),
+                    variants: variants.into(),
+                })
+            }
         }
-        patterns(message)
-            .into_iter()
-            .try_for_each(|pattern| self.pattern(pattern))
     }
 
-    /// Each placeholder of a pattern.
-    fn pattern(&self, pattern: &Pattern) -> Result<(), Refusal> {
+    /// The texts and the placeholders of a pattern.
+    fn pattern(&self, pattern: &Pattern) -> Result<Vec<plan::Part>, Refusal> {
+        let mut parts = Vec::new();
         for part in pattern {
-            let Part::Expression(placed) = part else {
-                continue;
+            let placed = match part {
+                Part::Expression(placed) => placed,
+                Part::Text(text) => {
+                    parts.push(plan::Part::Text(text.clone().into()));
+                    continue;
+                }
+                Part::Markup(_) => unreachable!("a message with markup is refused before"),
             };
             let resolved = self.expression(placed)?;
+            let subject = placed.operand.as_ref().map(shown).unwrap_or_default();
             if matches!(resolved.argument.operand, Operand::Enum(_)) {
-                let subject = placed.operand.as_ref().map(shown).unwrap_or_default();
                 return Err(Refusal {
                     at: placed.at,
                     detail: format!(
@@ -827,8 +888,9 @@ impl Checker<'_> {
                     subject,
                 });
             }
+            parts.push(plan::Part::Placed(resolved.placed(subject)));
         }
-        Ok(())
+        Ok(parts)
     }
 
     /// The value of a placeholder or of a `.local`.
@@ -841,6 +903,7 @@ impl Checker<'_> {
                 Argument {
                     operand: Operand::Literal(text.clone()),
                     spelled: format!("the literal |{text}|"),
+                    read: plan::Operand::Literal(text.clone().into()),
                 },
                 None,
                 expression.function.as_ref(),
@@ -933,6 +996,7 @@ impl Checker<'_> {
             return Ok(Resolved {
                 argument,
                 function,
+                writes: function,
                 options: BTreeMap::new(),
             });
         };
@@ -1002,9 +1066,22 @@ impl Checker<'_> {
                  none is written"
             )));
         }
+        let writes = match function {
+            Function::Particle => held
+                .map(|held| held.writes)
+                .or_else(|| argument.operand.function())
+                .unwrap_or(Function::String),
+            Function::String
+            | Function::Integer
+            | Function::Number
+            | Function::Date
+            | Function::Time
+            | Function::DateTime => function,
+        };
         let resolved = Resolved {
             argument,
             function,
+            writes,
             options,
         };
         resolved
@@ -1019,8 +1096,9 @@ impl Checker<'_> {
 
     /// The selectors of a `.match`, each by a function that selects, each key one of its
     /// selector's, and each plural category a selector's numbers have given a variant.
-    fn select(&self, select: &Select) -> Result<(), Refusal> {
+    fn select(&self, select: &Select) -> Result<Vec<Placed>, Refusal> {
         let mut classes = Vec::new();
+        let mut selectors = Vec::new();
         for (place, selector) in select.selectors.iter().enumerate() {
             let resolved = self.variable_of(selector, None)?;
             let named = format!("${}", selector.name);
@@ -1055,8 +1133,10 @@ impl Checker<'_> {
                 Some(reached) => reached.into_iter().map(Class::Category).collect(),
                 None => resolved.classes(&written),
             });
+            selectors.push(resolved.placed(named));
         }
-        self.covered(select, &classes)
+        self.covered(select, &classes)?;
+        Ok(selectors)
     }
 
     /// Whether each combination of what the selectors read, one of its `classes` of each, is
@@ -1185,10 +1265,44 @@ impl fmt::Display for Class<'_> {
     }
 }
 
+/// The key `key` of `selector`, as the host holds a value to it.
+fn key_of(key: &Key, selector: &Placed) -> plan::Key {
+    let Key::Literal(written) = key else {
+        return plan::Key::Any;
+    };
+    match selector.writes {
+        Writes::Number(_) => match named(written) {
+            Some(category) => plan::Key::Category(category),
+            None => plan::Key::Number(written.clone().into()),
+        },
+        Writes::Text | Writes::Date(_) | Writes::Time(..) | Writes::DateTime(..) => {
+            plan::Key::Text(written.clone().into())
+        }
+    }
+}
+
+/// How near a key that chooses a value is to it, nearest first: the value itself, its category,
+/// every value.
+fn rank(key: &plan::Key) -> u8 {
+    match key {
+        plan::Key::Number(_) | plan::Key::Text(_) => 0,
+        plan::Key::Category(_) => 1,
+        plan::Key::Any => 2,
+    }
+}
+
+/// A count of digits an option writes, or a scale.
+fn places(count: u32) -> i16 {
+    i16::try_from(count).expect("a count of at most 99 digits")
+}
+
 /// How a message writes a value.
 fn shown(value: &Value) -> String {
     match value {
-        Value::Literal(text) => format!("|{text}|"),
+        Value::Literal(text) => {
+            let escaped = text.replace('\\', "\\\\").replace('|', "\\|");
+            format!("|{escaped}|")
+        }
         Value::Variable(variable) => format!("${}", variable.name),
     }
 }
@@ -1256,15 +1370,28 @@ impl Resolved {
         self.options.get(option).and_then(|held| held.parse().ok())
     }
 
-    /// The least and the most digits after the point it writes, `unwritten` of a number where
-    /// neither option counts them.
-    fn fraction_digits(&self, unwritten: u32) -> (u32, u32) {
+    /// The least and the most digits after the point it writes. Where no option counts them, a
+    /// decimal has its scale, and another number as many as it has up to three, the digits of CLDR's
+    /// decimal pattern, or none where an increment rounds at one place.
+    fn fraction_digits(&self) -> (u32, u32) {
+        let unwritten = match &self.argument.operand {
+            Operand::Decimal(ty) => (u32::from(ty.scale()), u32::from(ty.scale())),
+            Operand::Integer { .. } => (0, 0),
+            _ if self.writes == Function::Integer || self.rounds_by_increment() => (0, 0),
+            _ => (0, 3),
+        };
         match (self.count(LEAST_FRACTION), self.count(MOST_FRACTION)) {
             (Some(least), Some(most)) => (least, most),
-            (Some(least), None) => (least, least.max(unwritten)),
-            (None, Some(most)) => (most.min(unwritten), most),
-            (None, None) => (unwritten, unwritten),
+            (Some(least), None) => (least, least.max(unwritten.1)),
+            (None, Some(most)) => (most.min(unwritten.0), most),
+            (None, None) => unwritten,
         }
+    }
+
+    /// Whether it rounds to a multiple of more than one of its last place.
+    fn rounds_by_increment(&self) -> bool {
+        let increment = self.options.get(ROUNDING_INCREMENT);
+        increment.is_some_and(|held| held != "1")
     }
 
     /// Whether its counts of digits are of one number: a least past its most is of none, and an
@@ -1284,8 +1411,7 @@ impl Resolved {
                 }
             }
         }
-        let increment = self.options.get(ROUNDING_INCREMENT);
-        if increment.is_none_or(|held| held == "1") || self.function == Function::Integer {
+        if !self.rounds_by_increment() || self.function == Function::Integer {
             return Ok(());
         }
         if let Some(counted) = [LEAST_SIGNIFICANT, MOST_SIGNIFICANT]
@@ -1300,11 +1426,7 @@ impl Resolved {
                 ),
             ));
         }
-        let unwritten = match &self.argument.operand {
-            Operand::Decimal(ty) => u32::from(ty.scale()),
-            _ => 0,
-        };
-        let (least, most) = self.fraction_digits(unwritten);
+        let (least, most) = self.fraction_digits();
         if least == most {
             return Ok(());
         }
@@ -1322,7 +1444,7 @@ impl Resolved {
     fn categories(&self, language: &str) -> Option<Vec<&'static str>> {
         let numbers = match (self.function, &self.argument.operand) {
             (Function::Integer, _) => Numbers::Integers,
-            (Function::Number, Operand::Decimal(ty)) => Numbers::Decimals(*ty, self.digits(*ty)),
+            (Function::Number, Operand::Decimal(ty)) => Numbers::Decimals(*ty, self.digits()),
             (Function::Number, _) => Numbers::Any,
             (
                 Function::String
@@ -1343,10 +1465,73 @@ impl Resolved {
         }
     }
 
-    /// How its options write a decimal of `ty`.
-    fn digits(&self, ty: DecimalType) -> Digits {
-        let places = |count: u32| i16::try_from(count).expect("a count of at most 99 digits");
-        let (least, most) = self.fraction_digits(ty.scale().into());
+    /// What the host writes of it where the message writes it `written`: its value, the function
+    /// with each option resolved, and the particle after it.
+    fn placed(&self, written: String) -> Placed {
+        let option = |name: &str| self.options.get(name).map(String::as_str);
+        let length = match option("length") {
+            Some("long") => Length::Long,
+            Some("short") => Length::Short,
+            _ => Length::Medium,
+        };
+        let precision = match option("precision") {
+            Some("second") => Precision::Second,
+            _ => Precision::Minute,
+        };
+        let writes = match self.writes {
+            Function::String => Writes::Text,
+            Function::Integer | Function::Number => Writes::Number(self.number_options()),
+            Function::Date => Writes::Date(length),
+            Function::Time => Writes::Time(length, precision),
+            Function::DateTime => Writes::DateTime(length, precision),
+            Function::Particle => unreachable!("a particle follows what another function writes"),
+        };
+        let pair = match option(PAIR) {
+            Some("topic") => Some(Pair::Topic),
+            Some("subject") => Some(Pair::Subject),
+            Some("object") => Some(Pair::Object),
+            Some("with") => Some(Pair::With),
+            Some("toward") => Some(Pair::Toward),
+            _ => None,
+        };
+        Placed {
+            operand: self.argument.read.clone(),
+            written: written.into(),
+            writes,
+            particle: pair,
+        }
+    }
+
+    /// How its options write a number, and what a choice reads of it.
+    fn number_options(&self) -> NumberOptions {
+        let option = |name: &str| self.options.get(name).map(String::as_str);
+        NumberOptions {
+            digits: self.digits(),
+            least_integer: self.count("minimumIntegerDigits").map_or(1, places),
+            sign: match option("signDisplay") {
+                Some("always") => SignDisplay::Always,
+                Some("exceptZero") => SignDisplay::ExceptZero,
+                Some("negative") => SignDisplay::Negative,
+                Some("never") => SignDisplay::Never,
+                _ => SignDisplay::Auto,
+            },
+            grouping: match option("useGrouping") {
+                Some("always") => Grouping::Always,
+                Some("never") => Grouping::Never,
+                Some("min2") => Grouping::Min2,
+                _ => Grouping::Auto,
+            },
+            select: match option(SELECT) {
+                Some("ordinal") => plan::Select::Ordinal,
+                Some("exact") => plan::Select::Exact,
+                _ => plan::Select::Plural,
+            },
+        }
+    }
+
+    /// How many digits its options write a number with.
+    fn digits(&self) -> Digits {
+        let (least, most) = self.fraction_digits();
         let significant = match (self.count(LEAST_SIGNIFICANT), self.count(MOST_SIGNIFICANT)) {
             (None, None) => None,
             (least, most) => Some((
