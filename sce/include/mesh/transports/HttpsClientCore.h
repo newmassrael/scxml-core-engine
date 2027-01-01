@@ -452,7 +452,7 @@ private:
         /// The deadline of the request it is, in milliseconds since the Unix
         /// epoch, past which no exchange carries it
         /// (LinkEvent::Kind::Expired); none for an envelope that has none.
-        std::optional<std::uint64_t> deadline;
+        std::optional<std::uint64_t> deadline = std::nullopt;
     };
 
     /// An envelope its server did not take in.

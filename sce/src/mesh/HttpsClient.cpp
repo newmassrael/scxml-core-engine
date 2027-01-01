@@ -915,6 +915,10 @@ void Client::tell(LinkEvent event) {
     }
 }
 
+std::vector<Task> &Client::tasksOf(Lane lane) {
+    return lane == Lane::Poll ? pollTasks_ : sendTasks_;
+}
+
 void Client::runLane(Lane lane) {
     for (;;) {
         Task task;

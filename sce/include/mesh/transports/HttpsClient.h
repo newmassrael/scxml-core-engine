@@ -611,9 +611,7 @@ private:
     WaitEnd waitOut(Lane lane, std::chrono::milliseconds wait);
 
     /// What `lane` was asked and has not begun. Read under `mutex_`.
-    std::vector<Task> &tasksOf(Lane lane) {
-        return lane == Lane::Poll ? pollTasks_ : sendTasks_;
-    }
+    std::vector<Task> &tasksOf(Lane lane);
 
     void raise(CommunicationError err);
 
