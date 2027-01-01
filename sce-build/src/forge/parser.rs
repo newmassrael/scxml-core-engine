@@ -23074,6 +23074,28 @@ pub fn parse_imports(
             ));
         }
 
+        // docs/adr/0153, D7: a reference to a blob stands in a place that states
+        // the blob's bound, which only a schema's field and a statechart's
+        // variable do.
+        if crate::forge::blob_ref::is_reference_source(&src)
+            && !crate::forge::blob_ref::may_import(root.attribute((SCE_NAMESPACE, "kind")))
+        {
+            return Err(located(
+                &child,
+                doc_name,
+                ValidationError::BlobReference {
+                    element: format!("<sce:import kind=\"{kind}\">"),
+                    attr: "src".into(),
+                    value: src,
+                    rule: "a reference to a blob is held by a field of an event schema or a \
+                           variable of a statechart, each of which states the most bytes the \
+                           blob may hold; a document of another kind has no place for that \
+                           bound: hold a record with a field of it"
+                        .into(),
+                },
+            ));
+        }
+
         let line = Some(row_of(&child));
 
         // RFC §synth-5-B parent-side variant-dispatch — parse the
@@ -23259,6 +23281,35 @@ fn import_aliases_of(node: &roxmltree::Node, kind: ForgeKind) -> Vec<String> {
                 && c.tag_name().name() == "import"
                 && c.tag_name().namespace() == Some(SCE_NAMESPACE)
                 && c.attribute("kind") == Some(kind.as_attr())
+        })
+        .filter_map(|c| c.attribute("as").map(str::to_string))
+        .collect()
+}
+
+/// The first record the type `ty` of `node` names that is a reference to a blob;
+/// `None` where it names none itself.
+fn blob_reference_named<'t, B>(
+    node: &roxmltree::Node,
+    ty: &'t crate::forge::value_type::TypeOf<B>,
+) -> Option<&'t str> {
+    let references = blob_reference_aliases(node);
+    ty.record_aliases()
+        .into_iter()
+        .find(|alias| references.iter().any(|known| known == alias))
+}
+
+/// The aliases `node`'s document imports the record of a reference to a blob
+/// under ([`crate::forge::blob_ref`]).
+fn blob_reference_aliases(node: &roxmltree::Node) -> Vec<String> {
+    node.document()
+        .root_element()
+        .children()
+        .filter(|c| {
+            c.is_element()
+                && c.tag_name().name() == "import"
+                && c.tag_name().namespace() == Some(SCE_NAMESPACE)
+                && c.attribute("src")
+                    .is_some_and(crate::forge::blob_ref::is_reference_source)
         })
         .filter_map(|c| c.attribute("as").map(str::to_string))
         .collect()
@@ -23955,6 +24006,74 @@ fn legacy_bound(
     }
 }
 
+/// The most bytes the blobs of the references a place of the type `ty` holds may
+/// hold (docs/adr/0153, D7): `sce:max-size` with its name, written `name=N` in
+/// it or as `sce:limit` beside it. `None` for a type that names no reference
+/// itself; one a field of its record holds is that field's to bound. A place
+/// with no bound, or none a build can move, is refused, and so is one past the
+/// ceiling. Where the references are the elements of a list, the list's count is
+/// written in its type: `sce:limit` beside both would name two bounds.
+pub(crate) fn read_blob_bound<B>(
+    node: &roxmltree::Node,
+    doc_name: &str,
+    element: &str,
+    ty: &crate::forge::value_type::TypeOf<B>,
+) -> Result<Option<crate::forge::blob_ref::BlobBound>, Located<ForgeError>> {
+    let Some(alias) = blob_reference_named(node, ty) else {
+        return Ok(None);
+    };
+    let refused = |attr: &str, value: &str, rule: String| {
+        Err(located(
+            node,
+            doc_name,
+            ValidationError::BlobReference {
+                element: element.to_string(),
+                attr: attr.to_string(),
+                value: value.to_string(),
+                rule,
+            },
+        ))
+    };
+    let holds = "its type holds the reference";
+    for count in ["max-count", "capacity"] {
+        if let Some(written) = node.attribute((SCE_NAMESPACE, count)) {
+            return refused(
+                &format!("sce:{count}"),
+                written,
+                format!(
+                    "{holds} record:{alias} in a list, whose count is written in the type, `[N]`: \
+                     sce:max-size and sce:limit beside it are the bound of the blobs"
+                ),
+            );
+        }
+    }
+    let Some(written) = sce_attr(node, "max-size") else {
+        let spelled = node.attribute((SCE_NAMESPACE, "type")).unwrap_or_default();
+        return refused(
+            "sce:type",
+            spelled,
+            format!(
+                "{holds} record:{alias}, and the most bytes its blob may hold is not written: \
+                 sce:max-size=\"name=N\", which has no default"
+            ),
+        );
+    };
+    let (max, limit) = legacy_bound(node, doc_name, element, "sce:max-size", &written)?;
+    let Some(limit) = limit.filter(|name| crate::limits::is_name(name)) else {
+        return refused(
+            "sce:max-size",
+            &written,
+            "the bound of a blob has a name a build moves it by, `name=N` or sce:limit beside \
+             the number: the size a product allows a file is the product's setting"
+                .to_string(),
+        );
+    };
+    match crate::forge::blob_ref::BlobBound::resolved(limit, max) {
+        Ok(bound) => Ok(Some(bound)),
+        Err(rule) => refused("sce:max-size", &written, rule),
+    }
+}
+
 /// A positive whole number of 32 bits, as a legacy bound is written; the
 /// refusal names the attribute.
 fn legacy_number(
@@ -24094,6 +24213,11 @@ fn read_schema_value_type(
     };
     let legacy = match sce_attr(data, bound_attr) {
         None => None,
+        // The bound of the blobs the field's references name, and no bound of
+        // its type (docs/adr/0153, D7, [`read_blob_bound`]).
+        Some(_) if bound_attr == "max-size" && blob_reference_named(data, &written).is_some() => {
+            None
+        }
         Some(value) => {
             let attr = format!("sce:{bound_attr}");
             let (max, limit) = legacy_bound(data, doc_name, element, &attr, &value)?;
@@ -24800,8 +24924,14 @@ fn parse_schema_field(
             },
         ));
     }
-    let (sce_type, max_size, limit) =
+    let (sce_type, mut max_size, mut limit) =
         read_schema_value_type(data, doc_name, &format!("field '{id}'"), &type_str, place)?;
+    // docs/adr/0153, D7: the bound of the blobs the field's references name is
+    // the field's, whatever holds them in its type.
+    if let Some(blob) = read_blob_bound(data, doc_name, &format!("field '{id}'"), &sce_type)? {
+        max_size = Some(blob.max);
+        limit = Some(blob.limit);
+    }
     // docs/adr/0162, D1: a decimal is one value, present or one that may be
     // absent, whose quantity is read with its own rules
     // ([`read_decimal_quantity`]).

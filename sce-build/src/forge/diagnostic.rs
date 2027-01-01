@@ -1101,6 +1101,12 @@ pub enum DiagnosticCode {
     /// slot in place.
     #[serde(rename = "validation/map-order-comparison")]
     ValidationMapOrderComparison,
+    /// A place that holds a reference to a blob and breaks a rule of one
+    /// (docs/adr/0153, D3, D7 and D9): it states no bound or no name for it, or
+    /// more than a blob holds; its value is the deployment's; or its document
+    /// has no place for the bound, or no type for the value.
+    #[serde(rename = "validation/blob-reference")]
+    ValidationBlobReference,
     /// A statement that writes a value the deployment supplies
     /// (`<data sce:from="deployment">`, docs/adr/0109, D12), which the
     /// machine reads and never writes.
@@ -5299,6 +5305,7 @@ pub const ALL_DIAGNOSTIC_CODES: &[DiagnosticCode] = {
         ValidationMapKeyType,
         ValidationMapInWirePosition,
         ValidationMapOrderComparison,
+        ValidationBlobReference,
         ValidationDeploymentValueAssigned,
         ValidationInputAssigned,
         ValidationInputInitialized,
@@ -6524,6 +6531,9 @@ impl DiagnosticCode {
             // ── The order a map's type names (docs/adr/0207, D2) ──
             ValidationMapOrderComparison => Some("ADR 0207 D2"),
 
+            // ── A reference to a blob (docs/adr/0153, D3, D7 and D9) ──
+            ValidationBlobReference => Some("ADR 0153 D7"),
+
             // ── A value the deployment supplies (docs/adr/0109, D12) ──
             ValidationDeploymentValueAssigned => Some("ADR 0109 D12"),
 
@@ -7681,6 +7691,7 @@ impl DiagnosticCode {
             | ValidationMapKeyType
             | ValidationMapInWirePosition
             | ValidationMapOrderComparison
+            | ValidationBlobReference
             | ValidationDeploymentValueAssigned
             | ValidationInputAssigned
             | ValidationInputInitialized
@@ -8470,6 +8481,7 @@ impl DiagnosticCode {
             ValidationMapKeyType => "validation/map-key-type",
             ValidationMapInWirePosition => "validation/map-in-wire-position",
             ValidationMapOrderComparison => "validation/map-order-comparison",
+            ValidationBlobReference => "validation/blob-reference",
             ValidationDeploymentValueAssigned => "validation/deployment-value-assigned",
             ValidationInputAssigned => "validation/input-assigned",
             ValidationInputInitialized => "validation/input-initialized",
@@ -11966,6 +11978,22 @@ fn validation_fields(e: &ValidationError) -> DiagnosticPayload {
             rule: _,
         } => DiagnosticPayload {
             code: DiagnosticCode::ValidationMapOrderComparison,
+            stage: Stage::Validation,
+            expected: None,
+            actual: Some(value.clone()),
+            fix: None,
+            key_fragments: vec![element.clone(), attr.clone(), value.clone()],
+        },
+        // docs/adr/0153: the attribute as written is `actual`; the size a product
+        // allows, and where it keeps a reference, are its own, so neither
+        // `expected` nor `fix`.
+        ValidationError::BlobReference {
+            element,
+            attr,
+            value,
+            rule: _,
+        } => DiagnosticPayload {
+            code: DiagnosticCode::ValidationBlobReference,
             stage: Stage::Validation,
             expected: None,
             actual: Some(value.clone()),
@@ -16702,8 +16730,7 @@ fn generate_fields(e: &GenerateError) -> DiagnosticPayload {
         // serve the type are not a key fragment: a lane joining them leaves
         // the refusal the same.
         GenerateError::CodegenStandardHostTypeNotServed {
-            invoke_id,
-            invoke_type,
+            what,
             lane,
             served_by: _,
             at: _,
@@ -16713,11 +16740,20 @@ fn generate_fields(e: &GenerateError) -> DiagnosticPayload {
             expected: None,
             actual: None,
             fix: None,
-            key_fragments: vec![
-                invoke_id.clone(),
-                invoke_type.to_string(),
-                lane.wire_name().to_string(),
-            ],
+            key_fragments: {
+                let (named, library) = match what {
+                    crate::forge::error::NotServed::Operation {
+                        invoke_id,
+                        invoke_type,
+                    } => (invoke_id, invoke_type),
+                    crate::forge::error::NotServed::Record { alias, document } => (alias, document),
+                };
+                vec![
+                    named.clone(),
+                    library.to_string(),
+                    lane.wire_name().to_string(),
+                ]
+            },
         },
         // docs/adr/0109, D17: the repair is a number the build is given
         // (`--limit`), which no `Fix` of the document spells, so neither a fix
@@ -18278,7 +18314,7 @@ mod tests {
     pub(super) fn forge_golden_entries() -> Vec<(&'static str, ForgeError, &'static str)> {
         use crate::forge::error::{
             CallReach, CallbackPathReason, ExprError, GenerateError, ImportError, ManifestError,
-            WorkerSharedStateReason, XmlError,
+            NotServed, WorkerSharedStateReason, XmlError,
         };
         vec![
             (
@@ -19819,6 +19855,21 @@ mod tests {
                 }
                 .into(),
                 r#"{"v":1,"id":"fnv1a:0e0c8b6e2f6249ac","code":"validation/map-order-comparison","stage":"validation","spec":"ADR 0207 D2","message":"<data id=\"offered\">: sce:type 'set&lt;uint16, order:ProtocolBefore&gt;[16]' has a map or a set whose order is no comparison of its key: `ProtocolBefore`, the order of `set<uint16, order:ProtocolBefore>[16]`, is no comparison of its key `uint16`: it declares may-fail; a comparison is an algorithm the document imports that takes two keys of the key's type, answers bool, declares no may-fail and writes no slot in place (docs/adr/0207, D2)","actual":"set&lt;uint16, order:ProtocolBefore&gt;[16]"}"#,
+            ),
+            (
+                // A bound of a reference to a blob past the ceiling
+                // (docs/adr/0153, D7): the number as written is `actual`.
+                "forge/blob-reference",
+                ValidationError::BlobReference {
+                    element: "field 'photo'".into(),
+                    attr: "sce:max-size".into(),
+                    value: "1073741825".into(),
+                    rule: "a blob holds at most 1073741824 bytes (2^30), the most the blob \
+                           store is tested to keep"
+                        .into(),
+                }
+                .into(),
+                r#"{"v":1,"id":"fnv1a:903778d63d9dfad7","code":"validation/blob-reference","stage":"validation","spec":"ADR 0153 D7","message":"field 'photo': sce:max-size=\"1073741825\": a blob holds at most 1073741824 bytes (2^30), the most the blob store is tested to keep (docs/adr/0153)","actual":"1073741825"}"#,
             ),
             (
                 // An assignment to a field of a value the deployment supplies
@@ -22659,8 +22710,10 @@ mod tests {
             (
                 "codegen/standard-host-type-not-served",
                 GenerateError::CodegenStandardHostTypeNotServed {
-                    invoke_id: "op".into(),
-                    invoke_type: "x-probe-op",
+                    what: NotServed::Operation {
+                        invoke_id: "op".into(),
+                        invoke_type: "x-probe-op",
+                    },
                     lane: crate::forge::standard_host::HostLane::Generated(
                         crate::language::Language::Go,
                     ),
@@ -22676,6 +22729,24 @@ mod tests {
                 }
                 .into(),
                 r#"{"v":1,"id":"fnv1a:e4cf0e49db723672","code":"codegen/standard-host-type-not-served","stage":"generate","message":"<invoke id=\"op\"> runs the standard host type 'x-probe-op', which the go lane does not serve: it is served on rust, cpp"}"#,
+            ),
+            (
+                // A machine that holds a reference to a blob, for a lane that
+                // holds none (docs/adr/0153, D9).
+                "codegen/standard-host-record-not-served",
+                GenerateError::CodegenStandardHostTypeNotServed {
+                    what: NotServed::Record {
+                        alias: "Photo".into(),
+                        document: crate::forge::blob_ref::BLOB_REF_DOCUMENT,
+                    },
+                    lane: crate::forge::standard_host::HostLane::Generated(
+                        crate::language::Language::Cpp,
+                    ),
+                    served_by: crate::forge::blob_ref::BLOB_LANES,
+                    at: None,
+                }
+                .into(),
+                r#"{"v":1,"id":"fnv1a:5bf5ae0225a4aad9","code":"codegen/standard-host-type-not-served","stage":"generate","message":"<sce:import as=\"Photo\"> reaches the standard record 'sce:std/host/blob_ref.scxml', which the cpp lane does not serve: it is served on rust"}"#,
             ),
             (
                 // A payload's bound moved to 8192 and the signed object's
@@ -26742,6 +26813,7 @@ pub fn anchor_carriage(code: DiagnosticCode, pipeline: Pipeline) -> AnchorCarria
             | ValidationMapKeyType
             | ValidationMapInWirePosition
             | ValidationMapOrderComparison
+            | ValidationBlobReference
             | ValidationDeploymentValueAssigned
             | ValidationInputAssigned
             | ValidationInputInitialized

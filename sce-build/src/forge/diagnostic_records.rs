@@ -738,6 +738,7 @@ pub(crate) fn non_overlap_class(code: DiagnosticCode) -> NonOverlapClass {
         | ValidationMapKeyType
         | ValidationMapInWirePosition
         | ValidationMapOrderComparison
+        | ValidationBlobReference
         | ValidationDeploymentValueAssigned
         | ValidationInputAssigned
         | ValidationInputInitialized

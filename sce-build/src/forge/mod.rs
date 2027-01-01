@@ -18,6 +18,7 @@ pub mod algorithm_union;
 pub mod ast_export;
 pub mod audit_entry;
 pub mod bit_layout;
+pub mod blob_ref;
 pub mod body_reads;
 pub mod bound_expr;
 pub mod bound_spelling;

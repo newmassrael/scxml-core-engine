@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  sce:std/host/blob_ref.scxml - a reference to a blob (docs/adr/0153, D1;
+  docs/adr/0150, D2): what a machine holds of a file whose bytes never enter it.
+
+  `handle` is the grant the platform gave this holder, `blob:` and 32
+  lowercase hexadecimal digits, empty for a reference that names nothing. The
+  platform alone reads it. `size` and `sha256` (64 lowercase hexadecimal
+  digits) are written by the platform from its store. `media_type` and `name`,
+  the file name, empty for none, are the document's to write.
+
+  Every field and every variable whose type holds the record states the most
+  bytes its blob may hold, by name: `sce:max-size="photo_bytes=10485760"`, or
+  the number with `sce:limit` beside it. Neither has a default, and the most a
+  bound may be is 2^30 (docs/adr/0153, D7).
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0"
+       sce:kind="event-schema"
+       name="blob_ref"
+       sce:event-name="host.blob.ref">
+  <datamodel>
+    <data id="handle" sce:type="string[64]" sce:direction="in"/>
+    <data id="size" sce:type="uint64" sce:direction="in"/>
+    <data id="sha256" sce:type="string[64]" sce:direction="in"/>
+    <data id="media_type" sce:type="string[255]" sce:direction="in"/>
+    <data id="name" sce:type="string[255]" sce:direction="in"/>
+  </datamodel>
+</scxml>

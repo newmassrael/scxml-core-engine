@@ -5078,6 +5078,7 @@ fn parse_variable(
         open_range: None,
         host_handle: None,
         link: None,
+        blob: None,
         // Named by the analyzer, which a rendering has not been through.
         reader: None,
         req: Vec::new(),
@@ -5150,6 +5151,23 @@ fn parse_variable(
             None,
             line.number,
         )?);
+        tail = more;
+    }
+    // docs/adr/0153, D7: the bound of the blobs the variable's references name.
+    if let Some(after) = tail.strip_prefix("max-size ") {
+        let (written, more) = after.split_once(' ').unwrap_or((after, ""));
+        let named = crate::forge::value_type::Bound::named_in_attribute(written)
+            .and_then(Result::ok)
+            .and_then(|bound| {
+                Some(crate::forge::blob_ref::BlobBound {
+                    max: bound.max,
+                    limit: bound.limit?,
+                })
+            });
+        v.blob = Some(named.ok_or_else(|| ParseError {
+            line: line.number,
+            why: format!("`{written}` is not the named bound of a blob, `name=N`"),
+        })?);
         tail = more;
     }
     if let Some(after) = tail.strip_prefix("direction ") {

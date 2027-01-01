@@ -2041,6 +2041,16 @@ pub fn emit_model_artifacts(
         forge::standard_host::HostLane::Generated(language),
     )
     .map_err(|refused| locate_codegen_error(refused, source_name, model))?;
+    // docs/adr/0153, D9: a lane whose platform holds no blobs refuses a machine
+    // whose types reach a reference to one, by the record, as it refuses an
+    // operation by its type.
+    forge::blob_ref::refuse_unserved(
+        &model.forge_imports,
+        &model.imported_type_scope,
+        source_name,
+        forge::standard_host::HostLane::Generated(language),
+    )
+    .map_err(|refused| locate_codegen_error(refused, source_name, model))?;
     // docs/adr/0109, D17: the records of a signing or a sealing the machine
     // runs hold their bounds as this build resolved them, and a build that
     // moved one bound of a relation and not the other is refused here, where
@@ -5318,6 +5328,29 @@ pub fn compile_forge_from_parsed(
             label.diagnostic_label,
         )
     })?;
+
+    // docs/adr/0153, D9: a document a type of which reaches a reference to a blob
+    // is written for no lane whose platform holds none, whatever imports it.
+    let lane = forge::standard_host::HostLane::Generated(language);
+    if !forge::blob_ref::BLOB_LANES.contains(&lane) {
+        let scope = forge::import_source::type_scope(&parsed.imports, base_dir);
+        if let Err(refused) =
+            forge::blob_ref::refuse_unserved(&parsed.imports, &scope, label.diagnostic_label, lane)
+        {
+            let at = match &refused {
+                forge::error::GenerateError::CodegenStandardHostTypeNotServed { at, .. } => {
+                    at.as_ref().and_then(|at| at.line)
+                }
+                _ => None,
+            };
+            return Err(Located::new(
+                refused.into(),
+                label.diagnostic_label,
+                at,
+                None,
+            ));
+        }
+    }
 
     // A view is read into its plan, with every view it imports, before the
     // import graph is walked: a cycle of views is refused as one

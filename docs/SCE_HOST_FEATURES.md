@@ -1972,3 +1972,35 @@ hold. The hash is `sce_rust_crypto::password`, Argon2id of RustCrypto's
 later verifies through it by `a_machine_hashes_a_password_and_later_verifies_an_attempt_against_it`
 (`backends/rust/scenarios/tests/host_features.rs`, the fixture
 `static_host_password`).
+
+## 18. References to blobs
+
+A machine holds a file by a reference to it, the record
+`sce:std/host/blob_ref.scxml`, and never its bytes (docs/adr/0153; docs/adr/0150,
+D2). The record has five fields: `handle` (`blob:` and 32 hexadecimal digits, empty
+for a reference that names nothing), `size`, `sha256`, `media_type` and `name`. A
+document imports it as any event schema:
+
+```xml
+<sce:import kind="event-schema" src="sce:std/host/blob_ref.scxml" as="Photo"/>
+<data id="photo" sce:type="record:Photo" sce:max-size="photo_bytes=10485760"/>
+```
+
+- **The bound.** A field of an event schema and a variable of a `sce-static`
+  statechart whose type names the record, itself or inside an `optional<...>`, a
+  list or a map, states the most bytes the blob may hold: `sce:max-size="name=N"`,
+  or the number with `sce:limit="name"` beside it. Neither the number nor the name
+  has a default. `--limit name=N` moves it, and 1073741824 (2^30) is the most it may
+  be, as written or as moved. The count of a list or a map of references is written
+  in its type, `list<record:Photo>[photos=12]`; the attribute is the blobs'.
+- **Where a reference stands.** In those two places only. Another kind of document
+  has no place for the bound, so it imports a record with a field of the reference
+  in place of the reference itself. A statechart under another data model has no
+  type a reference is found by, and a value of `sce:from="deployment"` was granted
+  by no store.
+- **Refused** as `validation/blob-reference`: a place with no bound, no name or a
+  number past the ceiling, a list's count written as `sce:max-count` or
+  `sce:capacity` beside it, and a reference anywhere else.
+- **Served on Rust** (D9). `generate`, `check` and `lower` for any other lane
+  refuse a document whose types reach the record, at any depth, as
+  `codegen/standard-host-type-not-served` on the `<sce:import>`.

@@ -29,7 +29,9 @@
 
 use std::path::Path;
 
-use crate::forge::error::{ForgeError, GenerateError, Located, SourceLocation, ValidationError};
+use crate::forge::error::{
+    ForgeError, GenerateError, Located, NotServed, SourceLocation, ValidationError,
+};
 use crate::forge::model::{ForgeKind, SceType};
 use crate::host_processor_analyzer::HOST_INVOKE_DEADLINE_PARAM;
 use crate::language::Language;
@@ -747,8 +749,10 @@ pub fn refuse_unserved_in(
     for info in host_invokes(model) {
         if let Some(standard) = unserved(&info.invoke_type, lane, table) {
             return Err(GenerateError::CodegenStandardHostTypeNotServed {
-                invoke_id: info.base.invoke_id.clone(),
-                invoke_type: standard.invoke_type,
+                what: NotServed::Operation {
+                    invoke_id: info.base.invoke_id.clone(),
+                    invoke_type: standard.invoke_type,
+                },
                 lane,
                 served_by: standard.served_by,
                 at: info.base.source_location.clone(),
@@ -1127,8 +1131,7 @@ mod tests {
              does not serve: it is served on rust, cpp"
         );
         let GenerateError::CodegenStandardHostTypeNotServed {
-            invoke_id,
-            invoke_type,
+            what,
             lane,
             served_by,
             at,
@@ -1136,8 +1139,13 @@ mod tests {
         else {
             panic!("the machine was refused as another error");
         };
-        assert_eq!(invoke_id, "op");
-        assert_eq!(invoke_type, "x-probe-op");
+        assert_eq!(
+            what,
+            NotServed::Operation {
+                invoke_id: "op".into(),
+                invoke_type: "x-probe-op",
+            }
+        );
         assert_eq!(lane, HostLane::Generated(Language::Go));
         assert_eq!(served_by, &RUST_AND_CPP[..]);
         assert_eq!(

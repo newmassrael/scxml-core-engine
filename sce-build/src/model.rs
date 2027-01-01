@@ -2230,6 +2230,12 @@ pub struct Variable {
     /// instance of that link is stored in it. `None` for every other variable.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub link: Option<String>,
+    /// The most bytes the blobs of the references the variable's own type names
+    /// may hold (docs/adr/0153, D7), `sce:max-size` with its name; one a field
+    /// of a record it holds names is bounded by that field. `None` for every
+    /// other variable. Not part of the IR, as the limit of any bound is not.
+    #[serde(skip)]
+    pub blob: Option<crate::forge::blob_ref::BlobBound>,
     /// §scxml-5.3: each backend's name for this variable's typed reader.
     /// Set only on the entries of [`SCXMLModel::readable_variables`], by
     /// [`crate::reader_names::assign`]; templates spell the reader from

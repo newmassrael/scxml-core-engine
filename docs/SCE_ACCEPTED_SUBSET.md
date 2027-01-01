@@ -9887,7 +9887,9 @@ leave the other behind: a list may not be smaller than what the algorithm that
 returns it may return, and the two are written in two documents. `sce:limit="name"`
 beside a list's or a string's `sce:capacity`, an algorithm buffer's `capacity`, an
 algorithm's `returns-max-size` or a schema field's `sce:max-size` (the text a record of
-the schema holds, and an event of it carries into one) names the bound, and so does a
+the schema holds, and an event of it carries into one; and the most bytes the blobs of
+the references it holds may have, of a field or a variable alike, docs/adr/0153, D7:
+`docs/SCE_HOST_FEATURES.md` section 18) names the bound, and so does a
 codec's bound attribute that writes the name in its own value, `name=N` as a type's
 bracket writes it (a field's `sce:max-size="frame=1024"`, a `<sce:repeat>`'s
 `max-count`, a `<sce:tlv-chain>`'s `max-depth` and each bound of a content-line
@@ -16150,6 +16152,7 @@ Codes that the author can avoid by writing a better SCXML /
 | `validation/union-tag-collision` | Validation |
 | `validation/map-key-type` | Validation |
 | `validation/map-order-comparison` | Validation |
+| `validation/blob-reference` | Validation |
 | `validation/map-in-wire-position` | Validation |
 | `validation/deployment-value-assigned` | Validation |
 | `validation/input-assigned` | Validation |
@@ -16797,7 +16800,7 @@ or SCE-internal issues.
 | `codegen/generic-kind-backend-emit-missing` | Generate | Shell-only at PR-0; producer lands with the matrix walker. Generic-class kind expected to emit on a backend per the parity matrix but the per-kind template is absent (SCE bug, SCE Protocol-Synthesis RFC §5.J.5) |
 | `codegen/feature-selection-required` | Generate | A statechart carrying feature conditions generated with no `--features` for a backend that writes one variant at a time, or as a member of a document set (`orchestrate`, `check` over a set), which writes one variant on every backend (ADR 0057 §6) |
 | `codegen/feature-lifting-mismatch` | Generate | A machine generated for every build of a product line that is not, for some build, what that build's variant generates alone, or a difference between variants no selector can stand before: a defect of the generator's merge (ADR 0057 §9) |
-| `codegen/standard-host-type-not-served` | Generate | A machine that runs an `<invoke>` of a standard host type generated for a lane, or lowered for the Interpreter (`sce-codegen lower`), whose reference host does not serve it: the table of standard types names the lanes that serve each type (`docs/SCE_HOST_FEATURES.md` section 7, ADR 0107 D8) |
+| `codegen/standard-host-type-not-served` | Generate | A machine that runs an `<invoke>` of a standard host type generated for a lane, or lowered for the Interpreter (`sce-codegen lower`), whose reference host does not serve it: the table of standard types names the lanes that serve each type (`docs/SCE_HOST_FEATURES.md` section 7, ADR 0107 D8); and a document whose types reach the record of a reference to a blob generated for any lane but Rust (ADR 0153 D9) |
 | `codegen/standard-host-bound-relation` | Generate | A machine that runs a standard signing or sealing operation built with bounds (`--limit`) that break a relation of the table of standard types: the bound of a signed object at least 256 bytes above its payload's, of a sealed one at least 128 above its plaintext's (`docs/SCE_HOST_FEATURES.md` section 10, ADR 0109 D17) |
 | `codegen/inline-decode-codec-not-in-set` | Generate | A build that names, for its body reads to be inlined (`generate --with-imports --inline-decode-for`), to be kept printed off its hot path (`--printed`, ADR 0180 D1), or for the last entry of a chain of it to be read in place (`--inline-chain`, ADR 0225 D7), a codec that is no codec of the set being generated: the name is a build's argument, checked against the set before any document of it is generated, so a name misspelt cannot leave a hot read out of line or a codec a table; the message names the list the name was given in (ADR 0139) |
 | `codegen/inline-decode-codec-ambiguous` | Generate | A build that names, for its body reads to be inlined (`generate --with-imports --inline-decode-for`), to be kept printed off its hot path (`--printed`, ADR 0180 D1), or for the last entry of a chain of it to be read in place (`--inline-chain`, ADR 0225 D7), a codec by a name that names two codecs of the set being generated: the stem of one codec's document and an alias an import gives another, or one alias two imports give two codecs. The name is checked against the set before any document of it is generated, so the hot path the build measured is not read as another codec's; the build names the codec by its document's stem (ADR 0140) |

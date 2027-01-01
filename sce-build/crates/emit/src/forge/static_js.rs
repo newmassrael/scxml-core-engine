@@ -2534,6 +2534,14 @@ fn lower_parsed(
         crate::forge::standard_host::HostLane::Interpreter,
     )
     .map_err(|refused| crate::locate_codegen_error(refused, label, model))?;
+    // docs/adr/0153, D9: nor does the Interpreter hold a reference to a blob.
+    crate::forge::blob_ref::refuse_unserved(
+        &model.forge_imports,
+        &model.imported_type_scope,
+        label,
+        crate::forge::standard_host::HostLane::Interpreter,
+    )
+    .map_err(|refused| crate::locate_codegen_error(refused, label, model))?;
     // docs/adr/0109, D17: a build whose record bounds break a relation of the
     // table is refused whatever its lane, the Interpreter's among them.
     crate::forge::standard_host::refuse_broken_bound_relations(model)

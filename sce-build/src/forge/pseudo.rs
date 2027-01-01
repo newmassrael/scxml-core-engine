@@ -127,8 +127,8 @@
 //!     host-handle <kind> capacity <n> [scope <k>] released <e>
 //!                 [delivery-ended <e>]
 //!     context <id> [cpp-type <t>] [cpp-include <i>] [kt-type <t>]
-//!     data <id>[: <type>] [sce-type <t>] [capacity <n>] [direction <d>]
-//!          [src <s>] [= <expr>] [content <c>]
+//!     data <id>[: <type>] [sce-type <t>] [capacity <n>]
+//!          [max-size <name>=<n>] [direction <d>] [src <s>] [= <expr>] [content <c>]
 //!       (<t> is the type grammar's spelling without its outermost bound;
 //!        its one space is the `, ` inside `map<K, T>`, so it ends at the
 //!        first space outside its angle brackets)
@@ -4410,6 +4410,14 @@ fn render_variable_body(v: &crate::model::Variable, out: &mut Out<'_>) {
     }
     if let Some(n) = v.capacity() {
         let _ = write!(line, " capacity {n}");
+    }
+    // docs/adr/0153, D7: the bound of the blobs its references name.
+    if let Some(blob) = &v.blob {
+        let _ = write!(
+            line,
+            " max-size {}",
+            bound_words(blob.max, Some(&blob.limit))
+        );
     }
     if let Some(d) = v.direction {
         let _ = write!(line, " direction {}", d.as_attr());

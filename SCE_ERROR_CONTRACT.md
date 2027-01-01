@@ -1157,6 +1157,7 @@ references against a real document and drift silently.
 | `type-param/unknown-parameter` | `validation` | no | ADR 0166 D1 |
 | `validation/attribute-rule-violated` | `validation` | no |  |
 | `validation/audit-entry-schema` | `validation` | no | ADR 0109 D14 |
+| `validation/blob-reference` | `validation` | no | ADR 0153 D7 |
 | `validation/bound-attribute-superseded` | `validation` | `move_bound_into_type` | ADR 0086 §1.3 |
 | `validation/bytes-comparison-not-equality` | `validation` | no |  |
 | `validation/bytes-max-size-violation` | `validation` | no |  |

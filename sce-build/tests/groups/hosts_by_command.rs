@@ -11,6 +11,8 @@ mod common;
 mod a_bare_metal_build_of_the_shared_list_is_refused;
 #[path = "../a_bare_metal_build_with_no_proven_queue_depth_is_refused.rs"]
 mod a_bare_metal_build_with_no_proven_queue_depth_is_refused;
+#[path = "../a_blob_field_is_bounded_by_name_up_to_its_ceiling.rs"]
+mod a_blob_field_is_bounded_by_name_up_to_its_ceiling;
 #[path = "../a_call_is_made_for_the_entry_its_session_took_last.rs"]
 mod a_call_is_made_for_the_entry_its_session_took_last;
 #[path = "../a_change_of_the_shared_list_is_one_event_of_a_known_size.rs"]

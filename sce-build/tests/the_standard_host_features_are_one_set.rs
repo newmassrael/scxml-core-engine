@@ -101,6 +101,10 @@ fn kv_get(capacity: &str, request: &str, result: &str, param: &str) -> String {
 /// they are read here beside the table's.
 const HANDLE_RECORDS: [&str; 2] = ["handle_end", "handle_end_how"];
 
+/// The documents of `stdlib/host` a document imports by itself and no operation
+/// of the table names: the reference to a blob (docs/adr/0153, D1).
+const RECORDS_OF_NO_TYPE: [&str; 1] = ["blob_ref"];
+
 const REQUEST: &str = "sce:std/host/kv_get_request.scxml";
 const RESULT: &str = "sce:std/host/kv_get_result.scxml";
 
@@ -176,12 +180,17 @@ fn the_table_and_the_library_name_each_other() {
     let read: BTreeSet<String> = named
         .union(&enums)
         .cloned()
-        .chain(HANDLE_RECORDS.iter().map(|name| name.to_string()))
+        .chain(
+            HANDLE_RECORDS
+                .iter()
+                .chain(&RECORDS_OF_NO_TYPE)
+                .map(|name| name.to_string()),
+        )
         .collect();
     assert_eq!(
         read, held,
-        "a document of the library no type names, no record imports and no host handle reads, \
-         or a type naming a record the library lacks"
+        "a document of the library no type names, no record imports, no host handle reads and \
+         the list of records of no type lacks, or a type naming a record the library lacks"
     );
     let embedded: BTreeSet<String> = sce_build::forge::stdlib::documents()
         .map(|(name, _)| name)

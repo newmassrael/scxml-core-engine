@@ -131,6 +131,7 @@ step = 3
 modules = [
     "forge::ast_export",
     "forge::bit_layout",
+    "forge::blob_ref",
     "forge::budget",
     "forge::chain_site",
     "forge::codec_format",

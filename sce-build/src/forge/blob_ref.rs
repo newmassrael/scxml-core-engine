@@ -1,0 +1,410 @@
+// SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial
+// SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael
+//
+//! The reference to a blob a document holds (docs/adr/0153, D1, D3, D7 and D9):
+//! a record of the standard document [`BLOB_REF_DOCUMENT`], which the build
+//! knows by the document it is, as it knows the record a lift keeps its refusal
+//! in ([`crate::forge::lift`]).
+//!
+//! - **Where a reference may stand.** In a field of an event schema and in a
+//!   variable of a `sce-static` statechart, at any depth of its type
+//!   ([`may_import`]), each of which states the most bytes the blob may hold
+//!   ([`BlobBound`], read by `crate::forge::parser::read_blob_bound`). Every
+//!   other kind of document has no place to state the bound in, so an import of
+//!   the record by one is refused.
+//! - **What no machine holds.** A statechart under another data model has no type
+//!   to find a reference by, so the build could not list the references its state
+//!   reaches (D4); and no holder granted a reference the deployment supplies
+//!   (D3). Both are refused where the document is read ([`check_statechart`]).
+//! - **The lanes that hold one** ([`BLOB_LANES`]): a document whose types reach a
+//!   reference is refused for any other ([`refuse_unserved`]).
+
+use std::path::Path;
+
+use crate::forge::error::{
+    ForgeError, GenerateError, Located, NotServed, SourceLocation, ValidationError,
+};
+use crate::forge::model::{ForgeImport, ForgeKind};
+use crate::forge::standard_host::{HostLane, BLOB_MAX_BYTES};
+use crate::forge::value_type::{GroupBody, ScopedCase, ScopedGroup, TypeScope, ValueType};
+use crate::language::Language;
+use crate::model::{Datamodel, SCXMLModel, DEPLOYMENT_SOURCE};
+
+/// The document a reference to a blob is a record of, by the identity every
+/// reader of a document names it with ([`crate::forge::stdlib::identity`]).
+pub const BLOB_REF_DOCUMENT: &str = "sce:std/host/blob_ref.scxml";
+
+/// The lanes whose platform holds blobs (docs/adr/0153, D9).
+pub const BLOB_LANES: &[HostLane] = &[HostLane::Generated(Language::Rust)];
+
+/// The most bytes the blob a place's references name may hold (docs/adr/0153,
+/// D7), as the build resolved it, and the name a build moves it by.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BlobBound {
+    pub max: u32,
+    pub limit: String,
+}
+
+impl BlobBound {
+    /// The bound named `limit` whose document writes `written`, at the number this
+    /// build gives the name; `Err` with the rule it breaks where that is no number
+    /// of bytes a blob may hold.
+    pub fn resolved(limit: String, written: u32) -> Result<Self, String> {
+        let max = crate::limits::resolve(&limit, written);
+        if max <= BLOB_MAX_BYTES {
+            return Ok(Self { max, limit });
+        }
+        let given = if max == written {
+            String::new()
+        } else {
+            format!(", and this build gives '{limit}' the number {max}")
+        };
+        Err(format!(
+            "a blob holds at most {BLOB_MAX_BYTES} bytes (2^30), the most the blob store is \
+             tested to keep{given}"
+        ))
+    }
+}
+
+/// Whether `src`, as an import writes it, names the standard document of a
+/// reference. A file of the same text is a record of its own.
+pub fn is_reference_source(src: &str) -> bool {
+    crate::forge::stdlib::names_standard(Path::new(src))
+        && crate::forge::stdlib::identity(Path::new(src)) == BLOB_REF_DOCUMENT
+}
+
+/// Whether a document whose root writes `kind` as its `sce:kind` (none for a
+/// statechart) may import the record of a reference: one with a place that states
+/// its bound.
+pub fn may_import(kind: Option<&str>) -> bool {
+    match kind.and_then(ForgeKind::from_attr) {
+        None => kind.is_none(),
+        Some(kind) => kind == ForgeKind::EventSchema || kind.reads_as_statechart(),
+    }
+}
+
+/// Whether a value of `ty`, its aliases read in `scope`, may hold a reference at
+/// any depth.
+pub fn reaches(scope: &TypeScope, ty: &ValueType) -> bool {
+    Reach::default().ty(scope, ty)
+}
+
+/// The walk of [`reaches`]: the documents on the way down, which hold nothing
+/// more where they are met again.
+#[derive(Default)]
+struct Reach {
+    seen: Vec<String>,
+}
+
+impl Reach {
+    fn ty(&mut self, scope: &TypeScope, ty: &ValueType) -> bool {
+        match ty {
+            ValueType::Scalar(_)
+            | ValueType::Text { .. }
+            | ValueType::Regexp { .. }
+            | ValueType::Bytes { .. }
+            | ValueType::Decimal(_)
+            | ValueType::JsonObject(_)
+            // docs/adr/0166, D5: a parameter is its argument once the instance
+            // is made, and every lowering reads the instance.
+            | ValueType::Param { .. } => false,
+            ValueType::Optional { elem } | ValueType::List { elem, .. } => self.ty(scope, elem),
+            ValueType::Set { key, .. } => self.ty(scope, key),
+            ValueType::Map { key, value, .. } => self.ty(scope, key) || self.ty(scope, value),
+            ValueType::Record { alias } => self.record(scope, alias),
+            ValueType::Union { alias } => scope
+                .unions
+                .get(alias)
+                .is_some_and(|union| self.cases(&union.scope, &union.cases)),
+            ValueType::Inductive { alias, .. } => scope
+                .members
+                .get(alias)
+                .is_some_and(|member| self.group(&member.group)),
+        }
+    }
+
+    fn record(&mut self, scope: &TypeScope, alias: &str) -> bool {
+        let Some(record) = scope.records.get(alias) else {
+            return false;
+        };
+        if record.identity == BLOB_REF_DOCUMENT {
+            return true;
+        }
+        self.enter(&record.identity, |walk| {
+            record
+                .fields
+                .iter()
+                .any(|(_, field)| walk.ty(&record.scope, field))
+        })
+    }
+
+    fn cases(&mut self, scope: &TypeScope, cases: &[ScopedCase]) -> bool {
+        cases
+            .iter()
+            .filter_map(|case| case.record.as_deref())
+            .any(|record| self.record(scope, record))
+    }
+
+    /// A value of one member of an inductive document may hold any other member
+    /// it reaches, so the document is asked whole.
+    fn group(&mut self, group: &ScopedGroup) -> bool {
+        self.enter(&group.identity, |walk| {
+            group.members.iter().any(|member| match &member.body {
+                GroupBody::Record { fields } => {
+                    fields.iter().any(|(_, field)| walk.ty(&group.scope, field))
+                }
+                GroupBody::Union { cases, .. } => walk.cases(&group.scope, cases),
+            })
+        })
+    }
+
+    fn enter(&mut self, identity: &str, walk: impl FnOnce(&mut Self) -> bool) -> bool {
+        if self.seen.iter().any(|seen| seen == identity) {
+            return false;
+        }
+        self.seen.push(identity.to_string());
+        let found = walk(self);
+        self.seen.pop();
+        found
+    }
+}
+
+/// The type the import `import` gives a name to, as a type of the document writes
+/// it; `None` for an import that names no type a value is of.
+fn imported_type(import: &ForgeImport, scope: &TypeScope) -> Option<ValueType> {
+    let alias = import.alias.clone();
+    match import.kind {
+        ForgeKind::EventSchema => Some(ValueType::Record { alias }),
+        ForgeKind::Union => Some(ValueType::Union { alias }),
+        ForgeKind::Inductive => {
+            let member = scope.members.get(&alias)?;
+            Some(ValueType::Inductive {
+                sort: member.sort,
+                alias,
+                nodes: Box::new(crate::forge::value_type::Bound::of(1)),
+                depth: None,
+            })
+        }
+        _ => None,
+    }
+}
+
+/// The first of `imports`, whose types are resolved as `scope`, whose values may
+/// hold a reference.
+fn reaching_import<'a>(imports: &'a [ForgeImport], scope: &TypeScope) -> Option<&'a ForgeImport> {
+    imports
+        .iter()
+        .find(|import| imported_type(import, scope).is_some_and(|ty| reaches(scope, &ty)))
+}
+
+/// Hold the statechart `model`, its imports read, to what docs/adr/0153 says of a
+/// reference in one: under any data model but `sce-static` no value has a type a
+/// reference is found by (D9), so an import that reaches one is refused, and no
+/// value the deployment supplies reaches one (D3).
+pub fn check_statechart(model: &SCXMLModel, diag_label: &str) -> Result<(), Located<ForgeError>> {
+    if model.datamodel != Datamodel::SceStatic {
+        let Some(import) = reaching_import(&model.forge_imports, &model.imported_type_scope) else {
+            return Ok(());
+        };
+        return Err(Located::new(
+            ValidationError::BlobReference {
+                element: format!("<sce:import kind=\"{}\">", import.kind),
+                attr: "src".into(),
+                value: import.src.clone(),
+                rule: format!(
+                    "the document reaches record {BLOB_REF_DOCUMENT}, and under \
+                     datamodel=\"{}\" no value has a type, so the build cannot list the \
+                     references a state holds, which is what keeps their blobs: a machine \
+                     that holds one is datamodel=\"sce-static\"",
+                    model.datamodel.as_str()
+                ),
+            }
+            .into(),
+            diag_label,
+            import.line,
+            None,
+        ));
+    }
+    let variables = model.variables.iter().chain(
+        model
+            .states
+            .values()
+            .flat_map(|state| state.datamodel.iter()),
+    );
+    for variable in variables.filter(|variable| variable.from_deployment) {
+        let Some(place) = crate::forge::value_path::variable_place(variable) else {
+            continue;
+        };
+        if !reaches(&model.imported_type_scope, &place.ty) {
+            continue;
+        }
+        let at = variable.source_location.as_ref();
+        return Err(Located::new(
+            ValidationError::BlobReference {
+                element: format!("<data id=\"{}\">", variable.id),
+                attr: "sce:from".into(),
+                value: DEPLOYMENT_SOURCE.into(),
+                rule: format!(
+                    "its type {} reaches a reference, and no store granted the deployment one: \
+                     a machine holds a reference a client, a host operation or another session \
+                     handed it",
+                    place.ty
+                ),
+            }
+            .into(),
+            diag_label,
+            at.and_then(|at| at.line),
+            at.and_then(|at| at.col),
+        ));
+    }
+    Ok(())
+}
+
+/// Refuse a document for `lane` when a type it imports, resolved as `scope`,
+/// reaches a reference and the lane is none of [`BLOB_LANES`], at the first
+/// `<sce:import>` of `file` that reaches one (docs/adr/0153, D9). Asked where a
+/// unit is written for a lane, as [`crate::forge::standard_host::refuse_unserved`]
+/// is, since the parse does not know the lane.
+pub fn refuse_unserved(
+    imports: &[ForgeImport],
+    scope: &TypeScope,
+    file: &str,
+    lane: HostLane,
+) -> Result<(), GenerateError> {
+    if BLOB_LANES.contains(&lane) {
+        return Ok(());
+    }
+    let Some(import) = reaching_import(imports, scope) else {
+        return Ok(());
+    };
+    Err(GenerateError::CodegenStandardHostTypeNotServed {
+        what: NotServed::Record {
+            alias: import.alias.clone(),
+            document: BLOB_REF_DOCUMENT,
+        },
+        lane,
+        served_by: BLOB_LANES,
+        at: Some(SourceLocation {
+            file: file.to_string(),
+            line: import.line,
+            col: None,
+        }),
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::forge::value_type::{ScopedRecord, WrittenType};
+
+    fn ty(text: &str) -> ValueType {
+        WrittenType::read(text)
+            .expect("a type")
+            .bounded()
+            .expect("every bound stated")
+    }
+
+    fn record(identity: &str, fields: &[(&str, &str)], scope: TypeScope) -> ScopedRecord {
+        ScopedRecord {
+            identity: identity.into(),
+            name: "probe".into(),
+            fields: fields
+                .iter()
+                .map(|(id, text)| ((*id).to_string(), ty(text)))
+                .collect(),
+            scope,
+            ..ScopedRecord::default()
+        }
+    }
+
+    /// A scope that imports the reference as `File`, and as `Album` a record
+    /// that holds a list of them under the name `Photo` its own document gives.
+    fn scope() -> TypeScope {
+        let mut inner = TypeScope::default();
+        inner.records.insert(
+            "Photo".into(),
+            record(BLOB_REF_DOCUMENT, &[], TypeScope::default()),
+        );
+        let mut scope = TypeScope::default();
+        scope.records.insert(
+            "File".into(),
+            record(BLOB_REF_DOCUMENT, &[], TypeScope::default()),
+        );
+        scope.records.insert(
+            "Album".into(),
+            record(
+                "/here/album.scxml",
+                &[("title", "string[8]"), ("photos", "list<record:Photo>[3]")],
+                inner,
+            ),
+        );
+        scope.records.insert(
+            "Plain".into(),
+            record(
+                "/here/plain.scxml",
+                &[("size", "uint64")],
+                TypeScope::default(),
+            ),
+        );
+        scope
+    }
+
+    /// A reference is found by the document it is a record of, through every
+    /// type that may hold one. Red where the walk reads an alias's name, or
+    /// stops at a list, an optional value or a map.
+    #[test]
+    fn a_type_reaches_a_reference_at_any_depth() {
+        let scope = scope();
+        for text in [
+            "record:File",
+            "optional<record:File>",
+            "list<record:File>[2]",
+            "map<uint32, record:File>[2]",
+            "map<uint32, record:Album>[2]",
+            "list<record:Album>[2]",
+        ] {
+            assert!(reaches(&scope, &ty(text)), "{text} holds a reference");
+        }
+        for text in [
+            "record:Plain",
+            "list<record:Plain>[2]",
+            "string[64]",
+            "map<uint32, bool>[2]",
+        ] {
+            assert!(!reaches(&scope, &ty(text)), "{text} holds none");
+        }
+    }
+
+    /// The largest bound is the ceiling, for the number written and for the
+    /// one a build gives its name.
+    #[test]
+    fn a_bound_is_held_to_the_ceiling() {
+        let bound = BlobBound::resolved("photo".into(), BLOB_MAX_BYTES).expect("the ceiling");
+        assert_eq!(bound.max, BLOB_MAX_BYTES);
+        let refused = BlobBound::resolved("photo".into(), BLOB_MAX_BYTES + 1).expect_err("above");
+        assert!(!refused.contains("this build gives"), "{refused}");
+        let limits = crate::limits::Limits::none()
+            .with("photo", BLOB_MAX_BYTES + 1)
+            .expect("a limit");
+        let _scope = crate::limits::scope(&limits);
+        let refused = BlobBound::resolved("photo".into(), 10).expect_err("moved above");
+        assert!(
+            refused.contains("gives 'photo' the number 1073741825"),
+            "{refused}"
+        );
+    }
+
+    /// Only the standard document is a reference, however its import spells the
+    /// path, and only a document with a place for the bound imports it.
+    #[test]
+    fn a_reference_is_its_document() {
+        assert!(is_reference_source("sce:std/host/blob_ref.scxml"));
+        assert!(is_reference_source("sce:std/auth/../host/./blob_ref.scxml"));
+        assert!(!is_reference_source("blob_ref.scxml"));
+        assert!(!is_reference_source("sce:std/host/handle_end.scxml"));
+        assert!(may_import(None) && may_import(Some("event-schema")));
+        assert!(may_import(Some("statechart")));
+        assert!(!may_import(Some("union")) && !may_import(Some("algorithm")));
+        assert!(!may_import(Some("no-kind")));
+    }
+}

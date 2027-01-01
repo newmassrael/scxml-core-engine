@@ -4797,6 +4797,11 @@ impl SCXMLParser {
             // imports a schema marking a field is refused here, by every route
             // that parses it (docs/adr/0109, Open question 9).
             crate::forge::sensitivity::refuse_untyped(&model, diag_label)?;
+            // A reference to a blob is found by its type too, and is held by what
+            // a store granted it to: refused under a data model that types no
+            // value, and in a value the deployment supplies (docs/adr/0153, D3
+            // and D9).
+            crate::forge::blob_ref::check_statechart(&model, diag_label)?;
             // A host-run `<invoke>`'s typed interface names imported
             // schemas by alias, so it is judged against the alias map just
             // resolved — and its completion is bound to its result schema
@@ -5288,6 +5293,12 @@ impl SCXMLParser {
                 })
                 .transpose()?,
         };
+        // docs/adr/0153, D7: the bound of the blobs its references name.
+        let blob = value_type
+            .as_ref()
+            .map(|ty| crate::forge::parser::read_blob_bound(data, source_name, &element, ty))
+            .transpose()?
+            .flatten();
         // A `union:<alias>` variable is built the same way: one `<sce:set>` for
         // the tag and one for each field of its case (docs/adr/0092, section
         // 6.1 item 5), judged where the union's document is read.
@@ -5426,6 +5437,7 @@ impl SCXMLParser {
             open_range,
             host_handle: host_handle.map(|(_, kind)| kind.to_string()),
             link: link.map(|(_, alias)| alias.to_string()),
+            blob,
             // The analyzer names readers, once it knows which variables
             // have one (`reader_names::assign`).
             reader: None,
