@@ -320,8 +320,11 @@ fn an_answer_given_as_a_record_held_whole_is_served() {
         <content expr="answer"/>
       </send>"##;
     let without = "      <sce:set name=\"location\" expr=\"null\"/>\n";
+    // The answer costs each cell of its body at the body's bound (docs/adr/0169, R4),
+    // past the default budget of a macrostep, so the machine declares its own.
     let held = format!(
-        r#"<datamodel>
+        r#"<sce:budget ticks="268435456"/>
+  <datamodel>
     <data id="answer" sce:type="record:HttpAnswer">
       <sce:set name="status" expr="204"/>
       <sce:set name="entity_tag" expr="null"/>
