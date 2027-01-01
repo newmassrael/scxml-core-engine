@@ -84,6 +84,7 @@ pub(crate) mod decimal_lowering;
 pub(crate) mod go_tree;
 pub(crate) mod json_object;
 pub(crate) mod kotlin_tree;
+pub mod program_tree;
 pub(crate) mod reading;
 pub(crate) mod rust_tree;
 pub(crate) mod swift;
@@ -131,6 +132,11 @@ pub enum ExprTarget {
     /// runtime library's (`$SceStatic.<type>.<helper>`), which computes exactly
     /// and hands back a Number only when it is a safe integer.
     Js,
+    /// The behaviour program of a suite image (docs/adr/0242, D3): each
+    /// expression is written as a tree of the instruction set the image's
+    /// evaluator runs (`expr/program_tree.rs`). Not a code-generation backend,
+    /// and deliberately absent from [`ExprTarget::ALL`], as [`ExprTarget::Js`] is.
+    Program,
 }
 
 impl ExprTarget {
@@ -148,7 +154,7 @@ impl ExprTarget {
             ExprTarget::Python => Some(Language::Python),
             ExprTarget::C => Some(Language::C11),
             ExprTarget::Swift => Some(Language::Swift),
-            ExprTarget::Js => None,
+            ExprTarget::Js | ExprTarget::Program => None,
         }
     }
 
@@ -183,6 +189,8 @@ impl ExprTarget {
             ExprTarget::Go => true,
             // The Interpreter: `null`, and `$SceStatic.otherwise` / `mapPresent`.
             ExprTarget::Js => true,
+            // The image: the presence instructions of the program.
+            ExprTarget::Program => true,
             // Python: `Optional[T]`, `None` absent ([`python_optional`]).
             ExprTarget::Python => true,
             // C++: `std::optional<T>` and the runtime's `sce/forge/optional.h`
@@ -214,6 +222,8 @@ impl ExprTarget {
             // The Interpreter: a record is a plain object, absent is `null`, and
             // `x.value.f` is the member read of the object `x` is.
             ExprTarget::Js => true,
+            // The image: the member of the present record.
+            ExprTarget::Program => true,
             // Python: a record is a dataclass, absent is `None`, and `x.value.f`
             // is the member read of the record `x` is.
             ExprTarget::Python => true,
@@ -905,6 +915,7 @@ fn lower_at(
                 value.to_string()
             }
         }
+        ExprTarget::Program => program_tree::emit_program(&ast, expected)?.to_string(),
     };
     Ok(Lowered {
         text: read_by_its_compilers(text, target)?,
@@ -2765,7 +2776,8 @@ pub fn handed_union(target: ExprTarget, name: &str) -> String {
         | ExprTarget::Python
         | ExprTarget::C
         | ExprTarget::Swift
-        | ExprTarget::Js => held,
+        | ExprTarget::Js
+        | ExprTarget::Program => held,
     }
 }
 
@@ -2784,7 +2796,8 @@ pub(crate) fn handed_union_argument(target: ExprTarget, name: &str, ctx: &TypeCt
         | ExprTarget::Go
         | ExprTarget::Python
         | ExprTarget::Swift
-        | ExprTarget::Js => handed_union(target, name),
+        | ExprTarget::Js
+        | ExprTarget::Program => handed_union(target, name),
     }
 }
 
@@ -3313,7 +3326,8 @@ pub(crate) fn handed_list(
         | ExprTarget::Python
         | ExprTarget::C
         | ExprTarget::Swift
-        | ExprTarget::Js => held,
+        | ExprTarget::Js
+        | ExprTarget::Program => held,
     }
 }
 
@@ -3671,6 +3685,12 @@ fn lower_union_reads(
                         &left,
                         property,
                     ),
+                    // A suite image holds no algorithm of the unit's own types, as
+                    // the Interpreter holds none.
+                    ExprTarget::Program => Err(format!(
+                        "`{holder}.{property}`, a read of an algorithm's `union:{alias}` on its \
+                         unit's type, which a suite image does not hold"
+                    )),
                     // The Interpreter holds an algorithm's union as the wire's own
                     // object, read by its member's name, and names no unit's type,
                     // so a read on one reaching it is a fault of the pipeline.
@@ -5081,6 +5101,9 @@ pub(crate) fn present_place(
         // and ECMAScript: each one operand as it is printed.
         ExprTarget::Swift => Held::place(swift::emit(&read, standing)?.to_string()),
         ExprTarget::Python => Held::place(emit_python(&read, standing)?.to_string()),
+        ExprTarget::Program => {
+            Held::place(program_tree::emit_program(&read, standing)?.to_string())
+        }
         ExprTarget::Js => Held::place(emit_js(&read, standing)?.to_string()),
     })
 }
@@ -5734,7 +5757,7 @@ fn typed_integer_literal(target: ExprTarget, node: &TypedExpr) -> Option<String>
         ExprTarget::C => format!("{}INT{bits}_C({written})", if signed { "" } else { "U" }),
         ExprTarget::Cpp => cpp_literal_of_type(&written, signed, bits),
         ExprTarget::Kotlin => return kotlin_typed_literal(node).map(|literal| literal.to_string()),
-        ExprTarget::Python | ExprTarget::Js => return None,
+        ExprTarget::Python | ExprTarget::Js | ExprTarget::Program => return None,
     })
 }
 
@@ -6572,6 +6595,7 @@ pub fn transpile_lvalue(
         ExprTarget::Python => emit_python(&ast, InferredType::Unknown)?.to_string(),
         ExprTarget::C => emit_c(&ast, InferredType::Unknown)?.to_string(),
         ExprTarget::Js => emit_js(&ast, InferredType::Unknown)?.to_string(),
+        ExprTarget::Program => program_tree::emit_program(&ast, InferredType::Unknown)?.to_string(),
     };
     Ok((emitted, ty))
 }
@@ -10397,7 +10421,8 @@ pub fn text_bytes_function(target: ExprTarget) -> Option<String> {
         | ExprTarget::Go
         | ExprTarget::Kotlin
         | ExprTarget::Python
-        | ExprTarget::Swift => None,
+        | ExprTarget::Swift
+        | ExprTarget::Program => None,
     }
 }
 
@@ -13049,7 +13074,7 @@ pub(crate) fn found_wrapper(target: ExprTarget) -> Option<&'static str> {
         // throws the failure of as an out-of-range read, for the call that may fail
         // to pass on ([`pass_failure_on`]).
         ExprTarget::Swift => Some("Checked.found"),
-        ExprTarget::C | ExprTarget::Js => None,
+        ExprTarget::C | ExprTarget::Js | ExprTarget::Program => None,
     }
 }
 
@@ -13228,7 +13253,8 @@ fn lower_call_crossings(expr: &mut TypedExpr, ctx: &TypeCtx<'_>, target: ExprTar
                     | ExprTarget::Go
                     | ExprTarget::Kotlin
                     | ExprTarget::Python
-                    | ExprTarget::Swift => {}
+                    | ExprTarget::Swift
+                    | ExprTarget::Program => {}
                 },
             }
         }
@@ -13252,7 +13278,8 @@ pub(crate) fn validation_result_valid(target: ExprTarget) -> &'static str {
         | ExprTarget::Python
         | ExprTarget::C
         | ExprTarget::Swift
-        | ExprTarget::Js => "valid",
+        | ExprTarget::Js
+        | ExprTarget::Program => "valid",
     }
 }
 
@@ -13672,6 +13699,9 @@ fn lower_regexp_makes(
             )],
         ),
         ExprTarget::Js => ("$SceStatic.regexp".to_string(), vec![states.to_string()]),
+        // No instruction makes a regular expression of a text yet, so the
+        // evaluator refuses the call by this name.
+        ExprTarget::Program => ("regexp".to_string(), vec![states.to_string()]),
     };
     args.extend(
         more.into_iter()
@@ -18729,6 +18759,9 @@ pub fn pass_failure_on(
         // expression that called the algorithm fails as an overflow of its own
         // does, and the Interpreter answers that with `error.execution`.
         ExprTarget::Js => call.to_string(),
+        // A failure is the evaluator's own: an instruction that fails stops the
+        // expression that holds the call.
+        ExprTarget::Program => call.to_string(),
     })
 }
 
@@ -21034,8 +21067,9 @@ mod tests {
                 // The ecmascript lowering runs a `sce-static` document in the
                 // Interpreter; it has no `Language`, and listing it in `ALL`
                 // would make every "lowers natively on all backends" verdict
-                // require a lowering no forge kind has.
-                ExprTarget::Js => false,
+                // require a lowering no forge kind has. The program of a suite
+                // image is no backend either.
+                ExprTarget::Js | ExprTarget::Program => false,
             }
         }
         let every = [
@@ -21047,6 +21081,7 @@ mod tests {
             ExprTarget::C,
             ExprTarget::Swift,
             ExprTarget::Js,
+            ExprTarget::Program,
         ];
         for t in every {
             assert_eq!(
@@ -22991,7 +23026,7 @@ mod tests {
                 ExprTarget::Kotlin => "title.toByteArray(Charsets.UTF_8)".to_string(),
                 ExprTarget::Python => "title.encode(\"utf-8\")".to_string(),
                 ExprTarget::Swift => "Array(title.utf8)".to_string(),
-                ExprTarget::C | ExprTarget::Cpp | ExprTarget::Js => {
+                ExprTarget::C | ExprTarget::Cpp | ExprTarget::Js | ExprTarget::Program => {
                     unreachable!("{target:?} names a function")
                 }
             },

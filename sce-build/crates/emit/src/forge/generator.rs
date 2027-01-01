@@ -44070,9 +44070,12 @@ fn bytes_wrap_for(target: ExprTarget, transpiled: &str) -> String {
             transpiled.to_string()
         }
         // The target here is the forge generator's own — `expr_target()` names
-        // one of the six code-generation backends. The ecmascript lowering
-        // reads no forge kind, and it has no `bytes` value to wrap.
-        ExprTarget::Js => unreachable!("a forge kind is never generated for the ecmascript target"),
+        // one of the six code-generation backends. The ecmascript lowering and
+        // the program of a suite image read no forge kind, and neither has a
+        // `bytes` value to wrap.
+        ExprTarget::Js | ExprTarget::Program => {
+            unreachable!("a forge kind is never generated for a target that is no backend")
+        }
     }
 }
 
