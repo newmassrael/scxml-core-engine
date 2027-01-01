@@ -64,7 +64,7 @@ b6fbe389ab00bca23573ee57c84a2fb2cb0a3c7f sce/include/actions/IfAction.h
 22946368c165eea706283eeccfbdad81c1c69fbc sce/include/actions/SendAction.h
 425ca7a09e427f2f0319f51c09441b2b53a44f54 sce/include/backends/DefaultBackend.h
 b786f9e3a49285be7ed6a59ecad13c832028e967 sce/include/backends/LogUtils.h
-d867612420b268c35a1d528cdbe4c96cd65044ea sce/include/backends/SpdlogBackend.h
+28cb97c7f402987ec2372080431f2cffc7c38d64 sce/include/backends/SpdlogBackend.h
 d43daf93e5dea6a089eb6022cc5e0e0d5fafe2f1 sce/include/common/AssignHelper.h
 d2f020a2ca0e1e6b9cea9f333a0ef42f9b359635 sce/include/common/AssignmentExecutionHelper.h
 1b40005d42bc14b0b14c484583e60bd3da09e1ce sce/include/common/CompilerHints.h
