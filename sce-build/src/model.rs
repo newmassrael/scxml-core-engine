@@ -2235,7 +2235,7 @@ pub struct Variable {
     /// of a record it holds names is bounded by that field. `None` for every
     /// other variable. Not part of the IR, as the limit of any bound is not.
     #[serde(skip)]
-    pub blob: Option<crate::forge::blob_ref::BlobBound>,
+    pub blob: Option<crate::forge::value_type::BlobBound>,
     /// §scxml-5.3: each backend's name for this variable's typed reader.
     /// Set only on the entries of [`SCXMLModel::readable_variables`], by
     /// [`crate::reader_names::assign`]; templates spell the reader from

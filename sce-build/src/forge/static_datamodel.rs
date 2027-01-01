@@ -5866,6 +5866,7 @@ impl<'a> Judge<'a> {
         let record = crate::forge::value_path::Place {
             ty,
             scope: held.scope,
+            blob: held.blob,
         };
         let base = &self.scope.type_scope;
         let same_record = crate::forge::value_path::record_identity(Some(base), &record)
@@ -8144,8 +8145,129 @@ impl<'a> Judge<'a> {
     ) -> Result<(), Located<ForgeError>> {
         let mut proven = ctx.proven.clone();
         for action in actions {
-            self.action(&proving(ctx, &proven), action, state)?;
+            let here = proving(ctx, &proven);
+            self.action(&here, action, state)?;
+            self.blobs_held(&here, action, state)?;
             proven = proven.after(&narrowing::Writes::of(action));
+        }
+        Ok(())
+    }
+
+    /// Each reference to a blob `action` writes, judged to fit its place by its
+    /// types already, held to the bound of the blobs the place may name
+    /// (docs/adr/0153, D7), as a text is held to the bound of its field
+    /// (docs/adr/0050): one taken from a place of a larger bound, or of none, is
+    /// refused where it is written, naming both. The narrowing is an `<assign>`
+    /// of one reference, which asks its `size` when it runs
+    /// ([`crate::forge::blob_ref::Narrowing::test`]).
+    fn blobs_held(
+        &self,
+        ctx: &TypeCtx<'_>,
+        action: &Action,
+        state: &str,
+    ) -> Result<(), Located<ForgeError>> {
+        use crate::forge::blob_ref::Narrowing;
+        use crate::forge::value_path::Place;
+        let held = |written: &str| self.whole_place(ctx, written);
+        // Each value written: as the document writes it, the place it goes to,
+        // the statement and where a refusal of it stands.
+        type Written<'w> = (
+            &'w str,
+            Option<Place>,
+            String,
+            Option<(Option<u32>, Option<u32>)>,
+        );
+        let at = |attribute: &str| {
+            action
+                .spellings
+                .get(attribute)
+                .map(|s| (Some(s.row()), Some(s.col())))
+        };
+        let pairs;
+        let written: Vec<Written<'_>> = match action.action_type.as_str() {
+            "assign" => vec![(
+                action.expr.as_str(),
+                held(&action.location),
+                format!("<assign location=\"{}\">", action.location.trim()),
+                at("expr"),
+            )],
+            "sce_append" => vec![(
+                action.expr.as_str(),
+                held(&action.location).and_then(|list| list.element()),
+                format!("<sce:append target=\"{}\">", action.location.trim()),
+                at("expr"),
+            )],
+            "sce_put" => {
+                let map = held(&action.location);
+                let construct = format!("<sce:put target=\"{}\">", action.location.trim());
+                vec![
+                    (
+                        action.expr.as_str(),
+                        map.as_ref().and_then(Place::map_value),
+                        construct.clone(),
+                        at("expr"),
+                    ),
+                    (
+                        action.key.as_str(),
+                        map.as_ref().and_then(Place::map_key),
+                        construct,
+                        at("key"),
+                    ),
+                ]
+            }
+            "send" => {
+                let content = content_record_of(
+                    ctx,
+                    &self.scope.type_scope,
+                    &self.loop_records.borrow(),
+                    self.schemas,
+                    &action.contentexpr,
+                )
+                .map(|record| record.fields);
+                pairs = action.payload_pairs(content.as_deref());
+                pairs
+                    .iter()
+                    .map(|pair| {
+                        let wire = WireParam::of_param(pair);
+                        let place = wire.location();
+                        (
+                            wire.written,
+                            self.declared_field(&action.event, wire.name)
+                                .map(|(_, field)| field),
+                            wire.construct(&format!("<send event=\"{}\">", action.event)),
+                            place.map(|at| (at.line, at.col)),
+                        )
+                    })
+                    .collect()
+            }
+            _ => Vec::new(),
+        };
+        for (written, to, construct, at) in written {
+            let Some((from, narrowing)) = to.and_then(|to| {
+                let from = held(written)?;
+                let narrowing = Narrowing::of(&from, &to)?;
+                Some((from, narrowing))
+            }) else {
+                continue;
+            };
+            if action.action_type == "assign" && narrowing.test(written, &from.ty).is_some() {
+                continue;
+            }
+            let (line, col) = at.unwrap_or_default();
+            return Err(self.rule_at(
+                construct,
+                &format!(
+                    "{}: narrow it first, an <assign> of the one reference, read through no \
+                     index, to a variable whose sce:max-size is the smaller bound, which raises \
+                     error.execution for a blob past it, and write that variable (docs/adr/0153, \
+                     D7)",
+                    narrowing.sentence(written.trim())
+                ),
+                line,
+                col,
+                state,
+                written,
+            ));
         }
         Ok(())
     }

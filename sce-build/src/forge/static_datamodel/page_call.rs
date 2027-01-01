@@ -233,6 +233,7 @@ impl Judge<'_> {
             ValueType::Optional { elem } => Place {
                 ty: *elem,
                 scope: place.scope,
+                blob: place.blob,
             },
             ty @ (ValueType::Scalar(_)
             | ValueType::Text { .. }
@@ -249,6 +250,7 @@ impl Judge<'_> {
             | ValueType::Inductive { .. }) => Place {
                 ty,
                 scope: place.scope,
+                blob: place.blob,
             },
         });
         let scope = Some(&self.scope.type_scope);

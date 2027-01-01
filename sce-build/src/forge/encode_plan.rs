@@ -2923,6 +2923,7 @@ mod tests {
             scope,
             added: Default::default(),
             lineage: Default::default(),
+            blobs: Default::default(),
         }
     }
 

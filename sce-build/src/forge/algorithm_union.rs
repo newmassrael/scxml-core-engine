@@ -233,6 +233,7 @@ mod tests {
             scope: TypeScope::default(),
             added: Default::default(),
             lineage: Default::default(),
+            blobs: Default::default(),
         };
         let mut own = TypeScope::default();
         own.enums.insert("K".into(), kind.clone());

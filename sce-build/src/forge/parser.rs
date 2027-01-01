@@ -24018,7 +24018,7 @@ pub(crate) fn read_blob_bound<B>(
     doc_name: &str,
     element: &str,
     ty: &crate::forge::value_type::TypeOf<B>,
-) -> Result<Option<crate::forge::blob_ref::BlobBound>, Located<ForgeError>> {
+) -> Result<Option<crate::forge::value_type::BlobBound>, Located<ForgeError>> {
     let Some(alias) = blob_reference_named(node, ty) else {
         return Ok(None);
     };
@@ -24068,7 +24068,7 @@ pub(crate) fn read_blob_bound<B>(
                 .to_string(),
         );
     };
-    match crate::forge::blob_ref::BlobBound::resolved(limit, max) {
+    match crate::forge::blob_ref::resolved_bound(limit, max) {
         Ok(bound) => Ok(Some(bound)),
         Err(rule) => refused("sce:max-size", &written, rule),
     }

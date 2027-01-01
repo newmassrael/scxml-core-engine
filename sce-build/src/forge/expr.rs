@@ -10189,6 +10189,7 @@ fn held_by_a_composed_value(path: &str, ctx: &TypeCtx<'_>, renames: &HashMap<&st
                                 &crate::forge::value_path::Place {
                                     ty: record,
                                     scope: place.scope,
+                                    blob: place.blob,
                                 },
                             )
                         }
@@ -11665,6 +11666,7 @@ fn rust_unit_enum(
     let present = crate::forge::value_path::Place {
         ty: elem.clone(),
         scope: at.scope.clone(),
+        blob: None,
     };
     let alias = ctx
         .value_scope

@@ -26,7 +26,7 @@
 
 use crate::forge::narrowing::Facts;
 use crate::forge::value_type::{
-    ScopedCase, ScopedEnum, ScopedRecord, ScopedUnion, TypeScope, ValueType,
+    BlobBound, ScopedCase, ScopedEnum, ScopedRecord, ScopedUnion, TypeScope, ValueType,
 };
 
 /// What a place writes for one element of a list, whatever its index.
@@ -41,6 +41,12 @@ pub const ELEMENT: &str = "[]";
 pub struct Place {
     pub ty: ValueType,
     pub scope: Vec<String>,
+    /// The most bytes the blobs of the references `ty` itself names may hold,
+    /// as the variable or the field the place is of states it
+    /// (docs/adr/0153, D7); `None` for a type that names none, and for the
+    /// record of a reference no variable and no field holds: an event's data
+    /// that is one.
+    pub blob: Option<BlobBound>,
 }
 
 impl Place {
@@ -50,6 +56,7 @@ impl Place {
         Self {
             ty,
             scope: Vec::new(),
+            blob: None,
         }
     }
 
@@ -127,6 +134,7 @@ impl Place {
             ValueType::List { elem, .. } => Some(Place {
                 ty: (**elem).clone(),
                 scope: self.scope.clone(),
+                blob: self.blob.clone(),
             }),
             ValueType::Scalar(_)
             | ValueType::Text { .. }
@@ -163,6 +171,7 @@ impl Place {
             ValueType::Map { key, .. } | ValueType::Set { key, .. } => Some(Place {
                 ty: (**key).clone(),
                 scope: self.scope.clone(),
+                blob: self.blob.clone(),
             }),
             ValueType::Scalar(_)
             | ValueType::Text { .. }
@@ -187,6 +196,7 @@ impl Place {
             ValueType::Map { value, .. } => Some(Place {
                 ty: (**value).clone(),
                 scope: self.scope.clone(),
+                blob: self.blob.clone(),
             }),
             ValueType::Scalar(_)
             | ValueType::Text { .. }
@@ -402,6 +412,20 @@ fn case_field<'u>(
     found
 }
 
+/// The bound of the blobs the field `field` of `union` names where the value is
+/// one of `cases`: the largest any of them that declares the field states, since
+/// the read may be of any.
+fn case_blob(union: &ScopedUnion, cases: &[&ScopedCase], field: &str) -> Option<BlobBound> {
+    cases
+        .iter()
+        .filter_map(|case| {
+            let record = union.scope.records.get(case.record.as_deref()?)?;
+            record.blobs.get(field)
+        })
+        .max_by_key(|bound| bound.max)
+        .cloned()
+}
+
 /// Why the read of `field` of the union `union` (named `alias`, read through the
 /// subject `subject`, or through an element read by its index where `None`)
 /// does not stand where `facts` hold: the cases left that do not declare it, or
@@ -506,6 +530,7 @@ fn walk_narrowed(
                 Place {
                     ty: (**elem).clone(),
                     scope: place.scope.clone(),
+                    blob: place.blob.clone(),
                 }
             }
             (Step::Field(name), ValueType::Record { alias }) => {
@@ -516,6 +541,7 @@ fn walk_narrowed(
                 Place {
                     ty: ty.clone(),
                     scope,
+                    blob: record.blobs.get(name).cloned(),
                 }
             }
             // docs/adr/0092, section 6.1: the tag is a value of its enum, read
@@ -533,6 +559,7 @@ fn walk_narrowed(
                             },
                         )),
                         scope,
+                        blob: None,
                     }
                 } else {
                     let left = cases_left(base, union, subject.as_deref(), facts);
@@ -543,6 +570,7 @@ fn walk_narrowed(
                     Place {
                         ty: ty.clone(),
                         scope,
+                        blob: case_blob(union, &left, name),
                     }
                 }
             }
@@ -692,6 +720,8 @@ pub fn statechart_scope(model: &crate::model::SCXMLModel) -> TypeScope {
                 lineage: crate::forge::import_source::scoped_lineage(schema, |alias| {
                     model.held_enum(alias).cloned()
                 }),
+                // No schema of entries holds the record of a reference.
+                blobs: Default::default(),
             });
     }
     scope
@@ -702,7 +732,10 @@ pub fn statechart_scope(model: &crate::model::SCXMLModel) -> TypeScope {
 /// out.
 pub fn variable_place(var: &crate::model::Variable) -> Option<Place> {
     let ty = var.value_type.clone()?.bounded().ok()?;
-    Some(Place::of(ty))
+    Some(Place {
+        blob: var.blob.clone(),
+        ..Place::of(ty)
+    })
 }
 
 /// The place `_event.data` names on a transition taken on an event whose
@@ -749,6 +782,7 @@ mod tests {
             scope: TypeScope::default(),
             added: Default::default(),
             lineage: Default::default(),
+            blobs: Default::default(),
         };
         let mut batch_scope = TypeScope::default();
         batch_scope.records.insert("Item".into(), item);
@@ -764,6 +798,7 @@ mod tests {
             scope: batch_scope,
             added: Default::default(),
             lineage: Default::default(),
+            blobs: Default::default(),
         };
         let mut scope = TypeScope::default();
         scope.records.insert("Batch".into(), batch);
@@ -841,6 +876,7 @@ mod tests {
         let item = Place {
             ty: ty("record:Item"),
             scope: vec!["Batch".into()],
+            blob: None,
         };
         assert!(record_holds_text(Some(&scope), &item));
         let mut numbers = TypeScope::default();
@@ -856,6 +892,7 @@ mod tests {
                 scope: TypeScope::default(),
                 added: Default::default(),
                 lineage: Default::default(),
+                blobs: Default::default(),
             },
         );
         assert!(!record_holds_text(
@@ -1029,6 +1066,7 @@ mod tests {
             scope: line_scope,
             added: Default::default(),
             lineage: Default::default(),
+            blobs: Default::default(),
         };
         let mut parts_scope = TypeScope::default();
         parts_scope.records.insert("Line".into(), line);
@@ -1039,6 +1077,7 @@ mod tests {
             scope: parts_scope,
             added: Default::default(),
             lineage: Default::default(),
+            blobs: Default::default(),
         };
         let mut base = TypeScope::default();
         base.records.insert("Parts".into(), parts);

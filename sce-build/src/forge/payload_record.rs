@@ -618,6 +618,7 @@ pub fn derive_completions(
             // The result keeps its own revision facts.
             added: scoped.added.clone(),
             lineage: Default::default(),
+            blobs: scoped.blobs.clone(),
         };
         model.imported_records.insert(alias.clone(), schema);
         model
@@ -982,6 +983,7 @@ mod tests {
                 scope: inner,
                 added: Default::default(),
                 lineage: Default::default(),
+                blobs: Default::default(),
             },
         );
         scope
@@ -1072,6 +1074,7 @@ mod tests {
                 .map(|(id, field)| (id.to_string(), field))
                 .collect(),
                 lineage: Default::default(),
+                blobs: Default::default(),
             },
         );
         scope
@@ -1160,6 +1163,7 @@ mod tests {
                 scope: TypeScope::default(),
                 added: Default::default(),
                 lineage: Default::default(),
+                blobs: Default::default(),
             },
         );
         let why = describe(
@@ -1184,6 +1188,7 @@ mod tests {
                 scope: enums,
                 added: Default::default(),
                 lineage: Default::default(),
+                blobs: Default::default(),
             },
         );
         scope
@@ -1253,6 +1258,7 @@ mod tests {
                 ))
                 .collect(),
                 lineage: Default::default(),
+                blobs: Default::default(),
             },
         );
         assert_eq!(

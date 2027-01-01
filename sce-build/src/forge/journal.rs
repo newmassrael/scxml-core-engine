@@ -1104,6 +1104,7 @@ pub fn derive_reads(model: &mut SCXMLModel, diag_label: &str) -> Result<(), Loca
             scope: entry_scope,
             added: Default::default(),
             lineage: Default::default(),
+            blobs: Default::default(),
         };
         let page = ValueType::List {
             elem: Box::new(ValueType::Record {
@@ -1148,6 +1149,7 @@ pub fn derive_reads(model: &mut SCXMLModel, diag_label: &str) -> Result<(), Loca
             scope: result_scope,
             added: scoped.added.clone(),
             lineage: Default::default(),
+            blobs: scoped.blobs.clone(),
         };
         let failure: serde_json::Map<String, serde_json::Value> = result_schema
             .fields

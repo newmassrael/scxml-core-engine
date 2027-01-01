@@ -5159,7 +5159,7 @@ fn parse_variable(
         let named = crate::forge::value_type::Bound::named_in_attribute(written)
             .and_then(Result::ok)
             .and_then(|bound| {
-                Some(crate::forge::blob_ref::BlobBound {
+                Some(crate::forge::value_type::BlobBound {
                     max: bound.max,
                     limit: bound.limit?,
                 })

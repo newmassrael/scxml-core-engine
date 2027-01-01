@@ -5373,6 +5373,15 @@ pub trait StaticTarget {
     ) -> Option<ListLoop> {
         None
     }
+    /// `statement`, run unless `test` holds, when `failed` runs in its place, as an
+    /// expression that is `true` when it failed ([`Self::receiving_statement`]):
+    /// the check of a bound the types do not prove (docs/adr/0153, D7). `fails`
+    /// says whether `statement` is itself such an expression. `None` for a
+    /// target that serves no reference to a blob, whose document is refused
+    /// before it is lowered.
+    fn unless(&self, _test: &str, _failed: &str, _statement: &str, _fails: bool) -> Option<String> {
+        None
+    }
     /// Raise `error.execution` with `message` (§scxml-3.12.2), for `reason`, a
     /// name `sce:std/engine/error_reason.scxml` declares (docs/adr/0106 #111),
     /// spelled for the backend by `enum_naming`.
@@ -10866,6 +10875,21 @@ impl StaticTarget for RustTarget<'_> {
             prologue: format!("let {item} = {list}[{position}].clone(); {bound}"),
             first: format!("if let Some({position}) = (0..{list}.len()).next()"),
         })
+    }
+    // An `if` is an expression, so it answers whether the statement failed.
+    fn unless(&self, test: &str, failed: &str, statement: &str, fails: bool) -> Option<String> {
+        let mut lines = vec![format!("if {test} {{")];
+        if !failed.is_empty() {
+            lines.push(format!("    {failed}"));
+        }
+        lines.push("    true".to_string());
+        lines.push("} else {".to_string());
+        lines.push(format!("    {statement}"));
+        if !fails {
+            lines.push("    false".to_string());
+        }
+        lines.push("}".to_string());
+        Some(Self::lines(&lines))
     }
     fn raise_execution_error(&self, machine: &str, reason: &str, message: &str) -> String {
         format!(
@@ -36142,6 +36166,92 @@ fn lower_action(
     renames: &HashMap<&str, &str>,
     rewrites: &Rewrites<'_>,
 ) -> Result<bool, GenerateError> {
+    let Some((test, failed)) = blob_past_its_place(action, ctx, renames, rewrites)? else {
+        return lower_statement(action, ctx, renames, rewrites);
+    };
+    let reads_payload = lower_statement(action, ctx, renames, rewrites)?;
+    let target = rewrites.target();
+    action.native_code = target
+        .unless(&test, &failed, &action.native_code, action.native_fails)
+        .ok_or_else(|| {
+            GenerateError::unsupported(format!(
+                "<assign location=\"{}\">: a reference to a blob taken into a place of a smaller \
+                 bound has no {} lowering (docs/adr/0153, D7)",
+                action.location.trim(),
+                target.name()
+            ))
+        })?;
+    action.native_fails = true;
+    Ok(reads_payload)
+}
+
+/// The condition, lowered, that is true when the `<assign>` `action` would take a
+/// reference to a blob past the bound of the place it writes, with the statement
+/// that raises `error.execution` for it (docs/adr/0153, D7); `None` for every
+/// other action, and for a reference whose place bounds it low enough. Both
+/// bounds and the type of the value are read as the judge read them, which
+/// refused a narrowing written any other way.
+fn blob_past_its_place(
+    action: &Action,
+    ctx: &crate::forge::types::TypeCtx<'_>,
+    renames: &HashMap<&str, &str>,
+    rewrites: &Rewrites<'_>,
+) -> Result<Option<(String, String)>, GenerateError> {
+    use crate::forge::blob_ref::Narrowing;
+    if action.action_type != "assign" {
+        return Ok(None);
+    }
+    let held = |written: &str| {
+        crate::forge::expr::written_place(written).and_then(|path| ctx.value_of(&path))
+    };
+    let Some(to) = held(&action.location).filter(|to| to.blob.is_some()) else {
+        return Ok(None);
+    };
+    let Some(from) = held(&action.expr) else {
+        return Ok(None);
+    };
+    let Some(narrowing) = Narrowing::of(&from, &to) else {
+        return Ok(None);
+    };
+    let construct = format!("<assign location='{}'>", action.location.trim());
+    let Some(written) = narrowing.test(&action.expr, &from.ty) else {
+        return Err(GenerateError::unsupported(format!(
+            "{construct}: {}",
+            narrowing.sentence(action.expr.trim())
+        )));
+    };
+    let target = rewrites.target();
+    let test = rewrites
+        .owned(&written, ctx, renames, InferredType::Bool)
+        .map_err(|r| {
+            GenerateError::unsupported(format!(
+                "`{written}` has no {} lowering: {}",
+                target.name(),
+                r.error
+            ))
+        })?;
+    let failed = if rewrites.raises_error {
+        target.raise_execution_error(
+            rewrites.machine,
+            "assignmentFailed",
+            &format!(
+                "{construct}: the blob is past the {} bytes the place holds ('{}')",
+                narrowing.taken.max, narrowing.taken.limit
+            ),
+        )
+    } else {
+        String::new()
+    };
+    Ok(Some((test.text, failed)))
+}
+
+/// [`lower_action`] of an action as it is written, no bound of a blob asked.
+fn lower_statement(
+    action: &mut Action,
+    ctx: &crate::forge::types::TypeCtx<'_>,
+    renames: &HashMap<&str, &str>,
+    rewrites: &Rewrites<'_>,
+) -> Result<bool, GenerateError> {
     // A statement reads every join it writes before the next statement runs,
     // so its joins take the machine's buffer for them from its start
     // (docs/adr/0175, D11). The blocks an `<if>` or a `<foreach>` nests run
@@ -46846,6 +46956,7 @@ mod tests {
                 scope: schema_scope,
                 added: Default::default(),
                 lineage: Default::default(),
+                blobs: Default::default(),
             },
         );
         let root = Place::of(ty("record:Verdict"));
@@ -46884,6 +46995,7 @@ mod tests {
         let stray = Place {
             ty: ty("enum:Outcome"),
             scope: vec!["Nope".to_string()],
+            blob: None,
         };
         assert!(matches!(
             place_json(&stray, &base, "x.outcome"),

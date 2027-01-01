@@ -26,7 +26,10 @@ use crate::forge::error::{
 };
 use crate::forge::model::{ForgeImport, ForgeKind};
 use crate::forge::standard_host::{HostLane, BLOB_MAX_BYTES};
-use crate::forge::value_type::{GroupBody, ScopedCase, ScopedGroup, TypeScope, ValueType};
+use crate::forge::value_path::Place;
+use crate::forge::value_type::{
+    BlobBound, GroupBody, ScopedCase, ScopedGroup, TypeScope, ValueType,
+};
 use crate::language::Language;
 use crate::model::{Datamodel, SCXMLModel, DEPLOYMENT_SOURCE};
 
@@ -37,33 +40,23 @@ pub const BLOB_REF_DOCUMENT: &str = "sce:std/host/blob_ref.scxml";
 /// The lanes whose platform holds blobs (docs/adr/0153, D9).
 pub const BLOB_LANES: &[HostLane] = &[HostLane::Generated(Language::Rust)];
 
-/// The most bytes the blob a place's references name may hold (docs/adr/0153,
-/// D7), as the build resolved it, and the name a build moves it by.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct BlobBound {
-    pub max: u32,
-    pub limit: String,
-}
-
-impl BlobBound {
-    /// The bound named `limit` whose document writes `written`, at the number this
-    /// build gives the name; `Err` with the rule it breaks where that is no number
-    /// of bytes a blob may hold.
-    pub fn resolved(limit: String, written: u32) -> Result<Self, String> {
-        let max = crate::limits::resolve(&limit, written);
-        if max <= BLOB_MAX_BYTES {
-            return Ok(Self { max, limit });
-        }
-        let given = if max == written {
-            String::new()
-        } else {
-            format!(", and this build gives '{limit}' the number {max}")
-        };
-        Err(format!(
-            "a blob holds at most {BLOB_MAX_BYTES} bytes (2^30), the most the blob store is \
-             tested to keep{given}"
-        ))
+/// The bound named `limit` whose document writes `written`, at the number this
+/// build gives the name; `Err` with the rule it breaks where that is no number
+/// of bytes a blob may hold.
+pub fn resolved_bound(limit: String, written: u32) -> Result<BlobBound, String> {
+    let max = crate::limits::resolve(&limit, written);
+    if max <= BLOB_MAX_BYTES {
+        return Ok(BlobBound { max, limit });
     }
+    let given = if max == written {
+        String::new()
+    } else {
+        format!(", and this build gives '{limit}' the number {max}")
+    };
+    Err(format!(
+        "a blob holds at most {BLOB_MAX_BYTES} bytes (2^30), the most the blob store is \
+         tested to keep{given}"
+    ))
 }
 
 /// Whether `src`, as an import writes it, names the standard document of a
@@ -166,6 +159,110 @@ impl Reach {
         let found = walk(self);
         self.seen.pop();
         found
+    }
+}
+
+/// Whether `ty`, its aliases read in `scope`, names the record of a reference
+/// itself: a place of such a type states the bound of the blobs, and one whose
+/// record holds a reference in a field does not.
+pub fn names_reference(scope: &TypeScope, ty: &ValueType) -> bool {
+    ty.record_aliases().into_iter().any(|alias| {
+        scope
+            .records
+            .get(alias)
+            .is_some_and(|record| record.identity == BLOB_REF_DOCUMENT)
+    })
+}
+
+/// The bound of the blobs of every field a value of a type of `scope` may reach,
+/// at any depth, each document read once: the names a machine whose types these
+/// are declares (docs/adr/0153, D7), beside its own variables'.
+pub fn bounds_reached(scope: &TypeScope) -> Vec<&BlobBound> {
+    fn of<'s>(scope: &'s TypeScope, seen: &mut Vec<&'s str>, found: &mut Vec<&'s BlobBound>) {
+        for record in scope.records.values() {
+            if seen.contains(&record.identity.as_str()) {
+                continue;
+            }
+            seen.push(&record.identity);
+            found.extend(record.blobs.values());
+            of(&record.scope, seen, found);
+        }
+        for union in scope.unions.values() {
+            if !seen.contains(&union.identity.as_str()) {
+                seen.push(&union.identity);
+                of(&union.scope, seen, found);
+            }
+        }
+        for member in scope.members.values() {
+            if !seen.contains(&member.group.identity.as_str()) {
+                seen.push(&member.group.identity);
+                of(&member.group.scope, seen, found);
+            }
+        }
+    }
+    let mut found = Vec::new();
+    of(scope, &mut Vec::new(), &mut found);
+    found
+}
+
+/// A value taken from a place whose blobs may be larger than those of the place
+/// it is written to (docs/adr/0153, D7).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Narrowing {
+    /// The bound of the place the value is taken from; `None` for the data of an
+    /// event that is a reference itself, which states none.
+    pub held: Option<BlobBound>,
+    pub taken: BlobBound,
+}
+
+impl Narrowing {
+    /// The narrowing of a value of `from` written to `to`; `None` where the
+    /// bounds prove that it fits, and where `to` names no reference.
+    pub fn of(from: &Place, to: &Place) -> Option<Self> {
+        let taken = to.blob.clone()?;
+        let most = from.blob.as_ref().map_or(BLOB_MAX_BYTES, |held| held.max);
+        (most > taken.max).then(|| Self {
+            held: from.blob.clone(),
+            taken,
+        })
+    }
+
+    /// Both bounds, as a refusal says them.
+    pub fn sentence(&self, written: &str) -> String {
+        let held = match &self.held {
+            Some(held) => format!(
+                "names a blob of at most {} bytes ('{}')",
+                held.max, held.limit
+            ),
+            None => "names a blob no declaration bounds".to_string(),
+        };
+        format!(
+            "`{written}` {held}, and the place it is written to holds one of at most {} bytes \
+             ('{}')",
+            self.taken.max, self.taken.limit
+        )
+    }
+
+    /// The expression that is true for a reference in `written`, a place of the
+    /// type `ty`, whose blob is past the bound: what an `<assign>` asks before it
+    /// writes. `None` for a type that is neither the record nor an optional one
+    /// (a list of them is taken an element at a time), and for a place read
+    /// through an index or a key, whose read can fail.
+    pub fn test(&self, written: &str, ty: &ValueType) -> Option<String> {
+        let written = written.trim();
+        if written.contains('[') {
+            return None;
+        }
+        match ty {
+            ValueType::Record { .. } => Some(format!("{written}.size > {}", self.taken.max)),
+            ValueType::Optional { elem } if matches!(**elem, ValueType::Record { .. }) => {
+                Some(format!(
+                    "{written} !== null && {written}.value.size > {}",
+                    self.taken.max
+                ))
+            }
+            _ => None,
+        }
     }
 }
 
@@ -379,15 +476,15 @@ mod tests {
     /// one a build gives its name.
     #[test]
     fn a_bound_is_held_to_the_ceiling() {
-        let bound = BlobBound::resolved("photo".into(), BLOB_MAX_BYTES).expect("the ceiling");
+        let bound = resolved_bound("photo".into(), BLOB_MAX_BYTES).expect("the ceiling");
         assert_eq!(bound.max, BLOB_MAX_BYTES);
-        let refused = BlobBound::resolved("photo".into(), BLOB_MAX_BYTES + 1).expect_err("above");
+        let refused = resolved_bound("photo".into(), BLOB_MAX_BYTES + 1).expect_err("above");
         assert!(!refused.contains("this build gives"), "{refused}");
         let limits = crate::limits::Limits::none()
             .with("photo", BLOB_MAX_BYTES + 1)
             .expect("a limit");
         let _scope = crate::limits::scope(&limits);
-        let refused = BlobBound::resolved("photo".into(), 10).expect_err("moved above");
+        let refused = resolved_bound("photo".into(), 10).expect_err("moved above");
         assert!(
             refused.contains("gives 'photo' the number 1073741825"),
             "{refused}"

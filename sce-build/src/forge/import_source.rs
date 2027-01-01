@@ -499,6 +499,7 @@ fn scoped_record_at(
     walk.documents.note_record(&identity, schema, |alias| {
         enum_model_in(imports, base_dir, alias)
     });
+    let scope = type_scope_at(imports, base_dir, added, walk);
     ScopedRecord {
         identity,
         name: schema.name.clone(),
@@ -507,10 +508,32 @@ fn scoped_record_at(
             .iter()
             .map(|f| (f.id.clone(), f.sce_type.clone()))
             .collect(),
-        scope: type_scope_at(imports, base_dir, added, walk),
+        blobs: blob_bounds(&schema.fields, &scope),
+        scope,
         added: added_fields(&schema.fields),
         lineage: scoped_lineage(schema, |alias| enum_model_in(imports, base_dir, alias)),
     }
+}
+
+/// The bound of the blobs the references of each of `fields` name, by field id,
+/// for each whose own type, its aliases read in `scope`, names the record of a
+/// reference (docs/adr/0153, D7). The reader of the schema refused such a field
+/// with no bound or no name for it.
+fn blob_bounds(
+    fields: &[crate::forge::model::SchemaField],
+    scope: &TypeScope,
+) -> std::collections::BTreeMap<String, crate::forge::value_type::BlobBound> {
+    fields
+        .iter()
+        .filter(|field| crate::forge::blob_ref::names_reference(scope, &field.sce_type))
+        .filter_map(|field| {
+            let bound = crate::forge::value_type::BlobBound {
+                max: field.max_size?,
+                limit: field.limit.clone()?,
+            };
+            Some((field.id.clone(), bound))
+        })
+        .collect()
 }
 
 /// The identity and revisions a saved state names a record of `schema` by

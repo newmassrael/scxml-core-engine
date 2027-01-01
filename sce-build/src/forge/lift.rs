@@ -157,6 +157,7 @@ mod tests {
             scope: TypeScope::default(),
             added: Default::default(),
             lineage: Default::default(),
+            blobs: Default::default(),
         }
     }
 

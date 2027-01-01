@@ -1548,6 +1548,7 @@ pub(crate) fn record(
         scope,
         added: Default::default(),
         lineage: Default::default(),
+        blobs: Default::default(),
     };
     (alias.to_string(), schema, scoped)
 }

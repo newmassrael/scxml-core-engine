@@ -3996,6 +3996,7 @@ mod tests {
                 scope: TypeScope::default(),
                 added: Default::default(),
                 lineage: Default::default(),
+                blobs: Default::default(),
             },
         );
         doc.model.imported_type_scope.records.insert(
@@ -4007,6 +4008,7 @@ mod tests {
                 scope: batch_scope,
                 added: Default::default(),
                 lineage: Default::default(),
+                blobs: Default::default(),
             },
         );
         let mut inner = foreach_over("row.tags", vec![raise("tag")]);

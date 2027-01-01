@@ -208,6 +208,7 @@ fn a_record_states_its_keys_in_the_order_its_document_declares_them() {
             scope: TypeScope::default(),
             added: Default::default(),
             lineage: Default::default(),
+            blobs: Default::default(),
         },
     );
     let fields = [

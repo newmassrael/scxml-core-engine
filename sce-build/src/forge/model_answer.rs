@@ -397,6 +397,7 @@ mod tests {
                 scope: TypeScope::default(),
                 added: Default::default(),
                 lineage: Default::default(),
+                blobs: Default::default(),
             },
         );
         let union = ScopedUnion {

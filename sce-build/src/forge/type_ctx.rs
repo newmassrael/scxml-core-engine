@@ -1815,7 +1815,19 @@ impl StaticScope {
                         .iter()
                         .filter_map(|f| Some((f.limit.as_deref()?, f.max_size?)))
                 }))
-                .chain(transport_bounds.iter().map(|(name, value)| (*name, *value))),
+                .chain(transport_bounds.iter().map(|(name, value)| (*name, *value)))
+                // docs/adr/0153, D7: the bounds of the blobs a value of the
+                // machine's types may name, its variables' own and those of
+                // every field they reach.
+                .chain(
+                    variables
+                        .iter()
+                        .filter_map(|v| v.blob.as_ref())
+                        .chain(crate::forge::blob_ref::bounds_reached(
+                            &model.imported_type_scope,
+                        ))
+                        .map(|blob| (blob.limit.as_str(), blob.max)),
+                ),
         );
         let callees = model.imported_callees.clone();
         let state_calls = callees

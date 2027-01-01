@@ -4414,6 +4414,20 @@ pub struct ScopedRecord {
     /// docs/adr/0112, D5): the schema's identity and revisions, whichever depth of a
     /// statechart's types it is held at.
     pub lineage: ScopedLineage,
+    /// The most bytes the blobs of the references a field's own type names may
+    /// hold, by field id (docs/adr/0153, D7); empty for a record none of whose
+    /// fields names the record of a reference.
+    pub blobs: std::collections::BTreeMap<String, BlobBound>,
+}
+
+/// The most bytes the blob a place's references name may hold (docs/adr/0153,
+/// D7), as the build resolved it, and the name a build moves it by: a bound of
+/// the place, beside its type, since the record of a reference is one document
+/// wherever it stands ([`crate::forge::blob_ref`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BlobBound {
+    pub max: u32,
+    pub limit: String,
 }
 
 /// A record's identity and revisions as a saved state names them (docs/adr/0112,
@@ -8903,6 +8917,7 @@ mod tests {
                 scope: item_scope,
                 added: Default::default(),
                 lineage: Default::default(),
+                blobs: Default::default(),
             },
         );
         let item = ValueType::Record {
@@ -10293,6 +10308,7 @@ mod tests {
                 scope: item_scope,
                 added: Default::default(),
                 lineage: Default::default(),
+                blobs: Default::default(),
             },
         );
         scope.records.insert(
@@ -10304,6 +10320,7 @@ mod tests {
                 scope: TypeScope::default(),
                 added: Default::default(),
                 lineage: Default::default(),
+                blobs: Default::default(),
             },
         );
         let mut loop_scope = TypeScope::default();
@@ -10314,6 +10331,7 @@ mod tests {
             scope: TypeScope::default(),
             added: Default::default(),
             lineage: Default::default(),
+            blobs: Default::default(),
         };
         loop_scope.records.insert("Loop".into(), looping.clone());
         scope.records.insert(
@@ -11033,6 +11051,7 @@ mod tests {
                 scope: TypeScope::default(),
                 added: Default::default(),
                 lineage: Default::default(),
+                blobs: Default::default(),
             },
         );
         let mut outer = TypeScope::default();
@@ -11045,6 +11064,7 @@ mod tests {
                 scope: wrapper_scope,
                 added: Default::default(),
                 lineage: Default::default(),
+                blobs: Default::default(),
             },
         );
         let mut defs = SchemaDefs::default();
@@ -11137,6 +11157,7 @@ mod tests {
             scope: TypeScope::default(),
             added: Default::default(),
             lineage: Default::default(),
+            blobs: Default::default(),
         }
     }
 
@@ -11599,6 +11620,7 @@ mod tests {
                 scope: node_scope,
                 added: Default::default(),
                 lineage: Default::default(),
+                blobs: Default::default(),
             },
         );
         assert_eq!(
@@ -11929,6 +11951,7 @@ mod tests {
                 scope: node_scope,
                 added: Default::default(),
                 lineage: Default::default(),
+                blobs: Default::default(),
             },
         );
         let cycle = GrammarError::ContainsItself {
@@ -11948,6 +11971,7 @@ mod tests {
                 scope: TypeScope::default(),
                 added: Default::default(),
                 lineage: Default::default(),
+                blobs: Default::default(),
             },
         );
         for fields in [

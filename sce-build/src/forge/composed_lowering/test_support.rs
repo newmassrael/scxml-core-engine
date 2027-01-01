@@ -161,6 +161,7 @@ pub(super) fn shapes() -> Shapes {
             scope: TypeScope::default(),
             added: Default::default(),
             lineage: Default::default(),
+            blobs: Default::default(),
         },
     );
     let cases = variants
