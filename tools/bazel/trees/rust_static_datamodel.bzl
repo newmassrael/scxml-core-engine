@@ -20,6 +20,7 @@ RUST_STATIC_DATAMODEL = json.decode(r"""
         "sce-build/tests/fixtures/in_place/**",
         "sce-build/tests/fixtures/lent_payload/**",
         "sce-build/tests/fixtures/normal_forms/**",
+        "sce-build/tests/fixtures/readable_by_members/**",
         "sce-build/tests/fixtures/readable_by_person/**",
         "sce-build/tests/fixtures/readable_view/**",
         "sce-build/tests/fixtures/static_datamodel/**",
