@@ -199,7 +199,7 @@ typedef struct sce_entered {
  * `event` is the tables' `null_event`, by the walk the tables carry: the
  * optimal enabled transition set, in selection order, in `enabled`.
  */
-void sce_engine_select_transitions(const sce_document_tables_t *tables, sce_behaviour_t *behaviour,
+void sce_engine_select_transitions(const sce_document_tables_t *tables, const sce_behaviour_t *behaviour,
                                    sce_event_id_t event, sce_transition_list_t *enabled,
                                    const sce_workspace_t *workspace);
 
@@ -208,12 +208,13 @@ void sce_engine_select_transitions(const sce_document_tables_t *tables, sce_beha
  * (`take_transition`), then every exit, every transition's content in
  * selection order, every entry.
  */
-sce_entered_t sce_engine_microstep(const sce_document_tables_t *tables, sce_behaviour_t *behaviour,
+sce_entered_t sce_engine_microstep(const sce_document_tables_t *tables, const sce_behaviour_t *behaviour,
                                    const sce_transition_id_t *transitions, uint16_t count,
                                    const sce_workspace_t *workspace);
 
 /** The entry into the initial configuration: enterStates of the document's own initial transition alone. */
-sce_entered_t sce_engine_enter_initial_configuration(const sce_document_tables_t *tables, sce_behaviour_t *behaviour,
+sce_entered_t sce_engine_enter_initial_configuration(const sce_document_tables_t *tables,
+                                                     const sce_behaviour_t *behaviour,
                                                      const sce_workspace_t *workspace);
 
 /**
@@ -221,7 +222,7 @@ sce_entered_t sce_engine_enter_initial_configuration(const sce_document_tables_t
  * in exit order, each as exitStates exits one. No history is recorded; the
  * configuration it leaves is empty, so a second call exits nothing.
  */
-void sce_engine_exit_interpreter(sce_behaviour_t *behaviour);
+void sce_engine_exit_interpreter(const sce_behaviour_t *behaviour);
 
 /**
  * Appendix D's isInFinalState of `state` over `configuration`: a compound

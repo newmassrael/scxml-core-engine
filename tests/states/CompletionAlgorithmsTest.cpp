@@ -31,6 +31,7 @@ namespace {
 
 // The rows and the types of the one engine, which stand in `SCE::Engine`.
 using Engine::sce_document_tables_t;
+using Engine::SCE_ENGINE_ABSENT;
 using Engine::sce_event_id_t;
 using Engine::sce_state_id_t;
 using Engine::SCE_STATE_KIND_ATOMIC;

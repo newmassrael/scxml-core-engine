@@ -142,15 +142,9 @@ typedef uint16_t sce_event_id_t;
 
 /** The bits of a field that hold an id. */
 #ifdef __cplusplus
-#define SCE_ENGINE_ID_BITS (static_cast<std::uint16_t>(0x3FFFu))
+inline constexpr uint16_t SCE_ENGINE_ID_BITS = 0x3FFFU;
 #else
-#define SCE_ENGINE_ID_BITS ((uint16_t)0x3FFFu)
-#endif
-/** The id a field or an answer holds where a state, a history or a transition is absent. */
-#ifdef __cplusplus
-#define SCE_ENGINE_ABSENT (static_cast<std::uint16_t>(SCE_ENGINE_ABSENT_VALUE))
-#else
-#define SCE_ENGINE_ABSENT ((uint16_t)SCE_ENGINE_ABSENT_VALUE)
+#define SCE_ENGINE_ID_BITS 0x3FFFu
 #endif
 /**
  * The number `SCE_ENGINE_ABSENT` is, not narrowed: what a row builder is handed
@@ -158,6 +152,12 @@ typedef uint16_t sce_event_id_t;
  * never widened again (docs/adr/0256).
  */
 #define SCE_ENGINE_ABSENT_VALUE 0x3FFFu
+/** The id a field or an answer holds where a state, a history or a transition is absent. */
+#ifdef __cplusplus
+inline constexpr uint16_t SCE_ENGINE_ABSENT = SCE_ENGINE_ABSENT_VALUE;
+#else
+#define SCE_ENGINE_ABSENT SCE_ENGINE_ABSENT_VALUE
+#endif
 /** The most ids a table holds: every id is below `SCE_ENGINE_ABSENT`. */
 #define SCE_ENGINE_MAX_IDS 0x3FFFu
 
@@ -195,9 +195,9 @@ typedef struct sce_state_row {
 
 /** The bit of a history row's parent that says the history is deep. */
 #ifdef __cplusplus
-#define SCE_ENGINE_DEEP_BIT (static_cast<std::uint16_t>(0x8000u))
+inline constexpr uint16_t SCE_ENGINE_DEEP_BIT = 0x8000U;
 #else
-#define SCE_ENGINE_DEEP_BIT ((uint16_t)0x8000u)
+#define SCE_ENGINE_DEEP_BIT 0x8000u
 #endif
 
 /** One `<history>`, in 4 bytes: whether it is deep in the top bit of its parent, and its default transition. */
@@ -208,14 +208,14 @@ typedef struct sce_history_row {
 
 /** The bits of a transition row's source that say it is internal and that it has content. */
 #ifdef __cplusplus
-#define SCE_ENGINE_INTERNAL_BIT (static_cast<std::uint16_t>(0x8000u))
+inline constexpr uint16_t SCE_ENGINE_INTERNAL_BIT = 0x8000U;
 #else
-#define SCE_ENGINE_INTERNAL_BIT ((uint16_t)0x8000u)
+#define SCE_ENGINE_INTERNAL_BIT 0x8000u
 #endif
 #ifdef __cplusplus
-#define SCE_ENGINE_CONTENT_BIT (static_cast<std::uint16_t>(0x4000u))
+inline constexpr uint16_t SCE_ENGINE_CONTENT_BIT = 0x4000U;
 #else
-#define SCE_ENGINE_CONTENT_BIT ((uint16_t)0x4000u)
+#define SCE_ENGINE_CONTENT_BIT 0x4000u
 #endif
 
 /**
@@ -227,20 +227,20 @@ typedef struct sce_history_row {
 typedef uint16_t sce_target_t;
 
 #ifdef __cplusplus
-#define SCE_ENGINE_HISTORY_BIT (static_cast<std::uint16_t>(0x8000u))
+inline constexpr uint16_t SCE_ENGINE_HISTORY_BIT = 0x8000U;
 #else
-#define SCE_ENGINE_HISTORY_BIT ((uint16_t)0x8000u)
+#define SCE_ENGINE_HISTORY_BIT 0x8000u
 #endif
 #ifdef __cplusplus
-#define SCE_ENGINE_LIST_BIT (static_cast<std::uint16_t>(0x4000u))
+inline constexpr uint16_t SCE_ENGINE_LIST_BIT = 0x4000U;
 #else
-#define SCE_ENGINE_LIST_BIT ((uint16_t)0x4000u)
+#define SCE_ENGINE_LIST_BIT 0x4000u
 #endif
 /** A row's targets when it has none: a list at the absent position. */
 #ifdef __cplusplus
-#define SCE_TARGET_NONE (static_cast<std::uint16_t>(0x7FFFu))
+inline constexpr uint16_t SCE_TARGET_NONE = 0x7FFFU;
 #else
-#define SCE_TARGET_NONE ((uint16_t)0x7FFFu)
+#define SCE_TARGET_NONE 0x7FFFu
 #endif
 
 /** A target that names the state `state`, made at run time by a walk. */
@@ -261,9 +261,9 @@ typedef struct sce_transition_row {
 
 /** The bit of an entry step that says its state is entered by default. */
 #ifdef __cplusplus
-#define SCE_ENGINE_DEFAULT_ENTRY_BIT (static_cast<std::uint16_t>(0x8000u))
+inline constexpr uint16_t SCE_ENGINE_DEFAULT_ENTRY_BIT = 0x8000U;
 #else
-#define SCE_ENGINE_DEFAULT_ENTRY_BIT ((uint16_t)0x8000u)
+#define SCE_ENGINE_DEFAULT_ENTRY_BIT 0x8000u
 #endif
 /*
  * The rows as the generator writes one in C++: each a `constexpr` function

@@ -714,7 +714,7 @@ private:
     /// Whether a transition names a target: one that names none runs its
     /// content in place and leaves the configuration as it was.
     static bool hasTargets(::SCE::Engine::sce_transition_id_t transition) noexcept {
-        return StatePolicy::ENGINE_TABLES.transitions[transition].targets != SCE_TARGET_NONE;
+        return StatePolicy::ENGINE_TABLES.transitions[transition].targets != ::SCE::Engine::SCE_TARGET_NONE;
     }
 
     // Appendix D's selection: the guard of a transition the event being
@@ -887,10 +887,10 @@ private:
      * microstep of targetless transitions enters nothing and leaves both.
      */
     void settleEntry(const ::SCE::Engine::sce_entered_t &entered) noexcept {
-        if (entered.ended_in != SCE_ENGINE_ABSENT) {
+        if (entered.ended_in != ::SCE::Engine::SCE_ENGINE_ABSENT) {
             terminalState_ = static_cast<State>(entered.ended_in);
         }
-        if (entered.current != SCE_ENGINE_ABSENT) {
+        if (entered.current != ::SCE::Engine::SCE_ENGINE_ABSENT) {
             currentState_ = static_cast<State>(entered.current);
         }
     }

@@ -99,7 +99,7 @@ SCE_ENGINE_PROC void sce_engine_exit_one(const sce_behaviour_t *behaviour, sce_s
     sce_set_remove(behaviour->store.configuration, state);
 }
 
-SCE_ENGINE_PROC void sce_engine_exit_active(sce_behaviour_t *behaviour, uint32_t from, uint32_t to) {
+SCE_ENGINE_PROC void sce_engine_exit_active(const sce_behaviour_t *behaviour, uint32_t from, uint32_t to) {
     /* The last active state of the range is asked for again after each exit,
        so the configuration is read as it shrinks and never copied. A range
        of ids is a subtree, or the whole document, so last first is exit
@@ -133,15 +133,16 @@ SCE_ENGINE_PROC sce_state_id_t sce_engine_enter_one(const sce_document_tables_t 
 
 /* ── The microstep ────────────────────────────────────────────────── */
 
-SCE_ENGINE_PROC void sce_engine_select_transitions(const sce_document_tables_t *tables, sce_behaviour_t *behaviour,
-                                                   sce_event_id_t event, sce_transition_list_t *enabled,
-                                                   const sce_workspace_t *workspace) {
+SCE_ENGINE_PROC void sce_engine_select_transitions(const sce_document_tables_t *tables,
+                                                   const sce_behaviour_t *behaviour, sce_event_id_t event,
+                                                   sce_transition_list_t *enabled, const sce_workspace_t *workspace) {
     /* Appendix D's selectTransitions, and for the null event
        Appendix D's selectEventlessTransitions, by the walk the tables carry. */
     tables->walk->select_transitions(tables, behaviour, event, enabled, workspace);
 }
 
-SCE_ENGINE_PROC sce_entered_t sce_engine_microstep(const sce_document_tables_t *tables, sce_behaviour_t *behaviour,
+SCE_ENGINE_PROC sce_entered_t sce_engine_microstep(const sce_document_tables_t *tables,
+                                                   const sce_behaviour_t *behaviour,
                                                    const sce_transition_id_t *transitions, uint16_t count,
                                                    const sce_workspace_t *workspace) {
     const uint32_t transitions_count = sce_u32(count);
@@ -164,14 +165,14 @@ SCE_ENGINE_PROC sce_entered_t sce_engine_microstep(const sce_document_tables_t *
 }
 
 SCE_ENGINE_PROC sce_entered_t sce_engine_enter_initial_configuration(const sce_document_tables_t *tables,
-                                                                     sce_behaviour_t *behaviour,
+                                                                     const sce_behaviour_t *behaviour,
                                                                      const sce_workspace_t *workspace) {
     /* Appendix D's interpret: enterStates of the document's initial transition. */
     const sce_transition_id_t initial = tables->initial;
     return tables->walk->enter_states(tables, behaviour, &initial, sce_u16(1u), workspace);
 }
 
-SCE_ENGINE_PROC void sce_engine_exit_interpreter(sce_behaviour_t *behaviour) {
+SCE_ENGINE_PROC void sce_engine_exit_interpreter(const sce_behaviour_t *behaviour) {
     /* Appendix D's exitInterpreter: every state of the configuration, in exit
        order, which is descending order. */
     sce_engine_exit_active(behaviour, 0u, SCE_SET_END);

@@ -468,6 +468,7 @@ namespace SCE::Generated::{{ cpp_ns_prefix }}{{ model.name }}{% if model.partiti
 
 {# The rows of this machine's tables are written with the names C writes them
    with (`sce/engine/tables.h`, docs/adr/0236, D1), which are the engine's. #}
+using ::SCE::Engine::SCE_ENGINE_ABSENT;
 using ::SCE::Engine::SCE_ENTRY_STEP;
 using ::SCE::Engine::SCE_HISTORY_ROW;
 using ::SCE::Engine::SCE_STATE_KIND_ATOMIC;
@@ -478,6 +479,7 @@ using ::SCE::Engine::SCE_STATE_ROW;
 using ::SCE::Engine::SCE_TARGET_COUNT;
 using ::SCE::Engine::SCE_TARGET_HISTORY;
 using ::SCE::Engine::SCE_TARGET_LIST;
+using ::SCE::Engine::SCE_TARGET_NONE;
 using ::SCE::Engine::SCE_TARGET_STATE;
 using ::SCE::Engine::SCE_TRANSITION_ROW;
 using ::SCE::Engine::sce_event_id_t;

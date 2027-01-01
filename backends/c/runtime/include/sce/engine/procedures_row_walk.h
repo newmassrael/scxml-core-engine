@@ -50,7 +50,7 @@ SCE_ENGINE_LOCAL const uint16_t *candidates_of(const sce_document_tables_t *tabl
     return SCE_ENGINE_NULL;
 }
 
-SCE_ENGINE_LOCAL void select_transition_from_rows(const sce_document_tables_t *tables, sce_behaviour_t *behaviour,
+SCE_ENGINE_LOCAL void select_transition_from_rows(const sce_document_tables_t *tables, const sce_behaviour_t *behaviour,
                                                   sce_event_id_t event, sce_transition_list_t *enabled,
                                                   const sce_workspace_t *workspace) {
     (void)workspace;
@@ -73,7 +73,7 @@ SCE_ENGINE_LOCAL void select_transition_from_rows(const sce_document_tables_t *t
     }
 }
 
-SCE_ENGINE_LOCAL void exit_states_from_rows(const sce_document_tables_t *tables, sce_behaviour_t *behaviour,
+SCE_ENGINE_LOCAL void exit_states_from_rows(const sce_document_tables_t *tables, const sce_behaviour_t *behaviour,
                                             const sce_transition_id_t *transitions, uint16_t count,
                                             const sce_workspace_t *workspace) {
     (void)workspace;
@@ -97,7 +97,8 @@ SCE_ENGINE_LOCAL void exit_states_from_rows(const sce_document_tables_t *tables,
     }
 }
 
-SCE_ENGINE_LOCAL sce_entered_t enter_states_from_rows(const sce_document_tables_t *tables, sce_behaviour_t *behaviour,
+SCE_ENGINE_LOCAL sce_entered_t enter_states_from_rows(const sce_document_tables_t *tables,
+                                                      const sce_behaviour_t *behaviour,
                                                       const sce_transition_id_t *transitions, uint16_t count,
                                                       const sce_workspace_t *workspace) {
     (void)workspace;

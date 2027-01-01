@@ -76,15 +76,15 @@ SCE_ENGINE_BEGIN
 /* ── The procedures a document's tables name ─────────────────────── */
 
 /** Appendix D's selectTransitions, or selectEventlessTransitions for the null event, as a walk makes it. */
-typedef void (*sce_select_transitions_fn)(const sce_document_tables_t *tables, sce_behaviour_t *behaviour,
+typedef void (*sce_select_transitions_fn)(const sce_document_tables_t *tables, const sce_behaviour_t *behaviour,
                                           sce_event_id_t event, sce_transition_list_t *enabled,
                                           const sce_workspace_t *workspace);
 /** Appendix D's exitStates over a microstep's transitions, as a walk forms it. */
-typedef void (*sce_exit_states_fn)(const sce_document_tables_t *tables, sce_behaviour_t *behaviour,
+typedef void (*sce_exit_states_fn)(const sce_document_tables_t *tables, const sce_behaviour_t *behaviour,
                                    const sce_transition_id_t *transitions, uint16_t count,
                                    const sce_workspace_t *workspace);
 /** Appendix D's enterStates over a microstep's transitions, as a walk forms it. */
-typedef sce_entered_t (*sce_enter_states_fn)(const sce_document_tables_t *tables, sce_behaviour_t *behaviour,
+typedef sce_entered_t (*sce_enter_states_fn)(const sce_document_tables_t *tables, const sce_behaviour_t *behaviour,
                                              const sce_transition_id_t *transitions, uint16_t count,
                                              const sce_workspace_t *workspace);
 
@@ -308,7 +308,7 @@ SCE_ENGINE_PROC void sce_engine_add_once(sce_transition_list_t *list, sce_transi
 SCE_ENGINE_PROC void sce_engine_exit_one(const sce_behaviour_t *behaviour, sce_state_id_t state);
 
 /** Every active state from `from` to `to` exited, last first, as the configuration shrinks (the microstep). */
-SCE_ENGINE_PROC void sce_engine_exit_active(sce_behaviour_t *behaviour, uint32_t from, uint32_t to);
+SCE_ENGINE_PROC void sce_engine_exit_active(const sce_behaviour_t *behaviour, uint32_t from, uint32_t to);
 
 /**
  * One state of an entry set entered: added to the configuration and, unless

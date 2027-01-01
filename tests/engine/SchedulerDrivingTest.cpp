@@ -46,6 +46,7 @@ enum class TinyHistory {};
 
 // The engine's names, which the rows below are written with.
 using ::SCE::Engine::sce_document_tables_t;
+using ::SCE::Engine::SCE_ENGINE_ABSENT;
 using ::SCE::Engine::sce_event_id_t;
 using ::SCE::Engine::sce_selection_rows_t;
 using ::SCE::Engine::SCE_STATE_KIND_ATOMIC;

@@ -103,7 +103,7 @@ SCE_ENGINE_LOCAL bool enables(const sce_selection_rows_t *selection, sce_transit
    whose guard holds (docs/adr/0127). A guard runs only for a transition the
    event enables. Tables without selection rows ask the machine. */
 SCE_ENGINE_LOCAL sce_transition_id_t first_enabled(const sce_document_tables_t *tables, sce_state_id_t state,
-                                                   sce_event_id_t event, sce_behaviour_t *behaviour) {
+                                                   sce_event_id_t event, const sce_behaviour_t *behaviour) {
     const sce_selection_rows_t *const selection = tables->selection;
     if (selection == SCE_ENGINE_NULL) {
         if (behaviour->ops->first_enabled_transition == SCE_ENGINE_NULL) {
@@ -121,7 +121,7 @@ SCE_ENGINE_LOCAL sce_transition_id_t first_enabled(const sce_document_tables_t *
     return SCE_ENGINE_ABSENT;
 }
 
-SCE_ENGINE_LOCAL void select_transitions_on_tree(const sce_document_tables_t *tables, sce_behaviour_t *behaviour,
+SCE_ENGINE_LOCAL void select_transitions_on_tree(const sce_document_tables_t *tables, const sce_behaviour_t *behaviour,
                                                  sce_event_id_t event, sce_transition_list_t *enabled,
                                                  const sce_workspace_t *workspace) {
     const sce_state_word_t *const configuration = behaviour->store.configuration;
@@ -164,6 +164,23 @@ SCE_ENGINE_LOCAL void select_transitions_on_tree(const sce_document_tables_t *ta
 
 /* ── Domains and exit sets ────────────────────────────────────────── */
 
+/* What one target of a list stands for, added to `effective`: the state it
+   names, or what the history it names answers. The first state added. */
+SCE_ENGINE_LOCAL sce_state_id_t effective_states_of_target(const sce_document_tables_t *tables,
+                                                           const sce_run_store_t *store, sce_target_t target,
+                                                           sce_state_word_t *effective,
+                                                           const sce_workspace_t *workspace) {
+    if (sce_target_is_history(target)) {
+        if (tables->history == SCE_ENGINE_NULL) {
+            sce_engine_fault();
+        }
+        return tables->history->effective(tables, store, sce_target_id(target), effective, workspace);
+    }
+    const sce_state_id_t state = sce_target_id(target);
+    sce_set_add(effective, state);
+    return state;
+}
+
 /* Appendix D's getEffectiveTargetStates over a list of targets, into
    `effective`: the states the list stands for, each history dereferenced to
    what it recorded or to its default. The first of them the list names. */
@@ -175,16 +192,7 @@ SCE_ENGINE_LOCAL sce_state_id_t effective_target_states(const sce_document_table
     sce_state_id_t first = SCE_ENGINE_ABSENT;
     const uint32_t targets_count = sce_u32(count);
     for (uint32_t i = 0u; i < targets_count; ++i) {
-        sce_state_id_t added = SCE_ENGINE_ABSENT;
-        if (sce_target_is_history(targets[i])) {
-            if (tables->history == SCE_ENGINE_NULL) {
-                sce_engine_fault();
-            }
-            added = tables->history->effective(tables, store, sce_target_id(targets[i]), effective, workspace);
-        } else {
-            added = sce_target_id(targets[i]);
-            sce_set_add(effective, added);
-        }
+        const sce_state_id_t added = effective_states_of_target(tables, store, targets[i], effective, workspace);
         if (sce_is_absent(first)) {
             first = added;
         }
@@ -252,6 +260,26 @@ SCE_ENGINE_PROC uint16_t sce_engine_compute_exit_set(const sce_document_tables_t
     return domain;
 }
 
+/* The domain whose active descendants two exit scopes both exit, when they
+   are not both `SCE_EXIT_ALL`; `SCE_ENGINE_ABSENT` when they share none. */
+SCE_ENGINE_LOCAL sce_state_id_t shared_exit_domain(const sce_document_tables_t *tables, uint16_t one, uint16_t other) {
+    /* Two subtrees of one tree are nested or apart, so the states both scopes
+       exit are those the narrower one exits, or none. */
+    if (sce_u32(one) == SCE_EXIT_ALL) {
+        return other;
+    }
+    if (sce_u32(other) == SCE_EXIT_ALL) {
+        return one;
+    }
+    if ((sce_u32(one) == sce_u32(other)) || sce_tables_is_descendant(tables, other, one)) {
+        return other;
+    }
+    if (sce_tables_is_descendant(tables, one, other)) {
+        return one;
+    }
+    return SCE_ENGINE_ABSENT;
+}
+
 SCE_ENGINE_PROC bool sce_engine_scopes_meet(const sce_document_tables_t *tables, uint16_t one, uint16_t other,
                                             const sce_state_word_t *configuration, uint16_t words) {
     if ((sce_u32(one) == SCE_EXIT_NOTHING) || (sce_u32(other) == SCE_EXIT_NOTHING)) {
@@ -260,18 +288,8 @@ SCE_ENGINE_PROC bool sce_engine_scopes_meet(const sce_document_tables_t *tables,
     if ((sce_u32(one) == SCE_EXIT_ALL) && (sce_u32(other) == SCE_EXIT_ALL)) {
         return !sce_is_absent(sce_set_first_from(configuration, words, 0u));
     }
-    /* Two subtrees of one tree are nested or apart, so the states both scopes
-       exit are those the narrower one exits, or none. */
-    sce_state_id_t domain = SCE_ENGINE_ABSENT;
-    if (sce_u32(one) == SCE_EXIT_ALL) {
-        domain = other;
-    } else if (sce_u32(other) == SCE_EXIT_ALL) {
-        domain = one;
-    } else if ((sce_u32(one) == sce_u32(other)) || sce_tables_is_descendant(tables, other, one)) {
-        domain = other;
-    } else if (sce_tables_is_descendant(tables, one, other)) {
-        domain = one;
-    } else {
+    const sce_state_id_t domain = shared_exit_domain(tables, one, other);
+    if (sce_is_absent(domain)) {
         return false;
     }
     return sce_set_meets(configuration, words, sce_u32(domain) + 1u,
@@ -307,7 +325,7 @@ SCE_ENGINE_LOCAL void compute_states_to_exit(const sce_document_tables_t *tables
     }
 }
 
-SCE_ENGINE_LOCAL void exit_states(const sce_document_tables_t *tables, sce_behaviour_t *behaviour,
+SCE_ENGINE_LOCAL void exit_states(const sce_document_tables_t *tables, const sce_behaviour_t *behaviour,
                                   const sce_transition_id_t *transitions, uint16_t count,
                                   const sce_workspace_t *workspace) {
     const uint16_t words = behaviour->store.words;
@@ -339,7 +357,6 @@ SCE_ENGINE_LOCAL void exit_states(const sce_document_tables_t *tables, sce_behav
    cursor names. */
 SCE_ENGINE_LOCAL bool listed_target(const sce_document_tables_t *tables, const sce_run_store_t *store, uint8_t source,
                                     uint16_t id, uint16_t cursor, sce_target_t *target, uint16_t *next) {
-    sce_transition_id_t transition = SCE_ENGINE_ABSENT;
     if (sce_u32(source) == sce_u32(SCE_LISTED_RECORDED)) {
         const sce_state_id_t state = tables->history->recorded_from(store, id, cursor);
         if (sce_is_absent(state)) {
@@ -349,13 +366,11 @@ SCE_ENGINE_LOCAL bool listed_target(const sce_document_tables_t *tables, const s
         *next = sce_u16(sce_u32(state) + 1u);
         return true;
     }
-    if (sce_u32(source) == sce_u32(SCE_LISTED_INITIAL)) {
-        transition = sce_tables_initial(tables, id);
-        if (sce_is_absent(transition)) {
-            return false;
-        }
-    } else {
-        transition = sce_tables_history_default(tables, id);
+    const bool of_initial = sce_u32(source) == sce_u32(SCE_LISTED_INITIAL);
+    const sce_transition_id_t transition =
+        of_initial ? sce_tables_initial(tables, id) : sce_tables_history_default(tables, id);
+    if (of_initial && sce_is_absent(transition)) {
+        return false;
     }
     uint16_t count = 0u;
     const sce_target_t *const targets = sce_tables_targets(tables, transition, &count);
@@ -580,7 +595,7 @@ SCE_ENGINE_LOCAL sce_state_id_t current_state(const sce_document_tables_t *table
     return current;
 }
 
-SCE_ENGINE_LOCAL sce_entered_t enter_states(const sce_document_tables_t *tables, sce_behaviour_t *behaviour,
+SCE_ENGINE_LOCAL sce_entered_t enter_states(const sce_document_tables_t *tables, const sce_behaviour_t *behaviour,
                                             const sce_transition_id_t *transitions, uint16_t count,
                                             const sce_workspace_t *workspace) {
     const uint16_t words = behaviour->store.words;
