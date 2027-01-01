@@ -113,14 +113,16 @@ use crate::peers::{
 use crate::router::Standing;
 use crate::values::wire::{self as value_wire, Subscribe, Value as WireValue, ValueEndReason};
 use crate::values::PublishedValues;
+use sce_rust_crypto::blobs::HandleKey;
 use sce_rust_crypto::equal::same_secret;
 use sce_rust_runtime::Principal;
 use sce_rust_session_store::{
-    Exchange, Failure, Holder, Join, Joined, Joining, MembershipStore, Revocation, Terms,
+    BlobStore, Exchange, Failure, Holder, Join, Joined, Joining, MembershipStore, Revocation, Terms,
 };
 
 use self::subscriptions::{Live, Owes, Refused, Subscriptions};
 
+mod blobs;
 mod subscriptions;
 #[cfg(test)]
 mod value_suite;
@@ -1078,6 +1080,8 @@ struct Shared {
     /// The subscriptions to the values the server's sessions publish
     /// ([`HttpsServer::keep_subscriptions`]).
     subscriptions: OnceLock<Arc<Subscriptions>>,
+    /// What its clients may ask of the store's blobs ([`HttpsServer::keep_blobs`]).
+    blobs: OnceLock<blobs::Kept>,
 }
 
 /// The members of the open machines a server binds the instances of (docs/adr/0113, D4): the
@@ -1217,6 +1221,7 @@ impl HttpsServer {
                 members: OnceLock::new(),
                 principals: OnceLock::new(),
                 subscriptions: OnceLock::new(),
+                blobs: OnceLock::new(),
             }),
         })
     }
@@ -1323,6 +1328,19 @@ impl HttpsServer {
         if let Some(subscriptions) = Subscriptions::new(values, machine, wake) {
             let _ = self.shared.subscriptions.set(subscriptions);
         }
+    }
+
+    /// Serve the blob routes of the clients `machine` is bound to (docs/adr/0153, D6; SCE_MESH.md
+    /// section 22.10): each uploads to, downloads from and lets go of the blobs it has a grant of in
+    /// `store`, the one the machine's pool keeps its sessions in, by handles made under `handles`,
+    /// the key the pool's are ([`HandleKey::from_keyring`]), within what its binding declares under
+    /// `blobs:`. The transfers of an instance of an open machine need its members
+    /// ([`Self::keep_members`]). Given once, before the server serves; a second call is ignored.
+    pub fn keep_blobs(&self, store: Arc<dyn BlobStore>, handles: &HandleKey, machine: &Machine) {
+        let _ = self
+            .shared
+            .blobs
+            .set(blobs::Kept::new(&store, handles, machine));
     }
 
     /// Judge the proofs of a person an instance's join says will follow (`Sce-Mesh-Joining:
@@ -1514,14 +1532,17 @@ impl HttpsServer {
 }
 
 impl front::Behind for HttpsServer {
-    type Body = Full<Bytes>;
+    type Body = blobs::Carried;
 
     fn front(&self) -> &Arc<Front> {
         &self.shared.front
     }
 
-    async fn answer(self, request: Request<Incoming>, came: Came) -> Response<Full<Bytes>> {
+    async fn answer(self, request: Request<Incoming>, came: Came) -> Response<blobs::Carried> {
         let front = Arc::clone(&self.shared.front);
+        if let Some(route) = blobs::route(&self.shared, &request) {
+            return blobs::transfer(self.shared, route, request, came).await;
+        }
         let answered = exchange(self.shared, request, came).await;
         // docs/adr/0109, D16: every exchange the server answers, by the status of its answer,
         // counted before the answer leaves.
@@ -1531,7 +1552,7 @@ impl front::Behind for HttpsServer {
             },
             1,
         );
-        answered.response
+        answered.response.map(blobs::Carried::Whole)
     }
 }
 
@@ -2146,7 +2167,10 @@ struct Entered {
 
 /// Why a request was not.
 enum Barred {
-    Shed(ServerShed, ResponseStatus, Duration),
+    /// Past a rate of the edge, which would take the request after so long: `429`.
+    Limited(Duration),
+    /// A store it is judged by did not answer: `503`.
+    NoStore,
     /// The name is not proved: `401`.
     Unproved,
     /// It signed a value of the freshness step that is taken no more: `401` with the present one.
@@ -2163,7 +2187,6 @@ async fn let_in(
 ) -> Result<Entered, Barred> {
     let name = claim.name.clone();
     let fresh = header_field(&claim.headers, FRESH_HEADER);
-    let limited = |wait| Barred::Shed(ServerShed::Rate, ResponseStatus::TooManyRequests, wait);
     // docs/adr/0109, D2: while the failed authentications of the name or of the address are past
     // their rate, the authenticator is not run, so a guess costs the guesser the rate and the
     // server no check. Asked once the request has its place among the names being proved, so that
@@ -2175,7 +2198,7 @@ async fn let_in(
     if let Verdict::Refused { wait } =
         shared.edge(|edge, now| edge.may_authenticate(Some(&name), address, now))
     {
-        return Err(limited(wait));
+        return Err(Barred::Limited(wait));
     }
     // A check of the program's that panicked judged nothing, so the client is not at fault then
     // either; the panic is the program's to see in its own log.
@@ -2209,16 +2232,10 @@ async fn let_in(
         },
         // A store that failed is no failed authentication of the client's: it counts against no
         // rate.
-        Admission::Unavailable => {
-            return Err(Barred::Shed(
-                ServerShed::Store,
-                ResponseStatus::ServiceUnavailable,
-                shared.settings.retry_after,
-            ))
-        }
+        Admission::Unavailable => return Err(Barred::NoStore),
     };
     if let Verdict::Refused { wait } = shared.edge(|edge, now| edge.client(&name, now)) {
-        return Err(limited(wait));
+        return Err(Barred::Limited(wait));
     }
     // docs/adr/0117, D4: under the `key` authenticator a request signs a value of the freshness
     // step this server gave the name, of the present step or of the one before. One that signs an
@@ -2231,7 +2248,7 @@ async fn let_in(
     // A name taken for the first time is held to the rate at which its address takes new names.
     if entered.new {
         if let Verdict::Refused { wait } = shared.edge(|edge, now| edge.new_name(address, now)) {
-            return Err(limited(wait));
+            return Err(Barred::Limited(wait));
         }
     }
     Ok(entered)
@@ -2465,6 +2482,10 @@ async fn exchange(shared: Arc<Shared>, request: Request<Incoming>, came: Came) -
     if let Some(machine) = signs_in(&settings.base_path, request.uri().path()) {
         return sign_in(&shared, request.method(), machine).await;
     }
+    // A request of a method a blob route takes is none of the exchange's (`blobs::route`).
+    if let Some(methods) = blobs::taken_at(&shared, request.uri().path()) {
+        return only(HeaderValue::from_static(methods));
+    }
     let client = client_of(&settings.base_path, request.uri().path());
     let open = client.is_some_and(|(_, name)| instance_of(name).is_some());
     let method = if request.method() == Method::POST {
@@ -2527,7 +2548,16 @@ async fn exchange(shared: Arc<Shared>, request: Request<Incoming>, came: Came) -
         key: signed_by,
     } = match let_in(&shared, claim, address).await {
         Ok(entered) => entered,
-        Err(Barred::Shed(reason, status, wait)) => return shared.shed(reason, status, wait),
+        Err(Barred::Limited(wait)) => {
+            return shared.shed(ServerShed::Rate, ResponseStatus::TooManyRequests, wait)
+        }
+        Err(Barred::NoStore) => {
+            return shared.shed(
+                ServerShed::Store,
+                ResponseStatus::ServiceUnavailable,
+                settings.retry_after,
+            )
+        }
         Err(Barred::Unproved) => return shared.unauthorized(),
         Err(Barred::Stale(present)) => return stale(settings, &present, answered.as_ref()),
     };
@@ -3463,6 +3493,7 @@ mod tests {
     use super::*;
     use crate::addressed::{Addressee, PersonTag};
 
+    mod blobs;
     mod holding;
     mod incarnations;
     mod leaving;
@@ -6390,13 +6421,23 @@ mod tests {
             port: Arc<dyn IdentityProof>,
             proof: PersonProof,
         ) -> Self {
+            Self::set(ServerSettings::default(), store, port, proof)
+        }
+
+        /// [`Self::over`], the server held to `settings`.
+        fn set(
+            settings: ServerSettings,
+            store: Arc<sce_rust_session_store::MemoryStore>,
+            port: Arc<dyn IdentityProof>,
+            proof: PersonProof,
+        ) -> Self {
             let host = OfInstances {
                 judged: Arc::new(Mutex::new(Vec::new())),
                 answer: Arc::new(Mutex::new(Durability::Now)),
             };
             let recording = Arc::new(sce_rust_metrics::recording::Recording::new());
             let server = HttpsServer::observed(
-                ServerSettings::default(),
+                settings,
                 Authenticator::Key(KeyPins::first_use(Arc::new(MemoryCredentials::new()))),
                 |name: &str| instance_of(name).is_some_and(|(machine, _)| machine == "phone"),
                 host.clone(),
