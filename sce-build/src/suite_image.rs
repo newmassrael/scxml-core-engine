@@ -136,6 +136,16 @@ pub struct ImageTriggers {
     pub trigger_events: Vec<u16>,
 }
 
+/// One `<invoke>` of a PTC: entering the state and staying in it to the end of
+/// the macrostep creates the PTC, and leaving it removes it (P9).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ImageInvocation {
+    /// The state, by its row.
+    pub state: u16,
+    /// The PTC's name in the configuration.
+    pub ptc: String,
+}
+
 /// The structure of one test component.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ImageComponent {
@@ -150,6 +160,12 @@ pub struct ImageComponent {
     pub pool: Vec<u16>,
     pub initial: u16,
     pub bounds: MicrostepBounds,
+    /// The microsteps a macrostep of the component is cut at: the length its
+    /// document is proven to take (docs/adr/0242, D6).
+    pub ceiling: u32,
+    /// The PTCs the component creates, each with the state that invokes it
+    /// (P9), in document order.
+    pub invocations: Vec<ImageInvocation>,
     pub selection: ImageTriggers,
     /// What runs in each state and on each transition ([`program`]).
     pub program: ImageProgram,
@@ -289,6 +305,36 @@ impl ImageComponent {
             })
             .collect::<Result<Vec<_>, ImageError>>()?;
 
+        let invocations = model
+            .test_component
+            .iter()
+            .flat_map(|profile| &profile.invocations)
+            .map(|invocation| {
+                let state = tables
+                    .states
+                    .iter()
+                    .position(|row| row.id == invocation.state)
+                    .ok_or_else(|| {
+                        malformed(format!(
+                            "an invocation of the state '{}', which has no row",
+                            invocation.state
+                        ))
+                    })?;
+                let ptc = invocation.id.clone().ok_or_else(|| {
+                    ImageError::Unsupported(format!(
+                        "an <invoke> in the state '{}' names no PTC by an `id`",
+                        invocation.state
+                    ))
+                })?;
+                Ok(ImageInvocation {
+                    state: narrow(state, "the states")?,
+                    ptc,
+                })
+            })
+            .collect::<Result<Vec<_>, ImageError>>()?;
+        let ceiling = crate::test_component::macrostep_ceiling(model)
+            .map_err(|why| ImageError::Unsupported(why.to_string()))?;
+
         Ok(ImageComponent {
             name: name.to_string(),
             events: events.into_iter().map(str::to_string).collect(),
@@ -298,6 +344,8 @@ impl ImageComponent {
             pool,
             initial: tables.initial,
             bounds: tables.bounds,
+            ceiling,
+            invocations,
             selection: ImageTriggers {
                 first_written: selection.first_written,
                 triggers,
@@ -325,6 +373,13 @@ impl ImageComponent {
         let state = |id: u16| usize::from(id) < states;
         let state_or_absent = |id: u16| id == ABSENT || state(id);
         let transition = |id: u16| usize::from(id) < transitions;
+        if !self
+            .invocations
+            .iter()
+            .all(|invocation| state(invocation.state))
+        {
+            return Err(malformed("an invocation in a state that is not there"));
+        }
         let target = |word: u16| {
             if word & TOP_BIT != 0 {
                 usize::from(word & !TOP_BIT) < histories

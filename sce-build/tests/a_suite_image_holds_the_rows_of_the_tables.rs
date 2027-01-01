@@ -611,3 +611,45 @@ fn the_document_states_the_status_of_the_surface() {
         .expect("a status line");
     assert_eq!(stated.trim(), SUITE_IMAGE_STATUS);
 }
+
+/// The PTCs a component creates are in its image with the states that invoke
+/// them, and so is the length a macrostep is cut at (P9, docs/adr/0242, D6).
+#[test]
+fn a_component_creates_what_its_document_invokes() {
+    let found = lowered_components();
+    let bytes = image_of(&found).to_bytes().expect("bytes");
+    let read = SuiteImage::from_bytes(&bytes).expect("read");
+
+    let mut creators = 0;
+    for ((name, model), component) in found.iter().zip(&read.components) {
+        let declared = model
+            .test_component
+            .as_ref()
+            .map_or(&[][..], |profile| profile.invocations.as_slice());
+        let held: Vec<(&str, &str)> = component
+            .invocations
+            .iter()
+            .map(|invocation| {
+                (
+                    component.states[usize::from(invocation.state)]
+                        .name
+                        .as_str(),
+                    invocation.ptc.as_str(),
+                )
+            })
+            .collect();
+        let written: Vec<(&str, &str)> = declared
+            .iter()
+            .map(|invocation| {
+                (
+                    invocation.state.as_str(),
+                    invocation.id.as_deref().expect("an id"),
+                )
+            })
+            .collect();
+        assert_eq!(held, written, "{name}");
+        assert!(component.ceiling > 0, "{name}");
+        creators += usize::from(!held.is_empty());
+    }
+    assert!(creators > 0, "no component of the fixtures creates a PTC");
+}

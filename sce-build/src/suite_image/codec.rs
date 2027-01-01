@@ -17,8 +17,8 @@ use super::tables::{
 };
 use super::types::{ImageValue, IntType, TypeDescriptor, UnionCase};
 use super::{
-    malformed, ImageComponent, ImageError, ImageHistory, ImageState, ImageTransition,
-    ImageTriggers, Provenance, SuiteImage, MAGIC, SUITE_IMAGE_VERSION,
+    malformed, ImageComponent, ImageError, ImageHistory, ImageInvocation, ImageState,
+    ImageTransition, ImageTriggers, Provenance, SuiteImage, MAGIC, SUITE_IMAGE_VERSION,
 };
 
 const SECTION_COUNT: usize = 8;
@@ -288,6 +288,11 @@ impl Writer {
         ] {
             self.count(bound)?;
         }
+        self.u32(component.ceiling);
+        self.list(&component.invocations, |w, invocation| {
+            w.u16(invocation.state);
+            w.string(&invocation.ptc)
+        })?;
         self.words(&component.selection.first_written)?;
         self.words(&component.selection.triggers)?;
         self.words(&component.selection.trigger_events)?;
@@ -608,6 +613,13 @@ impl<'a> Reader<'a> {
                 depth: self.u32()? as usize,
                 entry_walk: self.u32()? as usize,
             },
+            ceiling: self.u32()?,
+            invocations: self.list(|r| {
+                Ok(ImageInvocation {
+                    state: r.u16()?,
+                    ptc: r.string()?,
+                })
+            })?,
             selection: ImageTriggers {
                 first_written: self.words()?,
                 triggers: self.words()?,

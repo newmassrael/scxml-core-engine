@@ -72,6 +72,8 @@ a `u32` length and that many bytes, 4 str the name of an enum's variant.
 | pool | list of `u16`: each list of targets, its count first |
 | initial | `u16`, the document's initial transition |
 | bounds | five `u32`: configuration, enabled, history defaults, depth, entry walk |
+| ceiling | `u32`, the microsteps a macrostep is cut at (docs/adr/0242, D6) |
+| invocations | list of: `u16` state, str PTC id; in document order (P9) |
 | first written | list of `u16`: for each state, and one past the last, its first written transition |
 | triggers | list of `u16`: for each transition, the position of its events in the next list, or 0x3FFF |
 | trigger events | list of `u16`: each distinct list once, its count first, the events ascending |

@@ -336,6 +336,12 @@ struct Bounds {
     std::uint32_t entryWalk = 0;
 };
 
+/// An `<invoke>` of a PTC, in the state that creates it (P9).
+struct Invocation {
+    std::uint16_t state = 0;
+    std::string ptc;
+};
+
 struct Component {
     std::string name;
     std::vector<std::string> events;
@@ -345,6 +351,9 @@ struct Component {
     std::vector<std::uint16_t> pool;
     std::uint16_t initial = 0;
     Bounds bounds;
+    /// The microsteps a macrostep of the component is cut at.
+    std::uint32_t ceiling = 0;
+    std::vector<Invocation> invocations;
     std::vector<std::uint16_t> firstWritten;
     std::vector<std::uint16_t> triggers;
     std::vector<std::uint16_t> triggerEvents;
@@ -1062,6 +1071,13 @@ public:
         out.bounds.historyDefaults = u32();
         out.bounds.depth = u32();
         out.bounds.entryWalk = u32();
+        out.ceiling = u32();
+        out.invocations = list([](Reader &r) {
+            Invocation invocation;
+            invocation.state = r.u16();
+            invocation.ptc = r.string();
+            return invocation;
+        });
         out.firstWritten = words();
         out.triggers = words();
         out.triggerEvents = words();
@@ -1285,6 +1301,9 @@ inline void checkComponent(const Component &component) {
         require(stateOrAbsent(source) && targets, "a transition row that names what is not there");
     }
     require(transition(component.initial), "an initial transition that is not there");
+    for (const Invocation &invocation : component.invocations) {
+        require(state(invocation.state), "an invocation in a state that is not there");
+    }
 
     const std::size_t events = component.events.size();
     require(component.firstWritten.size() == states + 1, "first written transitions for other states");
