@@ -13350,6 +13350,10 @@ warnings = "deny"
         // shape a generated codec must reach.
         lib_rs.push_str("#![no_std]\n");
     }
+    // The crate names the runtime it declares: a set whose units name nothing
+    // of it leaves the dependency unused, which a build that denies warnings
+    // refuses.
+    lib_rs.push_str("use sce_forge_runtime as _;\n");
     let mut seen: HashSet<String> = HashSet::new();
     for (filename, content) in &all_files {
         let path = std::path::Path::new(filename);
