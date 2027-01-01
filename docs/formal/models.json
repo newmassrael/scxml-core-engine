@@ -5108,19 +5108,23 @@
       "runs": [
         {
           "config": "BlobStore.cfg",
-          "expect": "holds"
+          "expect": "holds",
+          "states": 268057
         },
         {
           "config": "BlobStore_two_contents.cfg",
-          "expect": "holds"
+          "expect": "holds",
+          "states": 448376
         },
         {
           "config": "BlobStore_three_uploads.cfg",
-          "expect": "holds"
+          "expect": "holds",
+          "states": 537008
         },
         {
           "config": "BlobStore_live.cfg",
-          "expect": "holds"
+          "expect": "holds",
+          "states": 111117
         },
         {
           "config": "BlobStore_live_without_fairness.cfg",
