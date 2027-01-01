@@ -42,13 +42,15 @@ impl TargetId {
         self.0.trim_start_matches('#')
     }
 
-    /// True for W3C-reserved targets (#_parent, #_child, #_internal, #_scxml_)
-    /// which never reach transport dispatch.
+    /// Whether it names a session of the machine's own tree, which the engine delivers to and no
+    /// binding carries: a name that begins with `#_`, which SCXML keeps for `#_internal`,
+    /// `#_parent`, `#_scxml_<sessionid>` and the session of an `<invoke>`, `#_<invokeid>`, or the
+    /// location a session publishes.
     pub fn is_internal(&self) -> bool {
-        matches!(
-            self.0.as_str(),
-            "#_parent" | "#_child" | "#_internal" | "#_scxml_"
-        )
+        self.0.starts_with("#_")
+            || self
+                .0
+                .starts_with(crate::host_processor_analyzer::SESSION_LOCATION_PREFIX)
     }
 }
 
@@ -115,9 +117,17 @@ mod tests {
         assert_eq!(TargetId::new("motor").unwrap().name(), "motor");
     }
 
+    /// Red if a send to a child a machine invokes is looked for among the bindings of its deployment.
     #[test]
-    fn is_internal_matches_w3c_reserved() {
-        for t in ["#_parent", "#_child", "#_internal", "#_scxml_"] {
+    fn a_session_of_the_machines_own_tree_is_internal() {
+        for t in [
+            "#_parent",
+            "#_internal",
+            "#_scxml_",
+            "#_scxml_7",
+            "#_loan",
+            "sce://scxml/7",
+        ] {
             assert!(
                 TargetId::new(t).unwrap().is_internal(),
                 "{t} should be internal"
@@ -127,7 +137,7 @@ mod tests {
 
     #[test]
     fn is_internal_rejects_user_targets() {
-        for t in ["#motor", "#display", "#logger", "#_parentX"] {
+        for t in ["#motor", "#display", "#logger", "mesh://phone/a1"] {
             assert!(
                 !TargetId::new(t).unwrap().is_internal(),
                 "{t} should not be internal"
