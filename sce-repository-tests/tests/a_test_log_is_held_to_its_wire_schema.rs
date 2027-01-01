@@ -237,6 +237,7 @@ fn configuration() -> Configuration {
             ("Echo".to_string(), ids(&["q"])),
         ]),
         timers_of_type: BTreeMap::from([("Tester".to_string(), ids(&["t", "s"]))]),
+        capacities_of_type: BTreeMap::new(),
         connections: vec![(Endpoint::new("mtc", "p"), Endpoint::new("echo", "q"))],
         mappings: vec![(Endpoint::new("mtc", "sut"), "sut".to_string())],
     }
