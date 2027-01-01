@@ -584,6 +584,34 @@ Each amendment comes from the independent review of this record (2026-11-28); th
 12. **A host carries the data of every language.** The compiled data is ICU4X's whole; trimming it to the languages a
     build names (Consequences) is not done here.
 
+## Decided while building step 6
+
+1. **A unit is of a message set, and not of a catalog.** A build writes `<message set>_text.rs` from all the catalogs
+   of a set, the plan of each case in each language of `languages.supported`, and one `languages.rs`, the type of those
+   languages. Every set implements the formatter's trait for that one type, so a case with no text in a language, or a
+   set shown in a language of its own, does not compile. A plan two languages share is written once.
+2. **No catalog is written alone.** `generate` of one catalog, and a build under no `languages:`, are refused on Rust
+   with `generate/invalid-config`, which names `orchestrate --deploy`: a unit is of all of a set's catalogs in all of a
+   deployment's languages. `check` judges a catalog alone as before.
+3. **Lookup goes by CLDR before it shortens a tag.** RFC 4647 section 3.4 takes subtags off a preference from its end,
+   so `zh-TW` would be shown in `zh`, whose script is another, and `pt-AO` in Brazil's Portuguese. Each preference is
+   tried as itself and along its parent locales but the root, and then by the RFC's steps. What no preference reaches is
+   the default.
+4. **The host chooses once, by a type.** `Presentation` holds the language and the zone and writes a message of any set.
+   It is made from a person's preferences, or from a language a person chose. The zone is a function the host gives,
+   from an instant in seconds to the seconds it is ahead of UTC then, as the transitions of a zone are tabled.
+5. **An open enum selects no message**, as it is no message set: a number no variant names has no name to choose by.
+6. **The pin is an entry of the closure by what a document writes.** A catalog, a codec of a grammar, and a document
+   that writes the type `regexp` or calls a function that reads Unicode data carry the pin's digest under the key
+   `unicode-pin` in their source hash, and a document that writes none of them does not move with the pin. The words are
+   read in every attribute and every text but a comment, so a label that names one is an entry too many, never one too
+   few. The key is no path: a build outside this repository reads the same pin from the generator.
+7. **A unit holds its versions.** It states the Unicode and CLDR versions its catalogs were checked by and is refused at
+   compile time by a formatter of others, as the units of ADR 0149 are.
+8. **The texts are one file, read on both targets.** `texts.json` holds each fixture message in each language as it is
+   read, and the characters that do not show (the isolates, the marks of a right-to-left sign, the narrow space before
+   AM) as escapes. The native test and the `wasm32-scenarios` gate compare the same file by the same function.
+
 ## Sources
 
 - The Unicode Consortium, Unicode Technical Standard #35, Unicode Locale Data Markup Language (LDML), version 47,
