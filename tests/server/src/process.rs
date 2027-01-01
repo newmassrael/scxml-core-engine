@@ -268,6 +268,16 @@ impl ServerProcess {
         self.client().send(envelope);
     }
 
+    /// Give the server a client that holds nothing of what the one before it was still to carry,
+    /// so that what is sent next is carried at once ([`Client::begin_anew`]).
+    pub fn begin_anew(&mut self, options: &ServerOptions) {
+        if let Some(running) = self.running.as_mut() {
+            running
+                .client
+                .begin_anew(options.program.declared, options.speaker);
+        }
+    }
+
     /// Stall the server until [`Self::resume`]: it reaches its store for nothing and renews no
     /// lease, as a process stalled by its machine does. Each write that waits for it to go on is
     /// told as a [`Report::Waiting`].

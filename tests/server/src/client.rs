@@ -335,6 +335,23 @@ impl Client {
         }
     }
 
+    /// Replace the binding with one that holds nothing: nothing an earlier `send` left to be
+    /// carried, and nothing to be carried again because its server did not take it in
+    /// (docs/adr/0248, D5). It goes by the same road, and what it is handed is told where the old
+    /// one told it. What the old one gives up is told as [`Report::Unsent`].
+    pub(crate) fn begin_anew(&mut self, declared: &'static Declaration, speaker: Speaker) {
+        let Some(old) = self.bound.take() else {
+            return;
+        };
+        let way = std::mem::take(&mut *old.road.way());
+        old.binding.stop();
+        self.bound = asked_on(declared).map(|listen| {
+            let bound = Bound::new(declared.name, listen, speaker, None, self.sink.clone());
+            *bound.road.way() = way;
+            bound
+        });
+    }
+
     /// Send the server `envelope`. Never blocks: the binding's own thread carries it, and an
     /// exchange that failed is told as [`Report::Unsent`].
     pub fn send(&self, envelope: &[u8]) {

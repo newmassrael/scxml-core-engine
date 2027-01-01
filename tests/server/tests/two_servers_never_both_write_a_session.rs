@@ -15,8 +15,10 @@
 //!
 //! The client is bound to each server on its own, and a binding carries one exchange after another,
 //! so an exchange in flight when the stall begins would hold back the request the stalled server is
-//! to be handed. What the client asks of it before the stall is therefore the last of all it asked,
-//! once the rest was answered: its answer ends every exchange before it.
+//! to be handed. So would one carried again for what the server did not take in (docs/adr/0248,
+//! D5: a session the other server holds), which the binding goes on with after it has answered what
+//! came later. The server to be stalled is therefore given a client that holds nothing, once every
+//! request was answered, and what that client asks before the stall is answered first.
 //!
 //! The client asks for as long as the run takes, and a session holds the tags of so many requests
 //! and answers no more ([`REQUESTS_OF_ONE`]). So it goes on with a new session before one is full.
@@ -115,12 +117,22 @@ struct Pair {
 }
 
 impl Pair {
+    /// What the server `which` of the store `store` is started with.
+    fn options_of(which: usize, store: PathBuf) -> ServerOptions {
+        ServerOptions {
+            owner: OWNERS[which].to_string(),
+            ..ServerOptions::new(SERVER, store)
+        }
+    }
+
+    fn options(&self, which: usize) -> ServerOptions {
+        Pair::options_of(which, self.store.clone())
+    }
+
     fn start(scratch: &Scratch, seed: u64) -> Pair {
-        let start = |owner: &str| {
-            let options = ServerOptions {
-                owner: owner.to_string(),
-                ..ServerOptions::new(SERVER, scratch.store())
-            };
+        let start = |which: usize| {
+            let owner = OWNERS[which];
+            let options = Pair::options_of(which, scratch.store());
             let server = ServerProcess::start(&options)
                 .unwrap_or_else(|error| panic!("the server {owner} could not be started: {error}"));
             if let Err(why) = server.await_ready(PATIENCE) {
@@ -129,8 +141,8 @@ impl Pair {
             server
         };
         // One after the other: the first makes the store's file, the second opens it.
-        let first = start(OWNERS[0]);
-        let second = start(OWNERS[1]);
+        let first = start(0);
+        let second = start(1);
         Pair {
             servers: [Some(first), Some(second)],
             store: scratch.store(),
@@ -237,6 +249,14 @@ impl Pair {
         asked.again_at = Instant::now() + Duration::from_millis(UNANSWERED_MS);
         if let Some(server) = &self.servers[to] {
             server.send(&asked.request.bytes);
+        }
+    }
+
+    /// Give the server `which` a client that holds nothing left to carry.
+    fn begin_anew(&mut self, which: usize) {
+        let options = self.options(which);
+        if let Some(server) = &mut self.servers[which] {
+            server.begin_anew(&options);
         }
     }
 
@@ -453,6 +473,7 @@ fn two_servers_on_one_store_never_both_write_a_session() {
         let key = format!("v{round}");
         // A session of the server about to stall: new, so no one else holds its lease.
         pair.await_all();
+        pair.begin_anew(stalled);
         let first = pair.ask(&key, &format!("{key}.0"), Some(stalled), true);
         let by = pair.await_answer(first, false);
         assert_eq!(by, stalled, "{}", pair.summary());
