@@ -20,6 +20,8 @@ mod a_decimal_operation_is_exact_or_names_its_rounding;
 mod a_decimal_result_type_holds_every_exact_result;
 #[path = "../a_may_fail_algorithm_keeps_what_the_analysis_proves.rs"]
 mod a_may_fail_algorithm_keeps_what_the_analysis_proves;
+#[path = "../a_message_is_read_by_the_messageformat_2_grammar.rs"]
+mod a_message_is_read_by_the_messageformat_2_grammar;
 #[path = "../a_render_puts_each_hole_into_a_variable_that_holds_it.rs"]
 mod a_render_puts_each_hole_into_a_variable_that_holds_it;
 #[path = "../a_tensor_graph_is_held_to_tosa_integer_profile.rs"]

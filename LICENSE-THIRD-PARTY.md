@@ -208,6 +208,20 @@ licensing record, each statement with its basis, is in `docs/SCE_TTCN3_LANE.md` 
 
 ---
 
+## Conformance data under `unicode/`
+
+The tests read two files of data the Unicode Consortium publishes: `unicode/NormalizationTest.txt`, whose header names
+its terms, and the test suite of MessageFormat 2 under `unicode/message_format/`, with its licence beside it
+(**Unicode License V3**, SPDX `Unicode-3.0`, permissive). `unicode/pin.toml` names the version and the SHA-256 of each.
+
+The suite is the directory `test/tests` and the file `LICENSE` of https://github.com/unicode-org/message-format-wg at
+the tag `LDML48.2` (commit `7f142fb4f1f5ea6ab1eb34ce2b87e918ca9fd331`), copied byte for byte from
+https://github.com/unicode-org/message-format-wg/archive/refs/tags/LDML48.2.tar.gz.
+
+Neither the engine, nor the generator, nor generated code holds any of it.
+
+---
+
 ## Scope
 
 ⚠ **What checks this document, and what does not.**

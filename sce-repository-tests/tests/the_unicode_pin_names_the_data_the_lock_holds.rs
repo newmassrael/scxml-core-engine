@@ -10,6 +10,13 @@
 //! `unicode/NormalizationTest.txt` is the file the pin hashes, of the Unicode version it names, and
 //! the growth of NFKC the pin names is the one the runtime bounds a normal form by (docs/adr/0188,
 //! D1).
+//!
+//! So is the published test suite of MessageFormat 2 (docs/adr/0158, order of work 3): the files
+//! under `unicode/message_format` are the ones the pin hashes, of the specification of the CLDR
+//! version it names.
+
+use std::collections::BTreeMap;
+use std::path::Path;
 
 use sha2::{Digest, Sha256};
 
@@ -123,6 +130,58 @@ fn the_conformance_data_is_the_file_the_pin_hashes_of_the_version_it_names() {
         header,
         Some(format!("# NormalizationTest-{unicode}.txt").as_str()),
         "unicode/NormalizationTest.txt is the conformance data of Unicode {unicode}"
+    );
+}
+
+/// Every file under `current`, by its path from `root` with `/` between its parts, and its
+/// SHA-256.
+fn digests_under(root: &Path, current: &Path, out: &mut BTreeMap<String, String>) {
+    for entry in std::fs::read_dir(current).expect("the directory reads") {
+        let path = entry.expect("an entry").path();
+        if path.is_dir() {
+            digests_under(root, &path, out);
+            continue;
+        }
+        let parts: Vec<&str> = path
+            .strip_prefix(root)
+            .expect("the file is under the directory walked")
+            .iter()
+            .map(|part| part.to_str().expect("a UTF-8 path"))
+            .collect();
+        let bytes = std::fs::read(&path).expect("the file reads");
+        out.insert(parts.join("/"), format!("{:x}", Sha256::digest(bytes)));
+    }
+}
+
+#[test]
+fn the_message_format_suite_is_the_files_the_pin_hashes() {
+    let pin = table(PIN, "unicode/pin.toml");
+    let suite = &pin["message_format"];
+    let named: BTreeMap<String, String> = suite["sha256"]
+        .as_table()
+        .expect("unicode/pin.toml has a [message_format.sha256] table")
+        .iter()
+        .map(|(path, digest)| {
+            let digest = digest.as_str().expect("a digest is a string");
+            (path.clone(), digest.to_string())
+        })
+        .collect();
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../unicode/message_format");
+    let mut held = BTreeMap::new();
+    digests_under(&root, &root, &mut held);
+    assert_eq!(
+        held, named,
+        "unicode/message_format holds the files unicode/pin.toml names, each at its SHA-256"
+    );
+
+    let cldr = pin["versions"]["cldr"]
+        .as_str()
+        .expect("unicode/pin.toml names the CLDR version");
+    let released = cldr.strip_suffix(".0").unwrap_or(cldr);
+    assert_eq!(
+        suite["tag"].as_str(),
+        Some(format!("LDML{released}").as_str()),
+        "the suite is the one of the specification of CLDR {cldr}"
     );
 }
 

@@ -141,6 +141,7 @@ pub mod local_spelling;
 pub mod manifest;
 pub(crate) mod map_order;
 pub mod map_searches;
+pub mod message_format;
 pub mod model;
 pub mod model_answer;
 pub mod namespace;
