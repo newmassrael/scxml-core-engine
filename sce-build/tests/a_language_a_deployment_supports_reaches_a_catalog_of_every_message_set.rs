@@ -259,6 +259,49 @@ fn a_message_is_held_to_each_language_that_reaches_it() {
     assert_eq!(refused.location.line, u32::try_from(row).ok());
 }
 
+/// A catalog of the root reaches every language, and the data the messages are written by does not
+/// hold every one: the language is refused by its name, at the catalog that would be written in it.
+#[test]
+fn a_supported_language_the_compiled_data_does_not_hold_is_refused_by_its_name() {
+    let dir = tempfile::tempdir().expect("a scratch directory");
+    let set = dir.path().join("channel.scxml");
+    std::fs::copy(fixture("channel"), set).expect("copy the message set");
+    let text = std::fs::read_to_string(fixture("channel_en")).expect("the catalog");
+    let path = dir.path().join("channel_root.scxml");
+    let of_the_root = text
+        .replace("xml:lang=\"en\"", "xml:lang=\"und\"")
+        .replace("channel_en", "channel_root");
+    std::fs::write(&path, of_the_root).expect("write a catalog");
+    let build = |supported: &str| {
+        let config = parse_deploy_str(&deployment(supported, "ja")).expect("read");
+        compile_scxml_with_imports(
+            &[],
+            &[&path],
+            &sce_build::find_template_dir(),
+            Language::Rust,
+            &ForgeCompileOptions::default(),
+            Some(&config),
+        )
+    };
+    build("ja, cy").unwrap_or_else(|refused| panic!("{refused:?}"));
+    let refused = build("ja, gsw").expect_err("the build is refused");
+    let record = record(&refused);
+    assert_eq!(
+        record.code,
+        DiagnosticCode::ValidationMessageCatalog,
+        "{}",
+        record.message
+    );
+    assert_eq!(record.actual.as_deref(), Some("gsw"));
+    for words in [
+        "does not hold the language 'gsw'",
+        "the deployment supports the language, and the nearest catalog to it is in 'und'",
+    ] {
+        assert!(record.message.contains(words), "{}", record.message);
+    }
+    assert_eq!(Path::new(&refused.location.file), path);
+}
+
 #[test]
 fn a_message_set_has_one_catalog_to_a_language_and_each_inherits_from_the_nearest() {
     for (catalogs, document, subject, words) in [

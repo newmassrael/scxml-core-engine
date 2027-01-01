@@ -8,6 +8,8 @@
 //! no case with two messages ([`crate::forge::parser`]). What is left is asked here, where the message
 //! set is read:
 //!
+//! - the compiled data the host writes its messages by holds its language
+//!   (`validation/message-catalog`, D5);
 //! - every case of the set has a message, and every message names a case
 //!   (`validation/message-catalog`, D2);
 //! - each message is one of MessageFormat 2 and holds no markup (`validation/message-syntax`, D3);
@@ -50,6 +52,7 @@ use sce_rust_text::{
 
 use crate::forge::error::{ForgeError, GenerateError, Located, ValidationError};
 use crate::forge::import_source::type_scope;
+use crate::forge::language_tag;
 use crate::forge::message_format::{
     self, Body, Declaration, Expression, Function as Written, Identifier, Key, Message,
     NamedOption, Part, Pattern, Select, Value, Variable,
@@ -144,6 +147,14 @@ pub fn compile(
             None,
         )
     };
+    if !language_tag::is_held(language) {
+        let told = Told {
+            catalog,
+            language,
+            from: None,
+        };
+        return Err(refused(language, told.detail(no_data(language)), root));
+    }
     let scope = type_scope(imports, base_dir);
     let cases =
         message_set(&catalog.of, &scope).map_err(|detail| refused(&catalog.of, detail, root))?;
@@ -221,6 +232,17 @@ pub fn compile(
             plan: plans.remove(case.name).expect("each case has a message"),
         })
         .collect())
+}
+
+/// Why no message is written in `language`, one the compiled data does not hold: the text would be
+/// wrong, and nothing would say so.
+fn no_data(language: &str) -> String {
+    format!(
+        "the data messages are written by, ICU4X's of CLDR {}, does not hold the language \
+         '{language}': its dates, a month of them as 'M01', its numbers or its plural forms would \
+         be written as no language writes them",
+        sce_rust_text::CLDR_VERSION
+    )
 }
 
 /// The catalog a refusal of a message names, the language the message is held to, and the catalog it

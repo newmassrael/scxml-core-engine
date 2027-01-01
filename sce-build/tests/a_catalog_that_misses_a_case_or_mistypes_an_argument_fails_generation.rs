@@ -198,6 +198,34 @@ fn a_catalog_is_of_one_language_in_its_canonical_form() {
     assert!(message.contains("xml:lang"), "{message}");
 }
 
+/// A language the compiled data leaves out would be written by the root, whose text is no
+/// language's, so its catalog is refused, by its name: one CLDR has plural rules for that the data
+/// does not, one in a script the data has nothing for, and one CLDR does not know.
+#[test]
+fn a_language_the_compiled_data_does_not_hold_is_refused_by_its_name() {
+    for language in ["ja", "zh-Hant-HK", "sr-Latn", "pt-AO"] {
+        checked(&shop(language, "sent", "-")).unwrap_or_else(|e| panic!("{language}: {e:?}"));
+    }
+    for language in ["gsw", "mg", "gv", "pa-PK", "en-Cyrl", "tlh"] {
+        let catalog = shop(language, "sent", "-");
+        let refused = checked(&catalog).expect_err(language);
+        let record = &refused.error.to_diagnostics()[0];
+        let message = &record.message;
+        assert_eq!(
+            record.code,
+            DiagnosticCode::ValidationMessageCatalog,
+            "{message}"
+        );
+        assert_eq!(record.actual.as_deref(), Some(language), "{message}");
+        assert!(
+            message.contains(&format!("does not hold the language '{language}'")),
+            "{message}"
+        );
+        assert!(!message.contains("the deployment supports"), "{message}");
+        assert_eq!(refused.location.line, Some(2), "{refused:?}");
+    }
+}
+
 // ── The grammar (D3) ───────────────────────────────────────────────────────
 
 #[test]

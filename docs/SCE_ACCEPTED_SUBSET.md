@@ -662,8 +662,9 @@ enum, its character data one message of Unicode MessageFormat 2 (UTS #35 Part 9,
 CLDR parent locales of its own (`en` of `en-GB`, never `en` of `fr`), and then holds only the
 messages its language words otherwise: a case it has no message for is the nearest's that has one,
 which is held to the language that inherits it. A case with no message on that chain, an import of
-any other catalog, a message of no case, two messages of one case, an open enum (`sce:strict-variants="false"`) as the message set and a
-language not in its canonical form are `validation/message-catalog`; a text the grammar or the
+any other catalog, a message of no case, two messages of one case, an open enum (`sce:strict-variants="false"`) as the message set, a
+language not in its canonical form and one the pinned ICU4X data does not hold, whose dates, numbers
+or plurals would be written as no language writes them, are `validation/message-catalog`; a text the grammar or the
 data model of MessageFormat 2 refuses, and markup (`{#b}`), are `validation/message-syntax`. A
 variable `$x` is the field `x` of the case's record or a name the message declares, and a
 function is one of a closed registry (D4): `:string` takes a `string[N]`, and an
