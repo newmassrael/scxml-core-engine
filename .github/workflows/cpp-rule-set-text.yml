@@ -9,6 +9,7 @@ on:
   push:
     branches: [ main ]
     paths:
+      - 'backends/c/runtime/include/**'
       - 'backends/cpp/forge-runtime/include/**'
       - 'sce-build/src/forge/**'
       - 'sce-build/crates/emit/src/forge/**'
@@ -24,6 +25,7 @@ on:
   pull_request:
     branches: [ main ]
     paths:
+      - 'backends/c/runtime/include/**'
       - 'backends/cpp/forge-runtime/include/**'
       - 'sce-build/src/forge/**'
       - 'sce-build/crates/emit/src/forge/**'

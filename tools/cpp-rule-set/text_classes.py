@@ -13,13 +13,15 @@ it says of the whole tree. What it could not say there, that a header stands
 elsewhere which a printer names, `passed_over` says, and the self-test of the
 gate registry asks it of the whole tree. The headers are:
 
-* those of `sce/include/` and `backends/cpp/forge-runtime/include/` that a
-  generated C++ file can include, directly or through another. No generated
-  statechart is tracked, so they are read from what prints one: every header a
-  template or a printer of the generator (`PRINTERS`) names in quotes or angle
-  brackets, and what those include, whatever conditional the include
-  stands under. That is at least what a compiler reaches in any one generated
-  file.
+* those of `sce/include/`, `backends/cpp/forge-runtime/include/` and
+  `backends/c/runtime/include/` that a generated C++ file can include, directly
+  or through another. No generated statechart is tracked, so they are read from
+  what prints one: every header a template or a printer of the generator
+  (`PRINTERS`) names in quotes or angle brackets, and what those include,
+  whatever conditional the include stands under. That is at least what a
+  compiler reaches in any one generated file. A header of the C11 runtime is
+  seeded by the templates that print C++ alone, and then reached as the rest
+  are, through any header the search holds.
 * the C++ goldens of the forge kinds, `tests/forge/expected/*.h`.
 
 The templates that print C++ are read for a `#pragma` alone: what else a template
@@ -50,14 +52,17 @@ sys.path.insert(0, str(HERE))
 import rule_set_classes as classes  # noqa: E402  (beside this file, whoever loads it)
 
 ROOT = HERE.parents[1]
-INCLUDE_ROOTS = ("sce/include/", "backends/cpp/forge-runtime/include/")
+# The C11 runtime's headers. C++ includes some of them, and what it reaches
+# there is held as the rest is (docs/adr/0236, the amendment of 2027-01-01).
+C_RUNTIME = "backends/c/runtime/include/"
+INCLUDE_ROOTS = ("sce/include/", "backends/cpp/forge-runtime/include/", C_RUNTIME)
 TEMPLATES = "tools/codegen/templates/"
 # The printers of the generator, and what of the core beside them names a header.
 PRINTERS = (TEMPLATES, "sce-build/src/forge/", "sce-build/crates/emit/src/forge/")
 GOLDENS = "tests/forge/expected/"
 # Where a header stands that no generated C++ file includes, though a printer
-# names one of its name: the C11 runtime with its seams, the sources of others,
-# and what a test brings with it.
+# names one of its name: the C11 runtime's seams and sources, the sources of
+# others, and what a test brings with it.
 NOT_INCLUDED = ("backends/c/", "third_party/", "tests/", "sce-build/tests/")
 # Its headers are written by the generator and guarded as it guards a unit.
 GENERATED = "sce/include/generated/"
@@ -155,8 +160,9 @@ def is_one_guard(lines: Sequence[Line]) -> bool:
 def guard_of(path: str) -> str | None:
     """The name `path` gives its include guard: the prefix and the words of the
     path below its include directory. `None` for a header the generator names
-    the guard of."""
-    if path.startswith(GENERATED):
+    the guard of, and for a header of the C11 runtime, which keeps the name C
+    consumers know it by."""
+    if path.startswith((GENERATED, C_RUNTIME)):
         return None
     for root in INCLUDE_ROOTS:
         if path.startswith(root):
@@ -263,11 +269,15 @@ def passed_over(tracked: Sequence[str], read: Callable[[str], str]) -> List[Tupl
 
 
 def held_headers(tracked: Sequence[str], read: Callable[[str], str]) -> List[str]:
-    """The headers of `tracked` the rule set holds, each once."""
+    """The headers of `tracked` the rule set holds, each once. A header of the
+    C11 runtime is reached by what C++ prints and includes alone: a printer of
+    C names most of them, and no C++ file includes those."""
     by_name = headers_by_name(tracked)
     known = set(by_name.values())
+    cpp_printers = set(cpp_templates(tracked))
     waiting = [by_name[name] for path in tracked if path.startswith(PRINTERS)
-               for name in _NAMED_HEADER.findall(read(path)) if name in by_name]
+               for name in _NAMED_HEADER.findall(read(path))
+               if name in by_name and (path in cpp_printers or not by_name[name].startswith(C_RUNTIME))]
     reached: Set[str] = set()
     while waiting:
         path = waiting.pop()
