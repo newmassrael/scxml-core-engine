@@ -17,6 +17,7 @@ RUST_INTEGRATION = json.decode(r"""
         "examples/ai_loop/ai_loop.scxml",
         "integration_resources/**",
         "sce-build/tests/fixtures/event_schema/**",
+        "sce-build/tests/fixtures/followed_decimals/**",
         "sce-build/tests/fixtures/formal_properties/**",
         "sce-build/tests/fixtures/host_processor/**",
         "sce-build/tests/fixtures/readable_by_person/**",
