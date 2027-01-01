@@ -2002,9 +2002,10 @@ document imports it as any event schema:
   number past the ceiling, a list's count written as `sce:max-count` or
   `sce:capacity` beside it, and a reference anywhere else. So is one that would
   outlive its grant: read off a text by `<sce:lift>`, or part of a record signed or
-  sealed by `sce:payload`; and a `<send>` that carries one to a peer that is bound
-  over neither `https` nor `store`, when the machine is generated with its
-  deployment.
+  sealed by `sce:payload`; and, when the machine is generated with its deployment,
+  a `<send>` that carries one to a peer that is bound over neither `https` nor
+  `store`, or from a machine with `sessions:` to a server it dials, which reads the
+  blobs of its own store alone.
 - **Kept with the state.** A `map` or a `set` whose entries hold a reference stays
   in the checkpoint under `tables: rows`, so that a write lists every blob its state
   reaches.

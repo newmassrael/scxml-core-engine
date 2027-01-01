@@ -4188,6 +4188,34 @@ impl std::fmt::Display for UnresolvedName {
 
 // ── Stage 2: Topology resolution ─────────────────────────────
 
+/// Why a peer cannot ask a machine's store for a blob (docs/adr/0153, D3).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum NoWayToTheStore {
+    /// The peer is bound over this transport, which has no route to a store.
+    Transport(String),
+    /// The machine keeps its sessions in a store of its own and dials the peer as a
+    /// server, which reads blobs of its own store alone.
+    AnotherServer,
+}
+
+impl std::fmt::Display for NoWayToTheStore {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Transport(transport) => write!(
+                f,
+                "a peer bound over `{transport}` has no way to ask that store for it: bind the \
+                 peer over `https`, whose clients read a blob by its reference, or send the peer an \
+                 event without one"
+            ),
+            Self::AnotherServer => write!(
+                f,
+                "the peer is a server this machine dials, which reads the blobs of its own store \
+                 alone: send the peer an event without one"
+            ),
+        }
+    }
+}
+
 /// Errors from `<send>` target collection and deploy.yaml binding matching.
 #[derive(Debug, thiserror::Error)]
 pub enum TopologyError {
@@ -4449,13 +4477,11 @@ pub enum TopologyError {
     },
 
     /// A `<send>` carries a reference to a blob to a peer that cannot ask for it: a
-    /// blob is in one store, and a peer bound over anything but `https` or the store
-    /// itself has no way to that store (docs/adr/0153, D3).
+    /// blob is in one store, and only a client of an `https` binding and a machine of
+    /// the same store have a way to that one (docs/adr/0153, D3).
     #[error(
         "state '{state}' of machine '{machine}': `<send target=\"{target}\">` carries in `{field}` a reference to a \
-         blob, which stays in the store of this machine, and a peer bound over `{transport}` has \
-         no way to ask that store for it: bind the peer over `https`, whose clients read a blob by \
-         its reference, or send the peer an event without one (docs/adr/0153, D3)",
+         blob, which stays in the store of this machine, and {peer} (docs/adr/0153, D3)",
     )]
     ReferenceOutOfReach {
         machine: String,
@@ -4464,8 +4490,8 @@ pub enum TopologyError {
         target: String,
         /// The field of the event the reference crosses in.
         field: String,
-        /// The transport the peer is bound over.
-        transport: String,
+        /// Why the peer cannot ask this machine's store.
+        peer: NoWayToTheStore,
     },
 
     /// A statement of a document puts a text made of the address of whoever sent
@@ -8023,7 +8049,7 @@ fn topology_fields(e: &TopologyError) -> DiagnosticPayload {
             state,
             target,
             field,
-            transport: _,
+            peer: _,
         } => DiagnosticPayload {
             code: DiagnosticCode::ValidationBlobReference,
             stage: Stage::MeshTopology,
@@ -10219,7 +10245,7 @@ mod tests {
                     state: "lobby".into(),
                     target: "#board".into(),
                     field: "cover".into(),
-                    transport: "wss".into(),
+                    peer: NoWayToTheStore::Transport("wss".into()),
                 }
                 .into(),
                 r##"{"v":1,"id":"fnv1a:693a82cca87c5e3b","code":"validation/blob-reference","stage":"mesh-topology","spec":"ADR 0153 D7","message":"state 'lobby' of machine 'rooms': `<send target=\"#board\">` carries in `cover` a reference to a blob, which stays in the store of this machine, and a peer bound over `wss` has no way to ask that store for it: bind the peer over `https`, whose clients read a blob by its reference, or send the peer an event without one (docs/adr/0153, D3)","actual":"cover"}"##,

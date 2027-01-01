@@ -23,5 +23,7 @@ written.
 
 - Write a bound and its name beside every field and variable of the type, and generate the document for Rust: any other
   lane refuses it with `codegen/standard-host-type-not-served`.
+- Send a reference to a client over `https` or to a machine of the same store. A `<send>` of one over another transport,
+  or from a machine with `sessions:` to a server it dials, is refused as `validation/blob-reference`.
 - Read the field `what` of `CodegenStandardHostTypeNotServed`, a `NotServed`: `Operation { invoke_id, invoke_type }`,
   which the variant held itself before, or `Record { alias, document }`.

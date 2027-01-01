@@ -13337,7 +13337,15 @@ pub fn compile_mesh_transport(
     let resolved = resolution.targets;
     // docs/adr/0153, D3: a blob is in one store, so a reference goes only to a peer
     // that can ask it.
-    mesh::topology::refuse_references_out_of_reach(model, &resolved, &effective_machine_name)?;
+    let pooled = device
+        .and_then(|d| d.machines.get(&effective_machine_name))
+        .is_some_and(|m| m.sessions.is_some());
+    mesh::topology::refuse_references_out_of_reach(
+        model,
+        &resolved,
+        &effective_machine_name,
+        pooled,
+    )?;
     mesh::topology::judge_client_blobs(model, &resolved, &effective_machine_name)?;
     let deadline_override_notices = resolution.deadline_overrides;
 

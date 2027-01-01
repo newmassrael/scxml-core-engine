@@ -17,7 +17,7 @@ use crate::host_processor_analyzer::{
     GivenFor,
 };
 use crate::mesh::deploy::{BindingConfig, DeployConfig, MembersConfig, PersonProof};
-use crate::mesh::error::TopologyError;
+use crate::mesh::error::{NoWayToTheStore, TopologyError};
 use crate::mesh::target::TargetId;
 use crate::model::{ContentSite, Invoke, Param, SCXMLModel};
 use serde::Serialize;
@@ -2148,7 +2148,8 @@ pub fn refuse_short_origins(
 /// Refuse a `<send>` of `model`, the document of the machine `machine_name`, that
 /// carries a reference to a blob to a peer that cannot ask this machine's store for
 /// it (docs/adr/0153, D3). `targets` are the peers the deployment binds the machine
-/// to. Only a written target is judged: a document that holds a reference is a
+/// to, and `pooled` says that the machine keeps its sessions in a store (`sessions:`).
+/// Only a written target is judged: a document that holds a reference is a
 /// `sce-static` one, whose computed target names a session of the machine or an
 /// instance of an open machine (`sce:targets`), and an open machine is bound over
 /// `https` alone.
@@ -2156,6 +2157,7 @@ pub fn refuse_references_out_of_reach(
     model: &SCXMLModel,
     targets: &[ResolvedTarget],
     machine_name: &str,
+    pooled: bool,
 ) -> Result<(), TopologyError> {
     let mut refused: Option<TopologyError> = None;
     crate::host_processor_analyzer::walk_model_actions(model, &mut |state, action| {
@@ -2169,14 +2171,14 @@ pub fn refuse_references_out_of_reach(
         let out_of_reach = targets
             .iter()
             .find(|peer| Some(&peer.target) == named.as_ref())
-            .filter(|peer| !asks_this_store(&peer.state));
+            .and_then(|peer| no_way_to_the_store(&peer.state, pooled));
         if let Some(peer) = out_of_reach {
             refused = Some(TopologyError::ReferenceOutOfReach {
                 machine: machine_name.to_string(),
                 state: state.to_string(),
                 target: action.target.clone(),
                 field: field.to_string(),
-                transport: peer.state.transport_name().to_string(),
+                peer,
             });
         }
     });
@@ -2225,12 +2227,20 @@ pub fn judge_client_blobs(
     Ok(())
 }
 
-/// Whether a peer bound as `state` can ask the store of the machine it is bound to
-/// for a blob (docs/adr/0153, D3): a client of an `https` binding, by the binding's
-/// own routes, and a machine of the same store.
-fn asks_this_store(state: &TransportState) -> bool {
+/// Why a peer bound as `state` cannot ask the store a machine's references are of for a
+/// blob (docs/adr/0153, D3), or nothing where it can: a client of an `https` binding, by
+/// the binding's own routes, and a machine of the same store. A server the machine dials
+/// reads its own store, which is the one the references of a client are of, and not the
+/// one of a machine that is `pooled` in a store itself.
+fn no_way_to_the_store(state: &TransportState, pooled: bool) -> Option<NoWayToTheStore> {
     match state {
-        TransportState::Https { .. } | TransportState::Store { .. } => true,
+        TransportState::Https {
+            listen: Some(_), ..
+        }
+        | TransportState::Store { .. } => None,
+        TransportState::Https { listen: None, .. } => {
+            pooled.then_some(NoWayToTheStore::AnotherServer)
+        }
         TransportState::Local
         | TransportState::Shm { .. }
         | TransportState::Someip { .. }
@@ -2240,7 +2250,9 @@ fn asks_this_store(state: &TransportState) -> bool {
         | TransportState::Wss { .. }
         | TransportState::ZenohInbox
         | TransportState::HttpApi { .. }
-        | TransportState::Unimplemented { .. } => false,
+        | TransportState::Unimplemented { .. } => Some(NoWayToTheStore::Transport(
+            state.transport_name().to_string(),
+        )),
     }
 }
 

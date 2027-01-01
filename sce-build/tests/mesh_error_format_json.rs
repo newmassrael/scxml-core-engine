@@ -2216,7 +2216,7 @@ topology:
 /// peer over anything that cannot ask that store. A client of an `https` binding can, and a send
 /// of the same event that carries no reference is taken. Red if a transport is taken that cannot
 /// ask, if only a `<param>` is read for what a send carries, if the event is judged and not the
-/// send, or if a binding whose client is given grants does not say for how long.
+/// send, if a server may send a reference to another server, or if a binding whose client is given grants does not say for how long.
 #[test]
 fn a_reference_is_sent_to_no_peer_that_cannot_ask_for_the_blob() {
     let deploy = r##"version: "1.0"
@@ -2347,6 +2347,40 @@ topology:
             String::from_utf8_lossy(&taken.stderr)
         );
     }
+
+    // A server this machine dials reads blobs of its own store: no reference goes to it from a
+    // machine that keeps its sessions in a store too, and one goes to it from its client, whose
+    // references are of that store.
+    let dialed = deploy
+        .replace(
+            r##""#board": { transport: wss, url: "wss://board.example" }"##,
+            r##""#board": { transport: https, url: "https://board.example", authenticator: install }"##,
+        )
+        .replace(
+            r##""#rooms": { transport: wss }"##,
+            r##""#rooms": { transport: https, listen: "127.0.0.1:9444", authenticator: install }"##,
+        );
+    let pooled = dialed.replace(
+        "source: rooms.scxml\n",
+        "source: rooms.scxml\n        sessions: { key_from: none, idle_ms: 30000 }\n",
+    );
+    let to_board = rooms(&format!(
+        r##"<send target="#board" event="photo.shown">{COVER}</send>"##
+    ));
+    let refused = generated_with(&pooled, &to_board).0;
+    let rec = sole_ndjson_record(&String::from_utf8(refused.stderr).expect("stderr utf8"));
+    assert_eq!(rec["code"], "validation/blob-reference", "record: {rec}");
+    let message = rec["message"].as_str().expect("message");
+    assert!(
+        message.contains("is a server this machine dials"),
+        "record: {rec}"
+    );
+    let taken = generated_with(&dialed, &to_board).0;
+    assert!(
+        taken.status.success(),
+        "a client's reference is its server's; stderr:\n{}",
+        String::from_utf8_lossy(&taken.stderr)
+    );
 
     // D4: how long the client's grants stand is the binding's to say, where the machine holds
     // references and nowhere else, and its peer table says it.
