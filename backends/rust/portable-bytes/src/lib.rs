@@ -184,8 +184,10 @@ impl ListStorage for Heap {
 /// What [`ListStorage`] is built from, out of reach outside this crate: the
 /// two storages, in the layouts the [`raw`] module states, and the operations
 /// a list makes on its storage once its bound has admitted them. Each storage
-/// writes an element through the [`raw`] module's functions, the ones a
-/// reader that knows the element only by its layout writes through.
+/// writes one element through the [`raw`] module's functions, the ones a
+/// reader that knows the element only by its layout writes through; a run of
+/// elements copied from a slice is written into the slots the layout states,
+/// and counted as the count word the layout states.
 mod list_storage {
     use core::alloc::Layout;
     use core::marker::PhantomData;
@@ -256,10 +258,42 @@ mod list_storage {
         /// admitted, grown to twice the room held where that is more, never
         /// past `bound`.
         fn grow_for(&mut self, additional: usize, bound: usize);
+        /// Append a clone of each of `items`, which the caller has judged to
+        /// fit `bound`, growing the storage for them first: every element or
+        /// none where the slots cannot be had. An element that owns nothing is
+        /// cloned in one pass with the count written once, so a run of bytes is
+        /// one copy of memory, however long it is.
+        fn append_cloned(&mut self, items: &[T], bound: usize) -> Result<(), CapacityExceeded>
+        where
+            T: Clone;
         /// A copy of each element, in a storage of its own.
         fn duplicate(&self) -> Self
         where
             T: Clone;
+    }
+
+    /// Clone each of `items` into the slot of `spare` at its place, the two of
+    /// one length, and count them in `len`.
+    ///
+    /// An element with no drop is counted once, after the last is written: a
+    /// clone that unwound would leave written slots uncounted, and an
+    /// uncounted element that owns nothing is not lost. One with a drop is
+    /// counted as it is written, so a clone that unwinds leaves each element
+    /// already cloned owned by the storage and dropped once. The loop of an
+    /// element with no drop holds no write but the element's, so a run of
+    /// `Copy` elements is copied as one block of memory.
+    fn clone_into_spare<T: Clone>(spare: &mut [MaybeUninit<T>], items: &[T], len: &mut usize) {
+        if core::mem::needs_drop::<T>() {
+            for (slot, item) in spare.iter_mut().zip(items) {
+                slot.write(item.clone());
+                *len += 1;
+            }
+        } else {
+            for (slot, item) in spare.iter_mut().zip(items) {
+                slot.write(item.clone());
+            }
+            *len += spare.len();
+        }
     }
 
     /// The storage of [`super::Inline`]: the count of elements held, then `N`
@@ -409,17 +443,34 @@ mod list_storage {
         fn reserve_within(&mut self, _additional: usize, _bound: usize) {}
         fn grow_for(&mut self, _additional: usize, _bound: usize) {}
 
+        fn append_cloned(&mut self, items: &[T], _bound: usize) -> Result<(), CapacityExceeded>
+        where
+            T: Clone,
+        {
+            let len = self.len;
+            if items.len() > N - len {
+                return Err(CapacityExceeded);
+            }
+            // SAFETY: the `items.len()` slots from `len` are within the `N` of
+            // the storage and hold no element; the slice borrows them alone, so
+            // the count, which lies outside them, is still written beside it.
+            let spare = unsafe {
+                core::slice::from_raw_parts_mut(
+                    self.slots.as_mut_ptr().cast::<MaybeUninit<T>>().add(len),
+                    items.len(),
+                )
+            };
+            clone_into_spare(spare, items, &mut self.len);
+            Ok(())
+        }
+
         fn duplicate(&self) -> Self
         where
             T: Clone,
         {
             let mut copy = Self::empty();
-            for value in self.held() {
-                // At most `N` elements, so no push is refused.
-                if copy.push_within(value.clone(), N).is_err() {
-                    break;
-                }
-            }
+            // At most `N` elements, so the append is not refused.
+            let _ = copy.append_cloned(self.held(), N);
             copy
         }
     }
@@ -837,19 +888,39 @@ mod list_storage {
             let _ = unsafe { raw::heap_grow(list, Self::ELEMENT, additional, bound) };
         }
 
+        fn append_cloned(&mut self, items: &[T], bound: usize) -> Result<(), CapacityExceeded>
+        where
+            T: Clone,
+        {
+            self.grow_for(items.len(), bound);
+            // A growth refused, or cut at the bound, leaves too few slots.
+            if items.len() > self.cap - self.len {
+                return Err(CapacityExceeded);
+            }
+            // SAFETY: the `items.len()` slots from `len` are within the `cap`
+            // slots the allocation has and hold no element; the slice borrows
+            // them alone, so the count, which lies outside the allocation, is
+            // still written beside it. With no element of a size the pointer is
+            // dangling and aligned, which a slice of them takes.
+            let spare = unsafe {
+                core::slice::from_raw_parts_mut(
+                    self.ptr.as_ptr().add(self.len).cast::<MaybeUninit<T>>(),
+                    items.len(),
+                )
+            };
+            clone_into_spare(spare, items, &mut self.len);
+            Ok(())
+        }
+
+        /// The allocation a `Vec` of the same elements makes, exactly their
+        /// count: a run of `Copy` elements is copied as one block of memory by
+        /// the standard library, and an allocator that fails is
+        /// `handle_alloc_error`, as a growth of this storage is.
         fn duplicate(&self) -> Self
         where
             T: Clone,
         {
-            let mut copy = Self::empty();
-            copy.reserve_within(self.len, self.len);
-            for value in self.held() {
-                // The copy holds no more than this storage holds.
-                if copy.push_within(value.clone(), usize::MAX).is_err() {
-                    break;
-                }
-            }
-            copy
+            Self::from_vec(self.held().to_vec())
         }
     }
 
@@ -935,17 +1006,11 @@ impl<T: Clone, const N: usize, S: ListStorage> Clone for BoundedList<T, N, S> {
         let items = source.as_slice();
         self.0.truncate_to(items.len());
         let kept = self.as_slice().len();
-        for (held, item) in self.as_mut_slice().iter_mut().zip(items) {
-            held.clone_from(item);
-        }
-        let rest = &items[kept..];
-        self.0.grow_for(rest.len(), N);
-        for item in rest {
-            // `source` holds at most `N` elements, so no append is refused.
-            if self.0.push_within(item.clone(), N).is_err() {
-                break;
-            }
-        }
+        // Each element both hold by its own `clone_from`, and a run of `Copy`
+        // ones as one block of memory.
+        self.as_mut_slice().clone_from_slice(&items[..kept]);
+        // `source` holds at most `N` elements, so the append is not refused.
+        let _ = self.0.append_cloned(&items[kept..], N);
     }
 }
 
@@ -1145,7 +1210,9 @@ impl<T: Clone, const N: usize, S: ListStorage> BoundedList<T, N, S> {
         if items.len() > N {
             return Err(CapacityExceeded);
         }
-        Self::try_from_iter(items.iter().cloned())
+        let mut list = Self::new();
+        list.0.append_cloned(items, N)?;
+        Ok(list)
     }
 
     /// The elements of the array `items`, whose length `L` is part of its type
@@ -1154,13 +1221,9 @@ impl<T: Clone, const N: usize, S: ListStorage> BoundedList<T, N, S> {
     /// What [`sce_bytes!`] builds a byte-string literal with.
     pub fn proven<const L: usize>(items: &[T; L]) -> Self {
         let () = Fits::<L, N>::OK;
-        let mut list = Self::with_capacity(L);
-        for item in items {
-            // `L <= N` elements, so no push is refused.
-            if list.push(item.clone()).is_err() {
-                break;
-            }
-        }
+        let mut list = Self::new();
+        // `L <= N` elements, so the append is not refused.
+        let _ = list.0.append_cloned(items, N);
         list
     }
 
@@ -1182,16 +1245,13 @@ impl<T: Clone, const N: usize, S: ListStorage> BoundedList<T, N, S> {
     /// element is appended or none is. What an algorithm that writes a byte
     /// string into its caller's destination appends through (docs/adr/0082).
     /// Room for the whole slice is made before the first element is copied,
-    /// so the append grows the list once rather than once per doubling.
+    /// so the append grows the list once rather than once per doubling, and
+    /// the bytes of a byte string or a text are one copy of memory.
     pub fn extend_from_slice(&mut self, items: &[T]) -> Result<(), CapacityExceeded> {
         if self.as_slice().len() + items.len() > N {
             return Err(CapacityExceeded);
         }
-        self.0.grow_for(items.len(), N);
-        for item in items {
-            self.push(item.clone())?;
-        }
-        Ok(())
+        self.0.append_cloned(items, N)
     }
 
     /// Make the list hold the elements of `items` and nothing else, refused
@@ -1214,7 +1274,11 @@ impl<T: Clone, const N: usize, S: ListStorage> BoundedList<T, N, S> {
     /// sections 5.1, 7.4 and 16.3). The fit is a build error where it does not
     /// hold ([`Fits`]).
     pub fn widened<const M: usize, R: ListStorage>(from: &BoundedList<T, M, R>) -> Self {
-        Self::widened_map(from, T::clone)
+        let () = Fits::<M, N>::OK;
+        let mut list = Self::new();
+        // At most `M <= N` elements, so the append is not refused.
+        let _ = list.0.append_cloned(from.as_slice(), N);
+        list
     }
 }
 
@@ -1777,11 +1841,7 @@ impl<T: Clone, const N: usize, S: ListStorage> Destination<'_, T, N, S> {
         if !fits {
             return Err(CapacityExceeded);
         }
-        self.list.0.grow_for(items.len(), self.limit);
-        for item in items {
-            self.list.0.push_within(item.clone(), self.limit)?;
-        }
-        Ok(())
+        self.list.0.append_cloned(items, self.limit)
     }
 
     /// Make the value hold the elements of `items` and nothing else, refused
@@ -2270,6 +2330,131 @@ mod tests {
         copied::<Inline>();
         #[cfg(feature = "alloc")]
         copied::<Heap>();
+    }
+
+    /// Every copy of a run of elements, an append of a slice, a list built of
+    /// one, a clone and a widening, holds the elements of its source in order,
+    /// clones each exactly once, and refuses past the bound with the list as it
+    /// was; a byte string of many bytes copies whole.
+    #[test]
+    fn a_copied_run_holds_its_source_and_clones_each_element_once() {
+        use core::cell::Cell;
+
+        struct Counted<'c> {
+            value: u32,
+            cloned: &'c Cell<usize>,
+        }
+
+        impl Clone for Counted<'_> {
+            fn clone(&self) -> Self {
+                self.cloned.set(self.cloned.get() + 1);
+                Self {
+                    value: self.value,
+                    cloned: self.cloned,
+                }
+            }
+        }
+
+        fn copied<S: ListStorage>() {
+            let cloned = Cell::new(0);
+            let items = [
+                Counted {
+                    value: 1,
+                    cloned: &cloned,
+                },
+                Counted {
+                    value: 2,
+                    cloned: &cloned,
+                },
+                Counted {
+                    value: 3,
+                    cloned: &cloned,
+                },
+            ];
+            let values = |list: &[Counted<'_>]| {
+                let mut seen = [0; 8];
+                for (slot, item) in seen.iter_mut().zip(list) {
+                    *slot = item.value;
+                }
+                (list.len(), seen)
+            };
+            let built = BoundedList::<_, 8, S>::from_slice(&items).expect("three of eight");
+            assert_eq!(cloned.replace(0), 3, "built from a slice");
+            let copy = built.clone();
+            assert_eq!(cloned.replace(0), 3, "cloned");
+            assert_eq!(values(&copy), values(&items));
+            let wide = BoundedList::<_, 9, S>::widened(&built);
+            assert_eq!(cloned.replace(0), 3, "widened");
+            assert_eq!(values(&wide), values(&items));
+            let mut appended = BoundedList::<_, 5, S>::new();
+            assert_eq!(appended.extend_from_slice(&items), Ok(()));
+            assert_eq!(appended.extend_from_slice(&items), Err(CapacityExceeded));
+            assert_eq!(cloned.replace(0), 3, "a refused append clones nothing");
+            assert_eq!(values(&appended), values(&items));
+
+            let bytes: [u8; 300] = core::array::from_fn(|at| (at % 251) as u8);
+            let mut held = SceBytes::<600, S>::from_slice(&bytes).expect("fits");
+            assert_eq!(held.extend_from_slice(&bytes), Ok(()));
+            assert_eq!(held.extend_from_slice(&[0]), Err(CapacityExceeded));
+            let again = held.clone();
+            assert_eq!(&again[..300], &bytes[..]);
+            assert_eq!(&again[300..], &bytes[..]);
+            let empty = SceBytes::<4, S>::new().clone();
+            assert!(empty.is_empty());
+        }
+        copied::<Inline>();
+        #[cfg(feature = "alloc")]
+        copied::<Heap>();
+    }
+
+    /// A clone that unwinds part way through an append leaves each element
+    /// already cloned owned by one list and dropped once.
+    #[test]
+    fn a_clone_that_unwinds_part_way_drops_each_clone_once() {
+        extern crate std;
+        use core::cell::Cell;
+        use std::panic::{catch_unwind, AssertUnwindSafe};
+
+        struct Third<'c> {
+            cloned: &'c Cell<usize>,
+            dropped: &'c Cell<usize>,
+        }
+
+        impl Clone for Third<'_> {
+            fn clone(&self) -> Self {
+                let nth = self.cloned.get() + 1;
+                assert!(nth < 3, "the third clone unwinds");
+                self.cloned.set(nth);
+                Self {
+                    cloned: self.cloned,
+                    dropped: self.dropped,
+                }
+            }
+        }
+
+        impl Drop for Third<'_> {
+            fn drop(&mut self) {
+                self.dropped.set(self.dropped.get() + 1);
+            }
+        }
+
+        fn unwound<S: ListStorage>() {
+            let (cloned, dropped) = (Cell::new(0), Cell::new(0));
+            let item = || Third {
+                cloned: &cloned,
+                dropped: &dropped,
+            };
+            let items = [item(), item(), item()];
+            let mut list = BoundedList::<_, 4, S>::new();
+            let ended = catch_unwind(AssertUnwindSafe(|| list.extend_from_slice(&items)));
+            assert!(ended.is_err());
+            assert_eq!(list.len(), 2, "the two cloned are held");
+            drop(list);
+            assert_eq!(dropped.get(), 2);
+        }
+        unwound::<Inline>();
+        #[cfg(feature = "alloc")]
+        unwound::<Heap>();
     }
 
     #[cfg(feature = "alloc")]
