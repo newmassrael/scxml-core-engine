@@ -1,0 +1,11 @@
+{
+  "version": 3,
+  "lane": "rust",
+  "steps": [
+    {"kind": "start", "entered": ["holding"], "configuration": ["holding"], "datamodel": {"joined":false,"written":0,"shown":"0","standing":0}, "called": []},
+    {"kind": "external", "event": "open", "data": null, "fired": [{"source": "holding", "index": 0}], "exited": [], "entered": [], "configuration": ["holding"], "datamodel": {"joined":true,"written":0,"shown":"0","standing":0}, "called": []},
+    {"kind": "external", "event": "relabel", "data": null, "fired": [{"source": "holding", "index": 1}], "exited": [], "entered": [], "configuration": ["holding"], "datamodel": {"joined":true,"written":1,"shown":"0","standing":0}, "called": []},
+    {"kind": "external", "event": "record_list.register", "data": {"id":1,"field":1,"count":1,"value":"1","text":"","wallTime":"1","counter":0,"nodeId":"1"}, "fired": [{"source": "holding", "index": 2}], "exited": [], "entered": [], "configuration": ["holding"], "datamodel": {"joined":true,"written":1,"shown":"1","standing":1}, "called": []},
+    {"kind": "external", "event": "record_list.register", "data": {"id":1,"field":1,"count":2,"value":"1","text":"","wallTime":"1","counter":0,"nodeId":"1"}, "fired": [{"source": "holding", "index": 2}], "exited": [], "entered": [], "configuration": ["holding"], "datamodel": {"joined":true,"written":1,"shown":"1","standing":2}, "called": []}
+  ]
+}

@@ -8,10 +8,11 @@
 // judge composes has it.
 
 use sce_gen_emit::run_trace::{Input, InputKind, RunTrace as Scenario};
-use sce_gen_formal::formal::replay::parting;
 use serde_json::{json, Map, Value};
 
-use super::a_scenario_of_the_turnstile_is_its_run::replay_on;
+use super::a_scenario_of_the_turnstile_is_its_run::{
+    each_scenario_is_its_run, fixture_dir, replay_on,
+};
 use placards::placard_sm::PlacardPolicy;
 
 /// The placard with what it and its list import, which `build.rs` generates.
@@ -50,38 +51,19 @@ fn change(after: usize) -> Input {
     came(Some("list"), after, "record_list.change", Some(data))
 }
 
-/// The run TLC gives of BROKEN-PEER-1 (placard_peer_broken_properties.scxml):
-/// the change comes before anything comes to the placard, which then shows a
-/// label it did not write. It is the run this lane takes, step for step and
-/// with its data. Turns red if the lane's child tells its parent another
-/// event or other data than the model's copy does, or the placard takes what
-/// it is told otherwise.
+/// Each scenario of `child_scenarios` is the run this lane takes, step for step
+/// and with its data, and the recorded run the every-lane judge reads
+/// (sce-build/tests/a_scenario_is_the_run_of_every_lane.rs), which says where
+/// each scenario comes from. Turns red if the lane's child tells its parent
+/// another event or other data than the model's copy does, or the placard takes
+/// what it is told otherwise.
 #[test]
-fn the_run_a_peers_change_breaks_a_promise_by_is_the_rust_lanes() {
-    let data = |shown: &str, standing: u32| json!({"joined": false, "written": 0, "shown": shown, "standing": standing});
-    let text = json!({
-        "version": 3,
-        "lane": "model",
-        "steps": [
-            {"kind": "start", "entered": ["holding"], "configuration": ["holding"],
-             "datamodel": data("0", 0), "called": []},
-            {"kind": "external", "event": "record_list.register",
-             "data": {"id": 1, "field": 1, "count": 1, "value": "9", "text": "",
-                      "wallTime": "10", "counter": 0, "nodeId": "2"},
-             "fired": [{"source": "holding", "index": 2}], "exited": [], "entered": [],
-             "configuration": ["holding"], "datamodel": data("9", 1), "called": []}
-        ],
-        "inputs": [
-            {"kind": "arrive", "invoke": "list", "after": 1, "event": "record_list.change",
-             "data": change(1).data}
-        ]
-    })
-    .to_string();
-    let scenario = Scenario::from_json(&text).expect("the scenario is a run trace");
-    assert_eq!(scenario.inputs, [change(1)]);
-    let trace = replay_on(PlacardPolicy::new(), "BROKEN-PEER-1", &scenario.inputs);
-    let run = Scenario::from_json(&trace.to_json()).expect("the lane writes the run trace form");
-    assert_eq!(parting(&scenario, &run), None);
+fn each_scenario_of_the_placards_child_is_its_run_on_the_rust_lane() {
+    each_scenario_is_its_run(
+        &fixture_dir("child_scenarios"),
+        "the placard's two documents and by hand",
+        |name, inputs| replay_on(PlacardPolicy::new(), name, inputs),
+    );
 }
 
 /// The placard that opened shows 9 once its list was handed the change, and 0
@@ -95,21 +77,6 @@ fn a_change_handed_to_the_list_reaches_the_placard_on_the_rust_lane() {
     let told = at_the_end(&[open, change(2)]);
     assert_eq!(told["shown"], json!("9"), "{told:?}");
     assert_eq!(told["standing"], json!(1), "{told:?}");
-}
-
-/// PEER-2 of placard_peer_properties.scxml: where the placard wrote its label
-/// before the change came, two stand, and it shows its own, the first by its
-/// stamp. Turns red if this lane tells the later one first, which the model
-/// does not.
-#[test]
-fn a_placard_shows_its_own_of_two_labels_on_the_rust_lane() {
-    let told = at_the_end(&[
-        came(None, 1, "open", None),
-        came(None, 2, "relabel", None),
-        change(3),
-    ]);
-    assert_eq!(told["standing"], json!(2), "{told:?}");
-    assert_eq!(told["shown"], json!("1"), "{told:?}");
 }
 
 /// A scenario whose input names a child the machine does not run is not

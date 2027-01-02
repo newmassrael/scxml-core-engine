@@ -53,9 +53,10 @@ mod turnstiles {
     include!(concat!(env!("OUT_DIR"), "/turnstiles.rs"));
 }
 
-/// A directory of the turnstile's scenarios and of each lane's run of them:
-/// `scenarios`, a property's, or `paths`, its suite of paths.
-fn fixture_dir(name: &str) -> PathBuf {
+/// A directory of scenarios and of each lane's run of them: the turnstile's
+/// `scenarios`, a property's, and `paths`, its suite of paths, and the
+/// placard's `child_scenarios`.
+pub(super) fn fixture_dir(name: &str) -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("../../../sce-build/tests/fixtures/formal_properties")
         .join(name)
@@ -241,7 +242,7 @@ fn holds_to_the_recorded_run(path: &Path, trace: &RunTrace) {
     let recorded = std::fs::read_to_string(path).unwrap_or_else(|e| {
         panic!(
             "{} cannot be read ({e}): record it with `UPDATE_EXPECT=1 cargo test -p \
-             sce-rust-generator-judged a_scenario_of_the_turnstile_is_its_run`",
+             sce-rust-generator-judged --test judged a_scenario`",
             path.display()
         )
     });
@@ -317,9 +318,13 @@ fn two_sends_of_one_deadline_come_due_with_one_move_of_the_clock() {
     assert_eq!(parting(&scenario, &run), None);
 }
 
-/// Replay each scenario in `dir` and hold the run to the model's and to the
-/// recorded one; `writer` names the command that writes the scenarios.
-fn each_scenario_is_its_run(dir: &Path, writer: &str) {
+/// Replay each scenario in `dir` by `replay` and hold the run to the model's
+/// and to the recorded one; `writer` names how the scenarios are written.
+pub(super) fn each_scenario_is_its_run(
+    dir: &Path,
+    writer: &str,
+    replay: impl Fn(&str, &[Input]) -> RunTrace,
+) {
     let found = scenarios(dir);
     assert!(
         !found.is_empty(),
@@ -345,6 +350,7 @@ fn each_scenario_of_the_turnstile_is_its_run_on_the_rust_lane() {
     each_scenario_is_its_run(
         &fixture_dir("scenarios"),
         "sce-codegen formal properties --scenarios",
+        replay,
     );
 }
 
@@ -354,7 +360,11 @@ fn each_scenario_of_the_turnstile_is_its_run_on_the_rust_lane() {
 /// none of it.
 #[test]
 fn each_path_of_the_turnstile_is_its_run_on_the_rust_lane() {
-    each_scenario_is_its_run(&fixture_dir("paths"), "sce-codegen formal paths --suite");
+    each_scenario_is_its_run(
+        &fixture_dir("paths"),
+        "sce-codegen formal paths --suite",
+        replay,
+    );
 }
 
 /// Whether a step of `scenario` takes transition `index` of `source`.
