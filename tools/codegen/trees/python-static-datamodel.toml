@@ -66,6 +66,14 @@ arguments = ["generate", "sce:std/shared/record_list.scxml", "--with-imports", "
 place = "backends/python/tests/integration/static_datamodel/generated"
 keep = ["*.py"]
 
+# The placard of the properties judge's fixtures (docs/adr/0261), whose child is
+# the standard record list: trace_port/test_a_scenario_hands_a_child_what_a_peer_sent_it.py
+# replays the scenarios whose input names that child (D5).
+[[generation]]
+arguments = ["generate", "sce-build/tests/fixtures/formal_properties/placard.scxml", "--with-imports", "-l", "python", "-o", "{out}"]
+place = "backends/python/tests/integration/static_datamodel/generated"
+keep = ["*.py"]
+
 # The test profile (docs/SCE_TEST_PROFILE.md): the templates
 # test_a_test_template_matches_its_values.py matches against values (§11.4,
 # §11.9), with the records, enums and unions they name (Python's test profile

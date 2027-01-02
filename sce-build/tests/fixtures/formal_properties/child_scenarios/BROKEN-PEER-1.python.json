@@ -1,0 +1,8 @@
+{
+  "version": 3,
+  "lane": "python",
+  "steps": [
+    {"kind": "start", "entered": ["holding"], "configuration": ["holding"], "datamodel": {"joined":false,"written":0,"shown":"0","standing":0}, "called": []},
+    {"kind": "external", "event": "record_list.register", "data": {"id":1,"field":1,"count":1,"value":"9","text":"","wallTime":"10","counter":0,"nodeId":"2"}, "fired": [{"source": "holding", "index": 2}], "exited": [], "entered": [], "configuration": ["holding"], "datamodel": {"joined":false,"written":0,"shown":"9","standing":1}, "called": []}
+  ]
+}
