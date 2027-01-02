@@ -165,9 +165,13 @@ where a parent reads them.
 
    *Built 2027-01-02, the Rust lane*: the harness of the scenarios hands such an input to the router the child was given,
    and the run TLC gives of that violation is the run the Rust lane takes of it, step for step and with its data
-   (`backends/rust/generator-judged/tests/judged/a_scenario_hands_a_child_what_a_peer_sent_it.rs`). The harnesses of the
-   other lanes replay the turnstile alone, which has no child, and refuse an input that names one. Theirs is to come,
-   each with the placard generated in its tree.
+   (`backends/rust/generator-judged/tests/judged/a_scenario_hands_a_child_what_a_peer_sent_it.rs`).
+
+   *Built 2027-01-02, every lane*: the other six do the same, each with the placard generated in its tree, and
+   `sce-build/tests/a_scenario_is_the_run_of_every_lane.rs` holds the run of each to the scenario without TLC. A second
+   scenario joins TLC's there, worked out by hand, in which the machine has written a label of its own before the
+   peer's comes: the register then holds two values, so a lane that gave the peer's change to the machine, or lost what
+   the child held, would show one.
 
 ## Sources
 

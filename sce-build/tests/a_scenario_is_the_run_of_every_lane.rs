@@ -24,6 +24,18 @@
 //! `sce-codegen formal paths --suite` chose of its model as its tests
 //! (docs/adr/0156, D16), in `paths/` beside the scenarios; a lane that
 //! replayed none of them is refused by name.
+//!
+//! An event the environment of a child brings it (docs/adr/0261, D5) comes to
+//! the child's session and not to the machine. The placard's scenarios, in
+//! `child_scenarios/`, hold each lane to that:
+//!
+//! - `rust`: `backends/rust/generator-judged/tests/judged/a_scenario_hands_a_child_what_a_peer_sent_it.rs`
+//! - `c11`: `backends/c/tests/integration/test_a_scenario_hands_a_child_what_a_peer_sent_it.c`
+//! - `cpp`: `tests/integration/AScenarioHandsAChildWhatAPeerSentItTest.cpp`
+//! - `go`: `backends/go/tests/run_trace/a_scenario_hands_a_child_what_a_peer_sent_it_test.go`
+//! - `kotlin`: `backends/kotlin/tests/src/test/kotlin/com/sce/formal/AScenarioHandsAChildWhatAPeerSentItTest.kt`
+//! - `python`: `backends/python/tests/trace_port/test_a_scenario_hands_a_child_what_a_peer_sent_it.py`
+//! - `swift`: `backends/swift/tests/Tests/StaticDatamodelTests/AScenarioHandsAChildWhatAPeerSentItTests.swift`
 
 use std::path::{Path, PathBuf};
 
@@ -52,6 +64,19 @@ fn lanes() -> Vec<&'static str> {
 #[test]
 fn every_scenario_of_the_turnstile_is_the_run_of_every_lane() {
     let problems = judge_dir(&scenarios_dir(), &lanes());
+    assert!(problems.is_empty(), "{}", problems.join("\n"));
+}
+
+/// docs/adr/0261, D5: an event a peer sent a child reaches the child on every
+/// lane, and what the child then tells its machine is what the model's copy of
+/// it does. `BROKEN-PEER-1` is the run TLC gave of the violation of
+/// `placard_peer_broken_properties.scxml`; `TWO-LABELS`, where the machine has
+/// written a label of its own before the peer's comes, is worked out from the
+/// two documents by hand. Turns red if a lane stops replaying one of the two, or
+/// hands the event to the machine.
+#[test]
+fn every_scenario_of_the_placards_child_is_the_run_of_every_lane() {
+    let problems = judge_dir(&fixtures_dir().join("child_scenarios"), &lanes());
     assert!(problems.is_empty(), "{}", problems.join("\n"));
 }
 

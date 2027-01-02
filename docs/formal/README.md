@@ -271,7 +271,9 @@ observer calls no host: an `<sce:action>` of one is refused.
   (`backends/go/tests/run_trace/a_scenario_of_the_turnstile_is_its_run_test.go`), Kotlin
   (`backends/kotlin/tests/src/test/kotlin/com/sce/formal/AScenarioOfTheTurnstileIsItsRunTest.kt`), Python
   (`backends/python/tests/trace_port/test_a_scenario_of_the_turnstile_is_its_run.py`) and Swift
-  (`backends/swift/tests/Tests/EcmaScriptMachinesTests/AScenarioOfTheTurnstileIsItsRunTests.swift`). Each harness
+  (`backends/swift/tests/Tests/EcmaScriptMachinesTests/AScenarioOfTheTurnstileIsItsRunTests.swift`). An input whose
+  event came to a child (docs/adr/0261, D5) a harness hands to the router the child was given, and every lane replays
+  the placard's scenarios so (`child_scenarios/`). Each harness
   reads a scenario's `inputs`, gives each event by name and moves a clock it owns to the next deadline. A move makes
   every send of that deadline due at once, where the model's time (any pending send, at any moment) may make them due
   one at a time with steps between, so a `due` input that finds no send pending was given by the move before it, and
