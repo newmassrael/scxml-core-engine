@@ -6,8 +6,8 @@
 # CLDR versions that data was made from. The regular expressions' classes read it
 # (docs/adr/0149), as do the normal forms of a text (docs/adr/0149, D5; docs/adr/0188) and, of a
 # message catalog, its language's plural rules, aliases and parent locales (docs/adr/0158, D2 and
-# D3), as do the numbers, dates and particles a host writes a message with (docs/adr/0158, D5);
-# and so will collation.
+# D3), as do the numbers, dates and particles a host writes a message with (docs/adr/0158, D5),
+# and the order it shows a list of texts in (docs/adr/0158, D7).
 #
 # A change of the pin is one change: the exact requirements, this file and Cargo.lock together,
 # judged by every test that reads the data. `the_unicode_pin_names_the_data_the_lock_holds`
@@ -27,6 +27,7 @@ cldr = "48.2.0"
 # the time-zone data; a message names no zone, so nothing SCE writes reads it.
 [icu4x_apart]
 icu_calendar = "2.2.1"
+icu_collator = "2.2.1"
 icu_pattern = "0.4.2"
 icu_time_data = "2.2.1"
 

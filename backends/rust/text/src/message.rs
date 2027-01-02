@@ -4,6 +4,7 @@
 //! What a host shows its messages by (docs/adr/0158, D5): one language, chosen once for every message
 //! set of the application, and one zone.
 
+use crate::collator::Collator;
 use crate::format::{BadOperand, Formatter, Value};
 use crate::language::{lookup, Languages};
 use crate::plan::Plan;
@@ -56,6 +57,16 @@ impl<L: Languages, Z: Fn(i64) -> Option<i32>> Presentation<L, Z> {
     /// The language every message is written in.
     pub fn language(&self) -> L {
         self.language
+    }
+
+    /// The order a list of texts is shown in to who reads the messages: that of their language.
+    ///
+    /// # Panics
+    ///
+    /// As [`Presentation::new`].
+    pub fn collator(&self) -> Collator {
+        let tag = self.language.tag();
+        Collator::new(tag).unwrap_or_else(|| panic!("the tag {tag:?} is a language identifier"))
     }
 
     /// The text of `message`.

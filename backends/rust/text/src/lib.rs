@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial
 // SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael
 
-//! The messages of a catalog as a person reads them (docs/adr/0158, D4 and D5).
+//! The messages of a catalog as a person reads them (docs/adr/0158, D4, D5 and D7).
 //!
 //! A build reads a catalog, checks it and compiles each message to a [`Plan`]: its texts, its
 //! placeholders with the function that writes each, and its variants in the order a choice prefers
@@ -16,13 +16,15 @@
 //!
 //! The unit a build writes of a message set is a [`Message`] in the [`Languages`] its deployment
 //! supports, and a host shows each message by the one [`Presentation`] it makes of a person's
-//! preferences and zone.
+//! preferences and zone. Such a person's order of a list of texts is a [`Collator`]'s (D7).
 
 mod digits;
 pub mod language;
 mod plan;
 pub mod plural;
 
+#[cfg(feature = "format")]
+mod collator;
 #[cfg(feature = "format")]
 mod dates;
 #[cfg(feature = "format")]
@@ -40,6 +42,8 @@ pub use plan::{
     Variant, Writes,
 };
 
+#[cfg(feature = "format")]
+pub use collator::Collator;
 #[cfg(feature = "format")]
 pub use format::{BadOperand, CivilDate, CivilDateTime, Formatter, Value};
 #[cfg(feature = "format")]

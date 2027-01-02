@@ -614,6 +614,21 @@ Each amendment comes from the independent review of this record (2026-11-28); th
    read, and the characters that do not show (the isolates, the marks of a right-to-left sign, the narrow space before
    AM) as escapes. The native test and the `wasm32-scenarios` gate compare the same file by the same function.
 
+## Decided while building step 7
+
+1. **The order is two functions of a language.** `Collator::new` takes CLDR's settings for the language, which is the
+   file of characters weighed as they stand; `Collator::with_punctuation_last` shifts spaces and punctuation to the
+   last strength, which is the other file. Each file is so held by what a host calls, and no third setting is offered.
+   `Presentation::collator` is the first in the language its messages are in.
+2. **Two texts that differ may compare equal**, and the comparison says so. Breaking such a tie by the code points would
+   tell apart two spellings of one text, and a host that sorts by a second key would never reach it.
+3. **A language with no tailoring is in the root's order**, and is no error, unlike a catalog in one (step 8, item 2):
+   the root collation orders every text, and for many languages it is theirs.
+4. **Thirty lines of each file are passed over and counted.** Each holds an unpaired surrogate, which a Rust text
+   cannot hold. The test counts the other 206268 and 227779 too, so a file read wrongly does not pass.
+5. **The check is one function on both targets**, in `sce-rust-scenarios`, as that of the texts of step 6 is.
+   `icu_collator` has a patch release of its own, 2.2.1, which the pin names apart.
+
 ## Decided while building step 8
 
 1. **The code was there.** ADR 0149 D6 brought `codegen/text-facility-not-served` for an expression of an algorithm. A

@@ -63,6 +63,9 @@ on:
       - 'sce-build/crates/**'
       - 'sce-build/kind-examples/**'
       - 'sce-build/tests/fixtures/**'
+      # The test of the root collation, which a host's order of texts is held to on this target
+      # (docs/adr/0158, D7).
+      - 'unicode/cldr/uca/**'
       - 'stdlib/**'
       - 'tools/codegen/templates/**'
       - 'tools/codegen/trees/rust-static-datamodel.toml'
@@ -112,6 +115,9 @@ on:
       - 'sce-build/crates/**'
       - 'sce-build/kind-examples/**'
       - 'sce-build/tests/fixtures/**'
+      # The test of the root collation, which a host's order of texts is held to on this target
+      # (docs/adr/0158, D7).
+      - 'unicode/cldr/uca/**'
       - 'stdlib/**'
       - 'tools/codegen/templates/**'
       - 'tools/codegen/trees/rust-static-datamodel.toml'

@@ -15,7 +15,8 @@ use sce_rust_runtime::{Engine, StatePolicy};
 use serde_json::Value;
 
 use crate::{
-    blob, decimal, decimal_order, decimal_quote, decimal_split, graph, message_text, pages,
+    blob, collation, decimal, decimal_order, decimal_quote, decimal_split, graph, message_text,
+    pages,
 };
 
 /// The session id a machine is built under: `wasm32-unknown-unknown` has no
@@ -34,7 +35,7 @@ pub struct Checks {
 }
 
 /// Every table of this crate, in the order a host runs them.
-const TABLES: [Checks; 8] = [
+const TABLES: [Checks; 9] = [
     graph::CHECKS,
     pages::CHECKS,
     decimal::CHECKS,
@@ -43,6 +44,7 @@ const TABLES: [Checks; 8] = [
     decimal_split::CHECKS,
     blob::CHECKS,
     message_text::CHECKS,
+    collation::CHECKS,
 ];
 
 impl Checks {

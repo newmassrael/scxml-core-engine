@@ -2158,7 +2158,12 @@ let sentence = shown.text(&message)?;
   sentence around it. They show as nothing where text is laid out by the Unicode
   Bidirectional Algorithm. A host compares
   and keeps messages, and never their texts.
-- **The data is pinned.** Numbers, dates and plurals are of the CLDR version
+- **A list is shown in the order of the language.** `shown.collator().compare(a, b)`
+  is CLDR's order for it, which puts `Örjan` after `Zoe` in Swedish and before it
+  in German. It is for the eye alone: it moves with the version of the data and
+  takes some texts that differ for equal, so a host neither keeps it nor hands a
+  machine what it sorted by it. A machine orders texts by their bytes.
+- **The data is pinned.** Numbers, dates, plurals and that order are of the CLDR version
   `unicode/pin.toml` names, compiled in for every language it holds. A catalog in
   any other language is refused when it is generated, and a unit checked against
   another version does not compile.

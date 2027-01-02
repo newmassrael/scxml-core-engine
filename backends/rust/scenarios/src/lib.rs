@@ -32,10 +32,12 @@
 // host and hand them to a child (`decimal`, `decimal_order`, `decimal_quote`,
 // `decimal_split`, docs/adr/0162), and the one that holds references to blobs
 // (`blob`, docs/adr/0153); and the messages of a deployment's catalogs, which no machine
-// writes (`message_text`, docs/adr/0158).
+// writes (`message_text`, docs/adr/0158), and the order a host shows a list of texts in
+// (`collation`, docs/adr/0158, D7).
 pub mod blob;
 pub mod checks;
 pub mod child_mesh;
+pub mod collation;
 pub mod decimal;
 pub mod decimal_order;
 pub mod decimal_quote;
