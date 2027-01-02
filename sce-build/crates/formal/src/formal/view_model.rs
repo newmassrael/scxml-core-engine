@@ -28,9 +28,9 @@
 //! after each removal that leaves that as it is.
 //!
 //! What has no translation is refused by name, never written in part: a table
-//! that declares `at`, a floating value, a parameter of a type whose values the
-//! model names no one of, and a shift, a ring operation, a floating conversion
-//! and a bitwise operation of an expression.
+//! that declares `at`, a floating value, a decimal a plan computes with, a
+//! parameter of a type whose values the model names no one of, and a shift, a ring
+//! operation, a floating conversion and a bitwise operation of an expression.
 
 use std::collections::BTreeMap;
 
@@ -38,7 +38,7 @@ use sce_view_reference::expr::{BinaryOp, Expr, LatticeOp, UnaryOp};
 use sce_view_reference::page::seek_terms;
 use sce_view_reference::plan::{
     Aggregate, Body, Operator, OrderKey, Page, Parameter, Plan, Query, Relations, Rewrite, Source,
-    Term, Test, Viewer, Visibility,
+    Summed, Term, Test, Viewer, Visibility,
 };
 use sce_view_reference::types::{Records, Type};
 use sce_view_reference::Value;
@@ -54,6 +54,9 @@ pub const MODULE: (&str, &str) = ("View", checkout_file!("docs/formal/View.tla")
 /// The parts of [`MODULE`], each a constant TRUE in the rule a plan is held
 /// to (`sce_view_reference::lifted`): a run gives each.
 pub const PARTS: [&str; 2] = ["FilterFirst", "JoinOnViewers"];
+
+/// Why a plan that computes with a decimal is refused.
+const DECIMALS: &str = "decimals, which View.tla holds no form of";
 
 /// The constant of [`MODULE`] that is the set of the viewers kept.
 pub const VIEWERS: &str = "Viewers";
@@ -958,13 +961,19 @@ impl Writer<'_> {
             Aggregate::Sum {
                 name: column,
                 expr: value,
-                floating,
+                of: added,
             } => {
-                if floating.is_some() {
-                    return Err(format!(
-                        "the sum `{column}` is of floating numbers, which no checker holds \
-                         (docs/adr/0156, D17)"
-                    ));
+                match added {
+                    Summed::Integer => {}
+                    Summed::Floating(_) => {
+                        return Err(format!(
+                            "the sum `{column}` is of floating numbers, which no checker holds \
+                             (docs/adr/0156, D17)"
+                        ))
+                    }
+                    Summed::Decimal { .. } => {
+                        return Err(format!("the sum `{column}` is of {DECIMALS}"))
+                    }
                 }
                 self.line(&format!("{of}(row) == {}", expr(value, "row")?));
                 (column.clone(), format!("VwSum(rows, {of})"))
@@ -1209,6 +1218,7 @@ fn named_by_a_text(ty: &Type) -> Option<bool> {
         Type::Int { .. } => Some(false),
         Type::Text => Some(true),
         Type::Float { .. }
+        | Type::Decimal { .. }
         | Type::Bool
         | Type::JsonObject { .. }
         | Type::Bytes
@@ -1394,6 +1404,7 @@ fn least_of(parameter: &Parameter, records: &Records) -> Result<(String, bool), 
             }
             Type::Optional(_) => "VwAbsent".to_string(),
             Type::Float { .. } => return Err("a floating number"),
+            Type::Decimal { .. } => return Err("a decimal"),
             Type::JsonObject { .. } => return Err("a JSON object of no schema"),
             Type::List(_) | Type::Map(..) | Type::Set(_) => return Err("a collection"),
         })
@@ -1518,6 +1529,9 @@ fn expr(e: &Expr, row: &str) -> Result<String, String> {
         Expr::Shift { .. } => return Err(unheld_operation("a shift")),
         Expr::Ring { .. } => return Err(unheld_operation("a ring operation (docs/adr/0063)")),
         Expr::Float { .. } => return Err(unheld_operation("a floating conversion")),
+        Expr::Decimal { .. } | Expr::Integer { .. } | Expr::Round { .. } => {
+            return Err(unheld_operation("an operation of a decimal"))
+        }
     })
 }
 
@@ -1544,6 +1558,7 @@ fn value(v: &Value) -> Result<String, String> {
                     .to_string(),
             )
         }
+        Value::Decimal { .. } => return Err(format!("a literal of {DECIMALS}")),
         Value::Text(text) => text_value(text),
         Value::Bytes(bytes) => {
             let bytes: Vec<String> = bytes.iter().map(u8::to_string).collect();
@@ -1665,7 +1680,57 @@ fn dotted(path: &[String], table: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+    use sce_view_reference::expr::RoundOp;
+
     use super::*;
+
+    /// docs/adr/0162, D13: no module of the model holds a decimal yet, so a plan that
+    /// computes with one is refused by name and never written as its coefficient,
+    /// which is another number at every scale but 0.
+    #[test]
+    fn a_plan_that_computes_with_a_decimal_is_refused_by_name() {
+        let price = || Box::new(Expr::name("price"));
+        let literal = Value::Decimal {
+            coefficient: 250,
+            scale: 2,
+        };
+        for e in [
+            Expr::Literal { value: literal },
+            Expr::Decimal {
+                precision: 9,
+                scale: 2,
+                operand: price(),
+            },
+            Expr::Integer { operand: price() },
+            Expr::Round {
+                op: RoundOp::Quantize,
+                precision: 9,
+                scale: 1,
+                mode: Box::new(Expr::Literal {
+                    value: Value::Int(0),
+                }),
+                left: price(),
+                right: None,
+            },
+        ] {
+            let refused = expr(&e, "row").expect_err("a decimal has no form in the model");
+            assert!(refused.contains("decimal"), "{e:?}: {refused}");
+        }
+        let parameter = Parameter {
+            name: "least".to_string(),
+            ty: Type::Decimal {
+                precision: 9,
+                scale: 2,
+            },
+            at: 1,
+            column: Expr::name("price"),
+            test: Test::Compared(BinaryOp::Ge),
+            carried: "_param_least".to_string(),
+            visible: None,
+        };
+        let refused = least_of(&parameter, &Records::new()).expect_err("no value is named");
+        assert!(refused.contains("a decimal"), "{refused}");
+    }
 
     /// docs/adr/0194, D2 and D9: the values a page is asked with are drawn from the
     /// one column a parameter stands against. Turns red if a plan that names one

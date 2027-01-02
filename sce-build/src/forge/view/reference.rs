@@ -13,14 +13,17 @@
 //! declared number (docs/adr/0047), `x.value` of an optional value proven
 //! present the value itself, a shift and a ring operation of the width of their
 //! type, and a value stored in a floating place a number of that place's
-//! format. A call, an index read and a construct of the algorithm kind are
-//! nothing a view's expressions hold, and refused by name.
+//! format. An operation of decimals is lowered from the steps the build settles
+//! it into (docs/adr/0162, D5), each literal, operand and place at its own type,
+//! so the evaluator decides no scale. A call, an index read and a construct of the
+//! algorithm kind are nothing a view's expressions hold, and refused by name.
 
 use std::collections::BTreeMap;
 
-use sce_view_reference::expr::{BinaryOp, Expr, LatticeOp, RingOp, ShiftOp, UnaryOp};
+use sce_view_reference::expr::{BinaryOp, Expr, LatticeOp, RingOp, RoundOp, ShiftOp, UnaryOp};
 use sce_view_reference::float::Format;
 use sce_view_reference::plan as reference;
+use sce_view_reference::plan::Summed;
 use sce_view_reference::types::{Records, Type};
 use sce_view_reference::Value;
 
@@ -28,21 +31,26 @@ use super::plan::{
     Accumulator, Operator, ParameterRole, PlanAggregate, PlanBody, PlanExpr, PlanOrderKey,
     PlanVisibility, QueryPlan, RelationsPlan, SeekOp, TableSource, ViewPlan,
 };
+use crate::forge::expr::decimal::{DecimalOp, ROUNDINGS};
+use crate::forge::expr::decimal_lowering::{self, Step};
 use crate::forge::expr::{self, BinOp, CheckedOp, ExprKind, TypedExpr};
 use crate::forge::model::{
     parse_int_literal, RelationRewrite, RewriteCombine, RewriteTerm, ViewJoinKind, ViewerOf,
 };
 use crate::forge::ring_ops::{self, OverflowRule, TotalOp};
 use crate::forge::types::InferredType;
-use crate::forge::value_type::TypeScope;
+use crate::forge::value_type::{DecimalType, TypeScope};
 
-/// The tree of the expression `tree`, typed in a scope whose enums `types`
-/// holds, and stored in a place of the type `place` where it is stored.
+/// The tree of the expression `tree`, written `text`, typed in a scope whose
+/// enums `types` holds, and stored in a place of the type `place` where it is
+/// stored.
 pub(super) fn expr(
     tree: &TypedExpr,
+    text: &str,
     types: &TypeScope,
     place: Option<InferredType>,
 ) -> Result<Expr, String> {
+    let tree = &decimal_lowering::settled(tree, place, text).map_err(|why| why.to_string())?;
     let lowered = node(tree, types)?;
     Ok(match place {
         Some(InferredType::Float { bits }) if tree.ty != (InferredType::Float { bits }) => {
@@ -166,8 +174,12 @@ fn node(tree: &TypedExpr, types: &TypeScope) -> Result<Expr, String> {
                 right: boxed(right)?,
             })
         }
+        ExprKind::Decimal {
+            op: DecimalOp::Settled(of, _),
+            operands,
+        } => step(*of, operands, tree.ty, types),
         ExprKind::Decimal { op, .. } => Err(format!(
-            "{} of a decimal, which the reference evaluator holds no value of",
+            "{} of a decimal, which was not settled into its steps",
             op.name()
         )),
         ExprKind::Checked {
@@ -224,6 +236,99 @@ fn node(tree: &TypedExpr, types: &TypeScope) -> Result<Expr, String> {
         ExprKind::Raw(_) | ExprKind::BytesView { .. } => {
             Err("a construct of the algorithm kind, which a view's expressions hold none of".into())
         }
+    }
+}
+
+/// The step `of` of a decimal's computation over `operands`, its result of the
+/// type `ty` (docs/adr/0162, D5).
+fn step(
+    of: Step,
+    operands: &[TypedExpr],
+    ty: InferredType,
+    types: &TypeScope,
+) -> Result<Expr, String> {
+    let operand = |at: usize| {
+        operands
+            .get(at)
+            .ok_or_else(|| format!("the decimal step {} lacks an operand", of.name()))
+            .and_then(|operand| node(operand, types))
+            .map(Box::new)
+    };
+    let made = || match ty.unwrap_optional().strip_quantity() {
+        InferredType::Decimal(ty) => Ok(ty),
+        other => Err(format!(
+            "the decimal step {} makes {}, which is no decimal",
+            of.name(),
+            other.describe()
+        )),
+    };
+    let binary = |op: BinaryOp| {
+        Ok(Expr::Binary {
+            op,
+            left: operand(0)?,
+            right: operand(1)?,
+        })
+    };
+    let float = |bits: u8| {
+        Ok(Expr::Float {
+            bits,
+            operand: operand(0)?,
+        })
+    };
+    let round = |op: RoundOp, pair: bool| {
+        let made: DecimalType = made()?;
+        Ok(Expr::Round {
+            op,
+            precision: made.precision(),
+            scale: made.scale(),
+            mode: operand(if pair { 2 } else { 1 })?,
+            left: operand(0)?,
+            right: if pair { Some(operand(1)?) } else { None },
+        })
+    };
+    match of {
+        Step::Literal(coefficient) => Ok(Expr::Literal {
+            value: Value::Decimal {
+                coefficient,
+                scale: made()?.scale(),
+            },
+        }),
+        Step::Mode(at) => Ok(Expr::Literal {
+            value: Value::Int(ROUNDINGS[at].1),
+        }),
+        Step::ModeOf => operand(0).map(|mode| *mode),
+        Step::Store | Step::FromInteger => {
+            let made = made()?;
+            Ok(Expr::Decimal {
+                precision: made.precision(),
+                scale: made.scale(),
+                operand: operand(0)?,
+            })
+        }
+        Step::ToInteger => Ok(Expr::Integer {
+            operand: operand(0)?,
+        }),
+        Step::Negate => Ok(Expr::Unary {
+            op: UnaryOp::Neg,
+            operand: operand(0)?,
+        }),
+        Step::Sum => binary(BinaryOp::Add),
+        Step::Difference => binary(BinaryOp::Sub),
+        Step::Product => binary(BinaryOp::Mul),
+        Step::Compare(op) => match self::binary(op) {
+            Ok(op) => binary(op),
+            Err(_) => Err("a shift of a decimal, which no expression holds".to_string()),
+        },
+        // Equality is of the numbers and of their absence alike: an absent
+        // value is one value.
+        Step::Same { equal: true } => binary(BinaryOp::Eq),
+        Step::Same { equal: false } => binary(BinaryOp::Ne),
+        Step::ToFloat64 => float(64),
+        Step::ToFloat32 => float(32),
+        Step::Quantize => round(RoundOp::Quantize, false),
+        Step::ToDecimal => round(RoundOp::OfFloat, false),
+        Step::RoundingProduct => round(RoundOp::Product, true),
+        Step::RoundingQuotient => round(RoundOp::Quotient, true),
     }
 }
 
@@ -509,9 +614,10 @@ fn aggregate(output: &PlanAggregate, records: &Records) -> Result<reference::Agg
         PlanAggregate::Sum(sum) => reference::Aggregate::Sum {
             name: sum.name.clone(),
             expr: tree(&sum.expr),
-            floating: match sum.accumulator {
-                Accumulator::Floating { format, .. } => Some(Format::of_bits(format)),
-                Accumulator::Integer { .. } => None,
+            of: match sum.accumulator {
+                Accumulator::Integer { .. } => Summed::Integer,
+                Accumulator::Floating { format, .. } => Summed::Floating(Format::of_bits(format)),
+                Accumulator::Decimal { scale, .. } => Summed::Decimal { scale },
             },
         },
         PlanAggregate::Min(field) => reference::Aggregate::Min {

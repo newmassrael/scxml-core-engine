@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael
 
 //! A value as the operators of a view hold it (docs/adr/0151, D2): a number, a
-//! truth, a text, bytes, a list, a record by its fields in the order its schema
+//! decimal by its coefficient and its scale (docs/adr/0162, D2), a truth, a text, bytes, a list, a record by its fields in the order its schema
 //! declares them, or the absent value of an optional type and of the right side
 //! of a left join that met no row. A row of an operator is an atom too: a record
 //! of the rows of each alias before a projection, a record of its columns after
@@ -13,6 +13,7 @@ use alloc::vec::Vec;
 use core::cmp::Ordering;
 
 use sce_portable_bytes::compare::{bytes, integer, list, then, truth};
+use sce_portable_bytes::decimal::{exact, Decimal};
 use sce_portable_bytes::float::{canonical32, canonical64, float32, float64};
 use sce_portable_bytes::{BoundedList, CapacityExceeded, ListStorage, SceBytes, SceString};
 
@@ -36,6 +37,11 @@ pub enum Atom {
     Float32(u32),
     /// A `float64`, by its bits.
     Float64(u64),
+    /// A decimal of `scale` fraction digits, `coefficient 10^-scale`.
+    Decimal {
+        coefficient: i128,
+        scale: u8,
+    },
     Text(String),
     Bytes(Vec<u8>),
     List(Vec<Atom>),
@@ -56,6 +62,14 @@ impl Atom {
     /// A `float64`, a NaN as the one NaN.
     pub fn float64(x: f64) -> Self {
         Self::Float64(canonical64(x).to_bits())
+    }
+
+    /// A decimal, its scale its type's.
+    pub fn decimal<D: Decimal>(value: D) -> Self {
+        Self::Decimal {
+            coefficient: value.coefficient(),
+            scale: D::SCALE,
+        }
     }
 
     /// A text.
@@ -147,6 +161,19 @@ impl Atom {
         }
     }
 
+    /// The decimal the value is, in the type of the place it is stored in, where
+    /// the build proved it a decimal that place holds, at its scale.
+    #[track_caller]
+    pub fn as_decimal<D: Decimal>(&self) -> D {
+        match self {
+            Self::Decimal { coefficient, scale } if *scale == D::SCALE => {
+                D::from_coefficient(*coefficient)
+                    .unwrap_or_else(|| unproven("a decimal its place holds"))
+            }
+            _ => unproven("a decimal at the scale of its place"),
+        }
+    }
+
     /// The text the value is, where the build proved it one.
     #[track_caller]
     pub fn as_text(&self) -> &str {
@@ -174,18 +201,20 @@ impl Atom {
             Self::Integer(_) => 2,
             Self::Float32(_) => 3,
             Self::Float64(_) => 4,
-            Self::Text(_) => 5,
-            Self::Bytes(_) => 6,
-            Self::List(_) => 7,
-            Self::Record(_) => 8,
+            Self::Decimal { .. } => 5,
+            Self::Text(_) => 6,
+            Self::Bytes(_) => 7,
+            Self::List(_) => 8,
+            Self::Record(_) => 9,
         }
     }
 }
 
 /// The one total comparison of every value (docs/adr/0151, D2): an absent
 /// value before every value there; `false` before `true`; an integer by its
-/// number; a floating number by IEEE 754-2019 totalOrder; a text by its code
-/// points, which is the order of its UTF-8 bytes, and bytes as unsigned bytes,
+/// number; a floating number by IEEE 754-2019 totalOrder; a decimal by the number
+/// it denotes, whatever its scale (docs/adr/0162, D2), so one number is one key of
+/// an operator's state however its column writes it; a text by its code points, which is the order of its UTF-8 bytes, and bytes as unsigned bytes,
 /// a prefix first; a list by its elements and a record by its fields in the
 /// order its schema declares them, a prefix first. Two values of different
 /// kinds, which no value of one type holds, are told apart by their kinds.
@@ -197,6 +226,23 @@ pub fn compare(a: &Atom, b: &Atom) -> Ordering {
             (Atom::Integer(a), Atom::Integer(b)) => integer(*a, *b),
             (Atom::Float32(a), Atom::Float32(b)) => float32(*a, *b),
             (Atom::Float64(a), Atom::Float64(b)) => float64(*a, *b),
+            (
+                Atom::Decimal {
+                    coefficient: a,
+                    scale: of_a,
+                },
+                Atom::Decimal {
+                    coefficient: b,
+                    scale: of_b,
+                },
+            ) => {
+                // Two of one column are ordered as their coefficients are.
+                if of_a == of_b {
+                    integer(*a, *b)
+                } else {
+                    exact::compare(*a, u32::from(*of_a), *b, u32::from(*of_b))
+                }
+            }
             (Atom::Text(a), Atom::Text(b)) => bytes(a.as_bytes(), b.as_bytes()),
             (Atom::Bytes(a), Atom::Bytes(b)) => bytes(a, b),
             (Atom::List(a), Atom::List(b)) | (Atom::Record(a), Atom::Record(b)) => {
@@ -291,6 +337,7 @@ mod tests {
     use super::{compare, Atom};
     use alloc::vec;
     use core::cmp::Ordering;
+    use sce_portable_bytes::decimal::Decimal32;
 
     #[test]
     fn an_absent_value_is_first_and_a_record_is_ordered_by_its_fields() {
@@ -314,6 +361,40 @@ mod tests {
             compare(&Atom::text("ab"), &Atom::text("abc")),
             Ordering::Less
         );
+    }
+
+    /// docs/adr/0162, D2: two decimals are ordered by their numbers at one scale
+    /// and at two, so a map finds one by the other's.
+    #[test]
+    fn a_decimal_is_one_key_whatever_its_scale() {
+        let of = |coefficient, scale| Atom::Decimal { coefficient, scale };
+        assert_eq!(compare(&of(250, 2), &of(250, 2)), Ordering::Equal);
+        assert_eq!(compare(&of(-251, 2), &of(-250, 2)), Ordering::Less);
+        assert_eq!(compare(&of(25, 1), &of(250, 2)), Ordering::Equal);
+        assert_eq!(compare(&of(25, 1), &of(251, 2)), Ordering::Less);
+        let held: alloc::collections::BTreeMap<Atom, u8> = [(of(250, 2), 1)].into();
+        assert_eq!(held.get(&of(25, 1)), Some(&1));
+        assert_eq!(held.get(&of(25, 2)), None);
+    }
+
+    #[test]
+    fn a_decimal_is_its_types_value_at_its_types_scale() {
+        let price = Decimal32::<9, 2>::constant(-250);
+        let atom = Atom::decimal(price);
+        assert!(matches!(
+            atom,
+            Atom::Decimal {
+                coefficient: -250,
+                scale: 2
+            }
+        ));
+        assert_eq!(atom.as_decimal::<Decimal32<9, 2>>(), price);
+    }
+
+    #[test]
+    #[should_panic(expected = "a decimal at the scale of its place was not")]
+    fn a_decimal_of_another_scale_is_unreachable() {
+        let _ = Atom::decimal(Decimal32::<9, 2>::constant(1)).as_decimal::<Decimal32<9, 3>>();
     }
 
     #[test]

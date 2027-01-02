@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/adr/0162, D2 and D4: each sale with every rate of its price and what it charges.
+     The join relates a price held to a cent with one held to a tenth of a cent, by
+     their numbers; the fee is a product rounded once, a tie to the even cent; and the
+     condition relates a price with a literal of another scale. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0"
+       sce:kind="view"
+       name="sale_fees">
+  <sce:import kind="event-schema" src="sale.scxml" as="Sale"/>
+  <sce:import kind="event-schema" src="sale_rate.scxml" as="SaleRate"/>
+  <sce:import kind="event-schema" src="sale_fee.scxml" as="SaleFee"/>
+  <sce:import kind="enum" src="sce:std/decimal/rounding.scxml" as="Rounding"/>
+  <sce:table name="sales" type="map&lt;uint64, record:Sale&gt;[sales_max=10000]" public="true"/>
+  <sce:table name="rates" type="map&lt;uint64, record:SaleRate&gt;[rates_max=100]" public="true"/>
+  <sce:query>
+    <sce:from table="sales" as="s"/>
+    <sce:join table="rates" as="r" on="r.row.price === s.row.price"/>
+    <sce:where cond="s.row.price &gt; 0.125"/>
+    <sce:select>
+      <sce:field name="sale" expr="s.key"/>
+      <sce:field name="by" expr="r.key"/>
+      <sce:field name="price" expr="s.row.price"/>
+      <sce:field name="fee" expr="roundingMul(s.row.price, r.row.rate, 2, Rounding.ties_to_even)"/>
+      <sce:field name="left" expr="s.row.price - (s.row.off ?? 0)"/>
+    </sce:select>
+    <sce:order by="left desc"/>
+  </sce:query>
+  <sce:result type="record:SaleFee" key="sale, by" bound="fees=3"/>
+</scxml>

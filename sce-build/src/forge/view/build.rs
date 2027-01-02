@@ -24,6 +24,7 @@ use super::plan::{
 use super::scope::{self, Judged, RowType, Scope};
 use super::Read;
 use crate::forge::error::{ForgeError, GenerateError, Located, ValidationError};
+use crate::forge::expr::decimal::number_text;
 use crate::forge::expr::{self, BinOp, Expected, ExprKind, TypedExpr};
 use crate::forge::model::{
     AbsentPlace, ForgeKind, SceType, ViewGroup, ViewGroupOutput, ViewJoinKind, ViewModel, ViewNest,
@@ -33,7 +34,8 @@ use crate::forge::model::{
 use crate::forge::quantity::NumericBaseType;
 use crate::forge::types::{InferredType, OptionalElem};
 use crate::forge::value_type::{
-    HeldJsonObject, JsonObjectType, ScopedRecord, TypeScope, ValueType, JSON_OBJECT_IN_A_VIEW,
+    DecimalType, HeldJsonObject, JsonObjectType, ScopedRecord, TypeScope, ValueType,
+    JSON_OBJECT_IN_A_VIEW,
 };
 
 /// What the rows of a table are, as the query reads them.
@@ -1088,7 +1090,7 @@ impl Build<'_> {
         place: Option<InferredType>,
         line: Option<u32>,
     ) -> Result<PlanExpr, Located<ForgeError>> {
-        super::reference::expr(&judged.tree, self.types, place)
+        super::reference::expr(&judged.tree, text, self.types, place)
             .map(|tree| PlanExpr::new(text, tree))
             .map_err(|why| {
                 self.at(
@@ -1967,9 +1969,17 @@ impl Build<'_> {
                     )?;
                     self.total(&judged, &field.expr, line)?;
                     let accumulator = self.sum(name, field, &judged, place, &input_size, line)?;
+                    // Each decimal is added at the scale of the field, so the
+                    // sum of the coefficients is the field's (docs/adr/0162, D11).
+                    let added = match accumulator {
+                        Accumulator::Decimal {
+                            precision, scale, ..
+                        } => DecimalType::new(precision, scale).map(InferredType::Decimal),
+                        Accumulator::Integer { .. } | Accumulator::Floating { .. } => None,
+                    };
                     PlanAggregate::Sum(PlanSum {
                         name: name.to_string(),
-                        expr: self.expr(&judged, &field.expr, None, line)?,
+                        expr: self.expr(&judged, &field.expr, added, line)?,
                         accumulator,
                     })
                 }
@@ -2043,8 +2053,9 @@ impl Build<'_> {
 
     /// What the sum `field`, of the value `judged` over up to `rows` rows and held
     /// in `place`, is kept in (D1): an integer sum in an integer `place` holds every
-    /// sum it may reach, and a floating sum is kept exactly in a long accumulator
-    /// and rounded once into a floating `place`.
+    /// sum it may reach, a floating sum is kept exactly in a long accumulator
+    /// and rounded once into a floating `place`, and a decimal sum is exact in a
+    /// decimal `place` ([`Self::decimal_sum`]).
     fn sum(
         &self,
         name: &str,
@@ -2074,6 +2085,9 @@ impl Build<'_> {
                 format: rounds_to,
             });
         }
+        if let InferredType::Decimal(ty) = judged.tree.ty.unwrap_optional().strip_quantity() {
+            return self.decimal_sum(name, ty, place, rows, line);
+        }
         let Some(range) = scope::value_range(judged.tree.ty) else {
             return Err(self.at(
                 ValidationError::AttributeRuleViolated {
@@ -2091,6 +2105,72 @@ impl Build<'_> {
         let (least, most) = self.held_count("sum", name, place, rows, range, line)?;
         let (signed, bits) = int_bits(least, most);
         Ok(Accumulator::Integer { signed, bits })
+    }
+
+    /// What a sum of up to `rows` values of the decimal `ty` held in `place` is
+    /// kept in (docs/adr/0162, D11): the sum of their coefficients at the scale of
+    /// `place`, which has no fewer fraction digits than the values, so nothing is
+    /// rounded, and holds the largest the group's largest count reaches.
+    fn decimal_sum(
+        &self,
+        column: &str,
+        ty: DecimalType,
+        place: &ValueType,
+        rows: &SizeTerm,
+        line: Option<u32>,
+    ) -> Result<Accumulator, Located<ForgeError>> {
+        let held = match place {
+            ValueType::Optional { elem } => elem.as_ref(),
+            other => other,
+        };
+        let held = match held {
+            ValueType::Decimal(held) if held.scale() >= ty.scale() => *held,
+            _ => {
+                return Err(self.at(
+                    ValidationError::AttributeRuleViolated {
+                        element: "<sce:sum>".into(),
+                        attr: "name".into(),
+                        value: column.to_string(),
+                        rule: format!(
+                            "a sum of {ty} is exact, held in a field of a decimal type of {} \
+                             fraction digits or more, and this one is {place}",
+                            ty.scale()
+                        ),
+                    },
+                    line,
+                ))
+            }
+        };
+        let raise = 10u128.pow(u32::from(held.scale() - ty.scale()));
+        let most = ty.largest_coefficient().checked_mul(rows.most().max(1));
+        let coefficient = most
+            .and_then(|most| most.checked_mul(raise))
+            .filter(|most| *most <= held.largest_coefficient())
+            .and_then(|most| i128::try_from(most).ok());
+        let Some(coefficient) = coefficient else {
+            let most = match most.and_then(|most| i128::try_from(most).ok()) {
+                Some(most) => number_text(most, u32::from(ty.scale())),
+                None => format!(
+                    "a number of more than {} digits",
+                    DecimalType::MAX_PRECISION
+                ),
+            };
+            return Err(self.at(
+                ValidationError::ViewAggregateMayOverflow {
+                    view: self.view.name.clone(),
+                    aggregate: "sum".into(),
+                    column: column.to_string(),
+                    ty: place.to_string(),
+                    most: format!("{most}, over {rows} rows"),
+                },
+                line,
+            ));
+        };
+        Ok(Accumulator::Decimal {
+            precision: held.precision(),
+            scale: held.scale(),
+            bits: int_bits(-coefficient, coefficient).1,
+        })
     }
 
     /// Refuse a count or a sum held in `place` that may not hold it: up to

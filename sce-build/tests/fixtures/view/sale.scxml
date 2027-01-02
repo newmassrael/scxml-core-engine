@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- A sale: the shop it was made in, the price of one piece and how many were sold,
+     and what was taken off, where something was (docs/adr/0162, D11). -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0"
+       sce:kind="event-schema"
+       name="sale"
+       sce:event-name="shop.sale">
+  <datamodel>
+    <data id="shop" sce:type="uint64" sce:direction="in"/>
+    <data id="price" sce:type="decimal(9, 2)" sce:direction="in"/>
+    <data id="pieces" sce:type="uint16" sce:direction="in"/>
+    <data id="off" sce:type="optional&lt;decimal(7, 2)&gt;" sce:direction="in"/>
+  </datamodel>
+</scxml>

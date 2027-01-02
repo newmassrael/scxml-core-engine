@@ -9,9 +9,10 @@
 //! It is typed by the one inference every kind's expressions are typed by, in a
 //! closed scope ([`TypeCtx::reject_unknown_identifiers`]), and judged total by the
 //! one rule a statement of a `sce-static` machine is (docs/adr/0133): every integer
-//! operation proven by the interval analysis, no index read, no call of a
-//! function that may fail, and a value stored only in a place that holds every
-//! value it may be. A view has no `error.execution` to raise (docs/adr/0151, D1).
+//! operation proven by the interval analysis, every decimal one by its types or by
+//! that analysis (docs/adr/0162, D5), no index read, no call of a function that may
+//! fail, and a value stored only in a place that holds every value it may be. A
+//! view has no `error.execution` to raise (docs/adr/0151, D1).
 //!
 //! The right side of a left join is of an optional type: each of its names is
 //! an optional value, absent where no right row matched, as an outer join's
@@ -19,6 +20,8 @@
 
 use std::collections::HashMap;
 
+use crate::forge::expr::decimal::{decimal_of_integer, operand_type};
+use crate::forge::expr::decimal_lowering::{self, Step};
 use crate::forge::expr::{self, BinOp, Expected, ExprKind, Refusal, TypedExpr, UnaryOp};
 use crate::forge::int_ranges::{self, ProvenOperations};
 use crate::forge::model::{parse_int_literal, SceType};
@@ -26,8 +29,8 @@ use crate::forge::quantity::NumericBaseType;
 use crate::forge::type_ctx::StaticEnumSpelling;
 use crate::forge::types::{EnumScope, InferredType, OptionalElem, RecordShape, TypeCtx};
 use crate::forge::value_type::{
-    fields_held_json_object, misplaced_json_object, HeldJsonObject, JsonObjectStands, ScopedRecord,
-    TypeScope, ValueType,
+    fields_held_json_object, misplaced_json_object, DecimalType, HeldJsonObject, JsonObjectStands,
+    ScopedRecord, TypeScope, ValueType,
 };
 
 /// How deep a record's fields are named through the records they hold.
@@ -94,7 +97,10 @@ fn typed_total(
     let tree = expr::judged(text, ctx, expected)?;
     expr::judge_narrowed_use(text, ctx, expected)?;
     let proven = int_ranges::proven_operations(&tree, ctx, &HashMap::new());
-    let may_fail = first_failure(&tree, &proven, text);
+    let may_fail = match first_failure(&tree, &proven, text) {
+        Some(why) => Some(why),
+        None => decimal_failure(&tree, &proven, text)?,
+    };
     Ok((tree, may_fail))
 }
 
@@ -448,6 +454,28 @@ fn first_failure(node: &TypedExpr, proven: &ProvenOperations, text: &str) -> Opt
     })
 }
 
+/// Why an operation of decimals in `tree` may fail, where neither its types nor
+/// the interval analysis prove it cannot (docs/adr/0162, D5).
+fn decimal_failure(
+    tree: &TypedExpr,
+    proven: &ProvenOperations,
+    text: &str,
+) -> Result<Option<String>, Refusal> {
+    let Some((step, span)) = decimal_lowering::unproven_step(tree, proven, text)? else {
+        return Ok(None);
+    };
+    let spelled = span.and_then(|span| text.get(span)).unwrap_or(text);
+    Ok(Some(match step {
+        Step::RoundingQuotient => {
+            format!("the decimal division `{spelled}` may divide by zero or leave its type")
+        }
+        Step::ToDecimal => {
+            format!("the conversion `{spelled}` may be of a NaN or an infinity, or leave its type")
+        }
+        _ => format!("the decimal operation `{spelled}` may leave its type"),
+    }))
+}
+
 /// The integers a value of `ty` may be, through an optional value.
 pub(crate) fn value_range(ty: InferredType) -> Option<(i128, i128)> {
     match ty {
@@ -486,10 +514,21 @@ fn int_range(signed: bool, bits: u8) -> (i128, i128) {
     }
 }
 
+/// The decimal every value of `tree` is one of, through an optional value: a
+/// decimal's own type, and the one an integer is where it meets a decimal
+/// (docs/adr/0162, D3).
+fn value_decimal(tree: &TypedExpr) -> Option<DecimalType> {
+    match tree.ty.unwrap_optional().strip_quantity() {
+        InferredType::Decimal(ty) => Some(ty),
+        InferredType::Int { signed, bits } => decimal_of_integer(signed, bits),
+        _ => operand_type(tree),
+    }
+}
+
 /// Why storing the value `judged` in a place of `place` may fail, where it may:
-/// an integer the place's type does not hold every value of, a text longer than the
-/// place's bound or of no bound the build proves (docs/adr/0133, D1 items 4 and 5),
-/// or a JSON object of no schema whose bounds are not each within the place's
+/// an integer or a decimal the place's type does not hold every value of, a text
+/// longer than the place's bound or of no bound the build proves (docs/adr/0133, D1
+/// items 4 and 5), or a JSON object of no schema whose bounds are not each within the place's
 /// (docs/adr/0163, "Amendment (2026-12-25)", A1).
 pub(crate) fn store_failure(judged: &Judged, place: &ValueType) -> Option<String> {
     let held = match place {
@@ -509,6 +548,15 @@ pub(crate) fn store_failure(judged: &Judged, place: &ValueType) -> Option<String
                 )
             });
     }
+    if let ValueType::Decimal(held) = held {
+        let value = value_decimal(&judged.tree)?;
+        return (!held.holds_every(value)).then(|| {
+            format!(
+                "a value of {} is stored in {held}, which does not hold every one",
+                judged.tree.ty.describe()
+            )
+        });
+    }
     if let Some((low, high)) = place_range(held) {
         if let ExprKind::NumberLit(literal) = &judged.tree.kind {
             return match parse_int_literal(literal.trim()) {
@@ -516,7 +564,15 @@ pub(crate) fn store_failure(judged: &Judged, place: &ValueType) -> Option<String
                 _ => Some(format!("the literal {literal} is no value of {held}")),
             };
         }
-        let (value_low, value_high) = value_range(judged.tree.ty)?;
+        let (value_low, value_high) = match judged.tree.ty.unwrap_optional().strip_quantity() {
+            // One of no fraction digits, which alone stands where an integer
+            // is declared (docs/adr/0162, D7).
+            InferredType::Decimal(ty) => {
+                let most = i128::try_from(ty.largest_coefficient()).unwrap_or(i128::MAX);
+                (-most, most)
+            }
+            ty => value_range(ty)?,
+        };
         return (value_low < low || value_high > high).then(|| {
             format!(
                 "a value of {} is stored in {held}, which does not hold every one",

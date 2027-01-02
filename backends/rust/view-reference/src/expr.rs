@@ -15,12 +15,19 @@
 //!
 //! Every comparison of a view's expressions is D2's (docs/adr/0151): `===` is
 //! equality under it, as a join's and a group's equality is, and `<` and the
-//! others order by it, a floating number by totalOrder. An integer met by a
-//! floating number is read as a number of that format first.
+//! others order by it, a floating number by totalOrder and a decimal by the
+//! number it denotes. An integer met by a floating number is read as a number
+//! of that format first.
+//!
+//! An operation of decimals is docs/adr/0162's: a sum, a difference and a
+//! product are exact, a rounding is one the tree names with its mode, and the
+//! tree says each place a decimal or an integer becomes a decimal of another
+//! type ([`Expr::Decimal`]), so nothing here decides a scale.
 
 use std::collections::BTreeMap;
 
 use core::cmp::Ordering;
+use sce_portable_bytes::decimal::{binary as radix, exact, Binary as _, Rounding};
 use serde::{Deserialize, Serialize};
 
 use crate::value::{compare, Value};
@@ -69,10 +76,36 @@ pub enum Expr {
     },
     /// A number of the floating format of `bits` bits: the integer or the
     /// floating number of the other format `operand` is, read as one, as a
-    /// value stored in a floating place is.
+    /// value stored in a floating place is; or the nearest to the decimal it
+    /// is, a tie to the even one (docs/adr/0162, D7).
     Float {
         bits: u8,
         operand: Box<Expr>,
+    },
+    /// The decimal or the integer `operand` is, as the decimal of
+    /// `precision` digits, `scale` of them after the point, that is the same
+    /// number (docs/adr/0162, D5 and D7); an absent value stays absent.
+    Decimal {
+        precision: u8,
+        scale: u8,
+        operand: Box<Expr>,
+    },
+    /// The integer the decimal `operand`, of no fraction digits, is
+    /// (docs/adr/0162, D7); an absent value stays absent.
+    Integer {
+        operand: Box<Expr>,
+    },
+    /// A decimal of `precision` digits, `scale` of them after the point, by an
+    /// operation rounded once in the mode whose number `mode` is
+    /// (docs/adr/0162, D4 and D7).
+    Round {
+        op: RoundOp,
+        precision: u8,
+        scale: u8,
+        mode: Box<Expr>,
+        left: Box<Expr>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        right: Option<Box<Expr>>,
     },
     /// A ring operation an author names with its rule (docs/adr/0063): the
     /// exact result wrapped or saturated into an integer of `bits` bits.
@@ -141,6 +174,20 @@ pub enum RingOp {
     Sub,
     Mul,
     Neg,
+}
+
+/// An operation whose result is rounded to a scale (docs/adr/0162, D4 and D7).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum RoundOp {
+    /// `quantize(x, t, mode)`: the decimal itself.
+    Quantize,
+    /// `roundingMul(a, b, t, mode)`: the product of two.
+    Product,
+    /// `roundingDiv(a, b, t, mode)`: the quotient of two.
+    Quotient,
+    /// `toDecimal(f, t, mode)`: a floating number.
+    OfFloat,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -224,6 +271,37 @@ impl Expr {
                 shift(*op, *signed, *bits, value, count).map(Value::Int)
             }
             Self::Float { bits, operand } => float(*bits, operand.eval(env)?),
+            Self::Decimal {
+                precision,
+                scale,
+                operand,
+            } => decimal(*precision, *scale, operand.eval(env)?),
+            Self::Integer { operand } => match operand.eval(env)? {
+                Value::Absent => Ok(Value::Absent),
+                Value::Decimal {
+                    coefficient,
+                    scale: 0,
+                } => Ok(Value::Int(coefficient)),
+                other => Err(ExprError(format!(
+                    "{other:?} is no decimal of no fraction digits"
+                ))),
+            },
+            Self::Round {
+                op,
+                precision,
+                scale,
+                mode,
+                left,
+                right,
+            } => {
+                let mode = rounding(&mode.eval(env)?)?;
+                let left = left.eval(env)?;
+                let right = match right {
+                    Some(right) => Some(right.eval(env)?),
+                    None => None,
+                };
+                round(*op, *precision, *scale, mode, &left, right.as_ref())
+            }
             Self::Ring {
                 op,
                 saturating,
@@ -276,8 +354,107 @@ fn float(bits: u8, value: Value) -> Result<Value, ExprError> {
         (_, Value::Int(n)) => Value::f64(n as f64),
         (_, Value::F32(x)) => Value::f64(f64::from(f32::from_bits(x))),
         (_, Value::F64(x)) => Value::F64(x),
+        (32, Value::Decimal { coefficient, scale }) => {
+            Value::f32(radix::to_f32(coefficient, scale))
+        }
+        (_, Value::Decimal { coefficient, scale }) => Value::f64(radix::to_f64(coefficient, scale)),
         (_, other) => return Err(ExprError(format!("{other:?} is no number"))),
     })
+}
+
+/// The decimal of coefficient `found` at `scale`, or why an operation the
+/// build proved failed.
+fn held(found: Result<i128, exact::Failure>, scale: u8) -> Result<Value, ExprError> {
+    found
+        .map(|coefficient| Value::Decimal { coefficient, scale })
+        .map_err(|failure| ExprError(format!("an operation of decimals fails: {failure:?}")))
+}
+
+/// The coefficient and the scale of the decimal `value` is.
+fn coefficient(value: &Value) -> Result<(i128, u8), ExprError> {
+    match value {
+        Value::Decimal { coefficient, scale } => Ok((*coefficient, *scale)),
+        other => Err(ExprError(format!("{other:?} is no decimal"))),
+    }
+}
+
+/// `value`, a decimal or an integer, as the decimal of `precision` digits at
+/// `scale` that is the same number.
+fn decimal(precision: u8, scale: u8, value: Value) -> Result<Value, ExprError> {
+    let (coefficient, of) = match value {
+        Value::Absent => return Ok(Value::Absent),
+        Value::Int(n) if n.unsigned_abs() < exact::ten_to(38) => (n, 0),
+        Value::Decimal { coefficient, scale } => (coefficient, scale),
+        other => {
+            return Err(ExprError(format!("{other:?} is no decimal")));
+        }
+    };
+    if of > scale {
+        return Err(ExprError(format!(
+            "a decimal of {of} fraction digits is none of {scale} without a rounding"
+        )));
+    }
+    // At a scale no smaller, `quantize` rounds nothing and reads no mode.
+    held(
+        exact::quantize(
+            coefficient,
+            u32::from(of),
+            u32::from(scale),
+            Rounding::TiesToEven,
+            u32::from(precision),
+        ),
+        scale,
+    )
+}
+
+/// The mode whose number in the standard library's enum `value` is.
+fn rounding(value: &Value) -> Result<Rounding, ExprError> {
+    u8::try_from(integer(value)?)
+        .ok()
+        .and_then(Rounding::from_carrier)
+        .ok_or_else(|| ExprError(format!("{value:?} is no rounding mode")))
+}
+
+/// The result of `op`, rounded once by `mode` to `scale`.
+fn round(
+    op: RoundOp,
+    precision: u8,
+    scale: u8,
+    mode: Rounding,
+    left: &Value,
+    right: Option<&Value>,
+) -> Result<Value, ExprError> {
+    let (t, most) = (u32::from(scale), u32::from(precision));
+    let right = || {
+        right
+            .ok_or_else(|| ExprError(format!("{op:?} has one operand")))
+            .and_then(coefficient)
+    };
+    let found = match op {
+        RoundOp::Quantize => {
+            let (x, s) = coefficient(left)?;
+            exact::quantize(x, u32::from(s), t, mode, most)
+        }
+        RoundOp::Product => {
+            let ((a, sa), (b, sb)) = (coefficient(left)?, right()?);
+            exact::rounding_product(a, u32::from(sa), b, u32::from(sb), t, mode, most)
+        }
+        RoundOp::Quotient => {
+            let ((a, sa), (b, sb)) = (coefficient(left)?, right()?);
+            exact::rounding_quotient(a, u32::from(sa), b, u32::from(sb), t, mode, most)
+        }
+        RoundOp::OfFloat => {
+            let parts = match left {
+                Value::F32(bits) => f32::from_bits(*bits).parts(),
+                Value::F64(bits) => f64::from_bits(*bits).parts(),
+                other => return Err(ExprError(format!("{other:?} is no floating number"))),
+            };
+            let (negative, significand, exponent) =
+                parts.ok_or_else(|| ExprError(format!("{left:?} is no finite number")))?;
+            exact::from_binary(negative, significand, exponent, t, mode, most)
+        }
+    };
+    held(found, scale)
 }
 
 fn overflow(what: &str) -> ExprError {
@@ -295,6 +472,10 @@ fn unary(op: UnaryOp, value: Value) -> Result<Value, ExprError> {
         }
         (UnaryOp::Neg, Value::F32(bits)) => Ok(Value::f32(-f32::from_bits(bits))),
         (UnaryOp::Neg, Value::F64(bits)) => Ok(Value::f64(-f64::from_bits(bits))),
+        (UnaryOp::Neg, Value::Decimal { coefficient, scale }) => Ok(Value::Decimal {
+            coefficient: -coefficient,
+            scale,
+        }),
         (UnaryOp::BitNot, Value::Int(n)) => Ok(Value::Int(!n)),
         (op, value) => Err(ExprError(format!("{op:?} of {value:?}"))),
     }
@@ -365,6 +546,26 @@ fn binary(op: BinaryOp, left: Value, right: Value) -> Result<Value, ExprError> {
                 BinaryOp::Rem => a % b,
                 _ => return Err(ExprError(format!("{op:?} of two float32s"))),
             }))
+        }
+        // Exact, at the scale of the result, which the build proved of at most
+        // 38 digits (docs/adr/0162, D3).
+        (
+            Value::Decimal {
+                coefficient: a,
+                scale: sa,
+            },
+            Value::Decimal {
+                coefficient: b,
+                scale: sb,
+            },
+        ) => {
+            let (wide_a, wide_b) = (u32::from(*sa), u32::from(*sb));
+            match op {
+                BinaryOp::Add => held(exact::sum(*a, wide_a, *b, wide_b, 38), *sa.max(sb)),
+                BinaryOp::Sub => held(exact::difference(*a, wide_a, *b, wide_b, 38), *sa.max(sb)),
+                BinaryOp::Mul if wide_a + wide_b <= 38 => held(exact::product(*a, *b, 38), sa + sb),
+                _ => Err(ExprError(format!("{op:?} of two decimals"))),
+            }
         }
         (Value::Text(a), Value::Text(b)) if op == BinaryOp::Add => {
             Ok(Value::Text(format!("{a}{b}")))
@@ -488,6 +689,151 @@ mod tests {
             right: lit(Value::f64(0.0)),
         };
         assert_eq!(lt.eval(&env), Ok(Value::Bool(true)));
+    }
+
+    fn cents(coefficient: i128) -> Value {
+        Value::Decimal {
+            coefficient,
+            scale: 2,
+        }
+    }
+
+    /// docs/adr/0162, D2 and D3: an exact operation is at the scale its result
+    /// has, a comparison is of the numbers, and a sum past 38 digits fails.
+    #[test]
+    fn an_exact_operation_of_decimals_is_at_the_scale_of_its_result() {
+        let env = Env::new();
+        let tenth = Value::Decimal {
+            coefficient: 3,
+            scale: 1,
+        };
+        let of = |op, left: Value, right: Value| {
+            Expr::Binary {
+                op,
+                left: lit(left),
+                right: lit(right),
+            }
+            .eval(&env)
+        };
+        let at = |coefficient, scale| Value::Decimal { coefficient, scale };
+        // Each result's scale beside its number, which a comparison drops.
+        let form = |value: Result<Value, ExprError>| value.map(|value| value.cbor());
+        for (op, expected) in [
+            (BinaryOp::Add, at(280, 2)),
+            (BinaryOp::Sub, at(220, 2)),
+            (BinaryOp::Mul, at(750, 3)),
+        ] {
+            assert_eq!(
+                form(of(op, cents(250), tenth.clone())),
+                Ok(expected.cbor()),
+                "{op:?}"
+            );
+        }
+        assert_eq!(
+            of(BinaryOp::Eq, cents(30), tenth.clone()),
+            Ok(Value::Bool(true))
+        );
+        assert_eq!(of(BinaryOp::Lt, cents(29), tenth), Ok(Value::Bool(true)));
+        let negated = Expr::Unary {
+            op: UnaryOp::Neg,
+            operand: lit(cents(250)),
+        };
+        assert_eq!(negated.eval(&env), Ok(cents(-250)));
+        let most = at(10i128.pow(38) - 1, 0);
+        assert!(of(BinaryOp::Add, most.clone(), most).is_err());
+        assert!(of(BinaryOp::Div, cents(1), cents(1)).is_err());
+    }
+
+    /// docs/adr/0162, D5 and D7: a value is brought to another type only as the
+    /// same number, and to a floating one as the nearest.
+    #[test]
+    fn a_decimal_is_brought_to_a_type_as_the_same_number() {
+        let env = Env::new();
+        let to = |precision, scale, value| {
+            Expr::Decimal {
+                precision,
+                scale,
+                operand: lit(value),
+            }
+            .eval(&env)
+            .map(|value| value.cbor())
+        };
+        let at = |coefficient, scale| Ok(Value::Decimal { coefficient, scale }.cbor());
+        assert_eq!(to(9, 4, cents(250)), at(25_000, 4));
+        assert_eq!(to(5, 2, Value::Int(7)), at(700, 2));
+        assert_eq!(to(5, 2, Value::Absent), Ok(Value::Absent.cbor()));
+        assert!(to(9, 1, cents(250)).is_err());
+        assert!(to(3, 2, Value::Int(10)).is_err());
+        let whole = Expr::Integer {
+            operand: lit(Value::Decimal {
+                coefficient: -7,
+                scale: 0,
+            }),
+        };
+        assert_eq!(whole.eval(&env), Ok(Value::Int(-7)));
+        for (bits, expected) in [(64, Value::f64(0.1)), (32, Value::f32(0.1))] {
+            let real = Expr::Float {
+                bits,
+                operand: lit(cents(10)),
+            };
+            assert_eq!(real.eval(&env), Ok(expected));
+        }
+    }
+
+    /// docs/adr/0162, D4: each rounding is made once, in the mode whose number
+    /// the tree gives.
+    #[test]
+    fn a_rounding_is_made_once_in_the_mode_it_names() {
+        let env = Env::new();
+        let round = |op, mode: Rounding, left: Value, right: Option<Value>| {
+            Expr::Round {
+                op,
+                precision: 9,
+                scale: 1,
+                mode: lit(Value::Int(i128::from(mode.carrier()))),
+                left: lit(left),
+                right: right.map(lit),
+            }
+            .eval(&env)
+        };
+        let tenths = |coefficient| {
+            Ok(Value::Decimal {
+                coefficient,
+                scale: 1,
+            })
+        };
+        let even = Rounding::TiesToEven;
+        assert_eq!(round(RoundOp::Quantize, even, cents(25), None), tenths(2));
+        assert_eq!(
+            round(RoundOp::Quantize, Rounding::TiesToAway, cents(25), None),
+            tenths(3)
+        );
+        // 0.50 * 0.50 is 0.25, rounded once.
+        assert_eq!(
+            round(RoundOp::Product, even, cents(50), Some(cents(50))),
+            tenths(2)
+        );
+        assert_eq!(
+            round(
+                RoundOp::Quotient,
+                Rounding::TowardPositive,
+                cents(100),
+                Some(cents(300))
+            ),
+            tenths(4)
+        );
+        assert!(round(RoundOp::Quotient, even, cents(100), Some(cents(0))).is_err());
+        // The binary number 0.25, a tie, and a NaN, which is no decimal.
+        assert_eq!(
+            round(RoundOp::OfFloat, even, Value::f64(0.25), None),
+            tenths(2)
+        );
+        assert_eq!(
+            round(RoundOp::OfFloat, even, Value::f32(0.25), None),
+            tenths(2)
+        );
+        assert!(round(RoundOp::OfFloat, even, Value::f64(f64::NAN), None).is_err());
+        assert!(round(RoundOp::Product, even, cents(1), None).is_err());
     }
 
     #[test]

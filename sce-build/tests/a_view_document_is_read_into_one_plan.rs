@@ -971,6 +971,187 @@ fn a_least_value_is_of_the_type_of_its_field() {
     );
 }
 
+/// What the sum `column` of the view `plan` is of is kept in.
+fn accumulator(plan: &ViewPlan, column: &str) -> Accumulator {
+    query(plan)
+        .operators
+        .iter()
+        .find_map(|node| match &node.op {
+            Operator::Group { outputs, .. } => outputs.iter().find_map(|output| match output {
+                PlanAggregate::Sum(sum) if sum.name == column => Some(sum.accumulator.clone()),
+                _ => None,
+            }),
+            _ => None,
+        })
+        .unwrap_or_else(|| panic!("no sum {column}"))
+}
+
+/// docs/adr/0162, D11: a sum of decimals is kept as the sum of their coefficients at
+/// the scale of its field, in the bits the largest it reaches takes, and a field that
+/// does not hold that sum is refused, as one of an integer sum is. Red if the bound of
+/// the rows is not counted, or the scale of the field is not.
+#[test]
+fn a_decimal_sum_is_kept_at_the_scale_of_its_field_and_held_to_its_digits() {
+    let plan = planned("shop_totals.scxml");
+    // 9999999.99 * 65535, 10 000 times: 60 bits and a sign.
+    assert_eq!(
+        accumulator(&plan, "total"),
+        Accumulator::Decimal {
+            precision: 18,
+            scale: 2,
+            bits: 61
+        }
+    );
+    // 99999.99, 10 000 times: 37 bits and a sign.
+    assert_eq!(
+        accumulator(&plan, "off"),
+        Accumulator::Decimal {
+            precision: 11,
+            scale: 2,
+            bits: 38
+        }
+    );
+    let json = serde_json::to_string(&plan).expect("a plan is plain data");
+    let read_back: ViewPlan = serde_json::from_str(&json).expect("it reads back");
+    assert_eq!(read_back, plan);
+
+    let off = "sce:type=\"decimal(11, 2)\"";
+    let taken = "decimal(7, 2)";
+    let field = |ty: &str| format!("sce:type=\"decimal({ty})\"");
+    // Ten times the digits at one more fraction digit, and the most 38 hold.
+    for (of, ty, scale) in [("7, 2", "12, 3", 3), ("34, 2", "38, 2", 2)] {
+        let of = format!("decimal({of})");
+        let plan = planned_over(
+            "shop_totals.scxml",
+            &[
+                ("shop_total.scxml", off, &field(ty)),
+                ("sale.scxml", taken, &of),
+            ],
+        )
+        .unwrap_or_else(|e| panic!("a sum of {of} in decimal({ty}): {e:?}"));
+        assert!(matches!(
+            accumulator(&plan, "off"),
+            Accumulator::Decimal { scale: at, .. } if at == scale
+        ));
+    }
+
+    for (of, ty, code, says) in [
+        (
+            "7, 2",
+            "10, 2",
+            DiagnosticCode::ViewAggregateMayOverflow,
+            "999999900.00, over",
+        ),
+        (
+            "7, 2",
+            "11, 3",
+            DiagnosticCode::ViewAggregateMayOverflow,
+            "999999900.00, over",
+        ),
+        (
+            "35, 2",
+            "38, 2",
+            DiagnosticCode::ViewAggregateMayOverflow,
+            "over sales_max",
+        ),
+        (
+            "38, 2",
+            "38, 2",
+            DiagnosticCode::ViewAggregateMayOverflow,
+            "a number of more than 38 digits",
+        ),
+        (
+            "7, 2",
+            "11, 1",
+            DiagnosticCode::ValidationAttributeRuleViolated,
+            "2 fraction digits or more",
+        ),
+    ] {
+        let of = format!("decimal({of})");
+        let refusal = planned_over(
+            "shop_totals.scxml",
+            &[
+                ("shop_total.scxml", off, &field(ty)),
+                ("sale.scxml", taken, &of),
+            ],
+        )
+        .expect_err(ty);
+        let said = refusal.error.to_string();
+        assert_eq!(refusal.error.to_diagnostics()[0].code, code, "{said}");
+        assert!(said.contains(says), "{of} in decimal({ty}): {said}");
+        assert_eq!(
+            refusal.location.line,
+            Some(row("shop_totals.scxml", "<sce:sum name=\"off\"")),
+            "{said}"
+        );
+    }
+}
+
+/// docs/adr/0162, D5 and D4: a decimal stored in a field that does not hold every one
+/// of its type, a product rounded to more digits than its field has and a quotient whose
+/// divisor may be 0 each may fail, which a view has no error.execution to raise for; one
+/// stored at fewer fraction digits names no rounding; and a value of another kind is no
+/// least of a field.
+#[test]
+fn a_decimal_its_field_may_not_hold_is_refused() {
+    let fee = "roundingMul(s.row.price, r.row.rate, 2, Rounding.ties_to_even)";
+    for (view, edit, line) in [
+        (
+            "sale_fees.scxml",
+            ("sale_fee.scxml", "decimal(10, 2)", "decimal(9, 2)"),
+            "<sce:field name=\"fee\"",
+        ),
+        (
+            "sale_fees.scxml",
+            (
+                "sale_fees.scxml",
+                fee,
+                "roundingDiv(s.row.price, r.row.rate, 2, Rounding.ties_to_even)",
+            ),
+            "<sce:field name=\"fee\"",
+        ),
+        (
+            "shop_totals.scxml",
+            ("shop_total.scxml", "decimal(12, 4)", "decimal(10, 4)"),
+            "<sce:max name=\"most\"",
+        ),
+        (
+            "price_counts.scxml",
+            ("price_count.scxml", "decimal(10, 3)", "decimal(9, 3)"),
+            "<sce:field name=\"price\"",
+        ),
+    ] {
+        let refusal = planned_over(view, &[edit]).expect_err(line);
+        assert_eq!(
+            refusal.error.to_diagnostics()[0].code,
+            DiagnosticCode::ViewExpressionMayFail,
+            "{edit:?}: {}",
+            refusal.error
+        );
+        assert_eq!(refusal.location.line, Some(row(view, line)), "{edit:?}");
+    }
+    for (ty, code) in [
+        (
+            "decimal(9, 1)",
+            DiagnosticCode::ExpressionDecimalRoundingUndeclared,
+        ),
+        ("bool", DiagnosticCode::ExpressionTypeMismatch),
+    ] {
+        let refusal = planned_over(
+            "shop_totals.scxml",
+            &[("shop_total.scxml", "decimal(9, 2)", ty)],
+        )
+        .expect_err(ty);
+        let said = refusal.error.to_string();
+        assert_eq!(refusal.error.to_diagnostics()[0].code, code, "{said}");
+        assert_eq!(
+            refusal.location.line,
+            Some(row("shop_totals.scxml", "<sce:min")),
+            "{said}"
+        );
+    }
+}
+
 #[test]
 fn an_absent_term_on_a_value_never_absent_is_refused() {
     let (code, refusal) = refused("absent_on_a_value_never_absent.scxml");

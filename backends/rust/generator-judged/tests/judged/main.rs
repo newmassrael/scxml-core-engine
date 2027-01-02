@@ -16,6 +16,7 @@ mod an_inbox_history_of_every_run_is_linearizable_to_its_promise;
 mod forge_broadcast_log;
 mod forge_queue;
 mod forge_view;
+mod forge_view_decimals;
 mod forge_view_everyone;
 mod forge_view_json_object;
 mod forge_view_members;
@@ -24,7 +25,7 @@ mod forge_view_pages;
 mod the_trust_layer_signs_what_the_record_list_declares;
 
 /// The views, the records they read and write and the machine that holds one, each a sibling of
-/// the ones it is generated with: once for the six modules that ask for them.
+/// the ones it is generated with: once for the seven modules that ask for them.
 mod view_modules {
     include!(concat!(env!("OUT_DIR"), "/views.rs"));
 }

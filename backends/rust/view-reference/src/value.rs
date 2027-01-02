@@ -8,12 +8,17 @@
 use core::cmp::Ordering;
 
 use sce_portable_bytes::compare::{bytes, integer, list, then, truth};
+use sce_portable_bytes::decimal::exact;
 use serde::{Deserialize, Serialize};
 
 use crate::float;
 
 /// A value: a number, a truth, a text, bytes, a list, a record, or the absent
 /// value of an optional type.
+///
+/// A decimal is its coefficient at its scale, the integer `value 10^scale`
+/// (docs/adr/0162, D2), so two of one type are one value exactly when their
+/// coefficients are, and two of two scales when the numbers they denote are.
 ///
 /// An enum's value is the integer its document declares for it (docs/adr/0047),
 /// which is the order D2 gives it. A floating number is held as its bits, every
@@ -32,6 +37,15 @@ pub enum Value {
     F32(u32),
     /// A `float64`, by its bits.
     F64(u64),
+    /// A decimal of `scale` fraction digits, `coefficient 10^-scale`: at most
+    /// 38 digits, of which at most 38 follow the point (docs/adr/0162, D1).
+    Decimal {
+        /// Written as a text of its digits: a reader of a plan holds it in no
+        /// number past 64 bits.
+        #[serde(with = "digits")]
+        coefficient: i128,
+        scale: u8,
+    },
     Text(String),
     Bytes(Vec<u8>),
     List(Vec<Value>),
@@ -76,23 +90,38 @@ impl Value {
             Self::Int(_) => 2,
             Self::F32(_) => 3,
             Self::F64(_) => 4,
-            Self::Text(_) => 5,
-            Self::Bytes(_) => 6,
-            Self::List(_) => 7,
-            Self::Record(_) => 8,
+            Self::Decimal { .. } => 5,
+            Self::Text(_) => 6,
+            Self::Bytes(_) => 7,
+            Self::List(_) => 8,
+            Self::Record(_) => 9,
         }
     }
 
     /// The deterministic CBOR form of the value (docs/adr/0101; RFC 8949,
     /// section 4.2.1): an integer, a length and a count in the shortest head,
     /// a floating number in the shortest of half, single and double precision
-    /// that holds it exactly and a NaN as `f9 7e 00`, a record a map of its
+    /// that holds it exactly and a NaN as `f9 7e 00`, a decimal the decimal
+    /// fraction of its scale (docs/adr/0162, D8), a record a map of its
     /// present fields keyed by their names, the keys in the order of their
     /// encoded bytes, and an absent element of a list `null`.
     pub fn cbor(&self) -> Vec<u8> {
         let mut out = Vec::new();
         encode(self, &mut out);
         out
+    }
+}
+
+/// A coefficient as the text of its digits.
+mod digits {
+    use serde::{de::Error, Deserialize, Deserializer, Serializer};
+
+    pub fn serialize<S: Serializer>(coefficient: &i128, out: S) -> Result<S::Ok, S::Error> {
+        out.collect_str(coefficient)
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(from: D) -> Result<i128, D::Error> {
+        String::deserialize(from)?.parse().map_err(D::Error::custom)
     }
 }
 
@@ -120,7 +149,8 @@ impl Ord for Value {
 /// The one total comparison of every value (docs/adr/0151, D2): an absent
 /// value before every value there; `false` before `true`; an integer by its
 /// number; a floating number by IEEE 754-2019 totalOrder, `-0` before `+0`
-/// and the one NaN after the positive infinity; a text by its code points,
+/// and the one NaN after the positive infinity; a decimal by the number it
+/// denotes, whatever its scale (docs/adr/0162, D2); a text by its code points,
 /// which is the order of its UTF-8 bytes, and bytes as unsigned bytes, a
 /// prefix first; a list by its elements, a prefix first; a record by its fields
 /// in the order its schema declares them. Two values of different kinds, which
@@ -133,6 +163,16 @@ pub fn compare(a: &Value, b: &Value) -> Ordering {
             (Value::Int(a), Value::Int(b)) => integer(*a, *b),
             (Value::F32(a), Value::F32(b)) => float::total_order32(*a, *b),
             (Value::F64(a), Value::F64(b)) => float::total_order64(*a, *b),
+            (
+                Value::Decimal {
+                    coefficient: a,
+                    scale: of_a,
+                },
+                Value::Decimal {
+                    coefficient: b,
+                    scale: of_b,
+                },
+            ) => exact::compare(*a, u32::from(*of_a), *b, u32::from(*of_b)),
             (Value::Text(a), Value::Text(b)) => bytes(a.as_bytes(), b.as_bytes()),
             (Value::Bytes(a), Value::Bytes(b)) => bytes(a, b),
             (Value::List(a), Value::List(b)) => {
@@ -212,6 +252,14 @@ fn encode(value: &Value, out: &mut Vec<u8>) {
         Value::Int(n) => encode_integer(*n, out),
         Value::F32(bits) => encode_float(f64::from(f32::from_bits(*bits)), out),
         Value::F64(bits) => encode_float(f64::from_bits(*bits), out),
+        // `4([-scale, coefficient])` (RFC 8949, section 3.4.4), the exponent
+        // the type's whatever the value.
+        Value::Decimal { coefficient, scale } => {
+            head(6, 4, out);
+            head(4, 2, out);
+            encode_integer(-i128::from(*scale), out);
+            encode_integer(*coefficient, out);
+        }
         Value::Text(text) => {
             head(3, text.len() as u64, out);
             out.extend_from_slice(text.as_bytes());
@@ -274,6 +322,50 @@ mod tests {
         assert_eq!(hex(&Value::f64(100000.0).cbor()), "fa47c35000");
         assert_eq!(hex(&Value::f64(1.1).cbor()), "fb3ff199999999999a");
         assert_eq!(hex(&Value::f32(1.5).cbor()), "f93e00");
+    }
+
+    fn decimal(coefficient: i128, scale: u8) -> Value {
+        Value::Decimal { coefficient, scale }
+    }
+
+    /// docs/adr/0162, D8: the decimal fraction of the type's scale, its
+    /// mantissa a bignum past 64 bits.
+    #[test]
+    fn a_decimal_is_the_decimal_fraction_of_its_scale() {
+        assert_eq!(hex(&decimal(250, 2).cbor()), "c4822118fa");
+        assert_eq!(hex(&decimal(-250, 2).cbor()), "c4822138f9");
+        assert_eq!(hex(&decimal(0, 2).cbor()), "c4822100");
+        assert_eq!(hex(&decimal(7, 0).cbor()), "c4820007");
+        assert_eq!(
+            hex(&decimal(1i128 << 64, 2).cbor()),
+            "c48221c249010000000000000000"
+        );
+    }
+
+    /// docs/adr/0162, D2: a decimal is compared by the number it denotes, even
+    /// where the two at one scale are past 128 bits; and it is no integer.
+    #[test]
+    fn a_decimal_is_compared_by_the_number_it_denotes() {
+        assert_eq!(decimal(25, 1), decimal(250, 2));
+        assert!(decimal(25, 1) < decimal(251, 2));
+        assert!(decimal(-25, 1) > decimal(-251, 2));
+        let most = 10i128.pow(38) - 1;
+        assert!(decimal(most, 0) > decimal(most, 38));
+        assert_ne!(decimal(2, 0), Value::Int(2));
+        assert!(Value::Absent < decimal(-1, 0));
+    }
+
+    /// A plan holds a literal past 64 bits whole.
+    #[test]
+    fn a_decimal_of_a_plan_reads_back() {
+        let held = decimal(-(10i128.pow(38) - 1), 38);
+        let form = serde_json::to_value(&held).expect("serialises");
+        assert_eq!(
+            form["value"]["coefficient"],
+            "-99999999999999999999999999999999999999"
+        );
+        let back: Value = serde_json::from_value(form).expect("reads back");
+        assert_eq!(back, held);
     }
 
     #[test]

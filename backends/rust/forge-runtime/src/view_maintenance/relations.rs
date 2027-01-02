@@ -137,6 +137,7 @@ fn subject(ty: &str, id: &Atom) -> Option<Principal> {
         | Atom::Truth(_)
         | Atom::Float32(_)
         | Atom::Float64(_)
+        | Atom::Decimal { .. }
         | Atom::List(_)
         | Atom::Record(_) => false,
     };

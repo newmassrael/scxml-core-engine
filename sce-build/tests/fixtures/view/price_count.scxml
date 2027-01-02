@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- A price, held to a tenth of a cent, and how many sales were made at it. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0"
+       sce:kind="event-schema"
+       name="price_count"
+       sce:event-name="shop.price">
+  <datamodel>
+    <data id="price" sce:type="decimal(10, 3)" sce:direction="in"/>
+    <data id="sales" sce:type="uint32" sce:direction="in"/>
+  </datamodel>
+</scxml>

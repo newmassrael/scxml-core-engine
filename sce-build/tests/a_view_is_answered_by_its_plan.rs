@@ -14,7 +14,9 @@
 //!   the order puts it, and rows that tie told apart by the result's key;
 //! - a cut keeps the count of every row as total;
 //! - a floating sum is the exact sum rounded once, whatever the order of its
-//!   terms;
+//!   terms, and a sum of decimals their exact sum (docs/adr/0162, D11);
+//! - decimals of two scales are joined, grouped and ordered by the numbers they
+//!   denote (docs/adr/0162, D2);
 //! - the cases `tests/forge/conformance/gen_cases.py` writes from its recorded
 //!   seeds (an independent model, `view_model.py`) are answered as the model
 //!   answers them, after every change;
@@ -348,6 +350,142 @@ fn a_floating_sum_is_the_exact_sum_rounded_once() {
     for keys in [[3, 2, 1], [2, 3, 1], [1, 3, 2]] {
         assert_eq!(answer(&plan, &tasks(keys))[0].cbor(), value.cbor());
     }
+}
+
+/// A decimal as the contents write it and as a value holds it.
+fn decimal(coefficient: i128, scale: u8) -> Value {
+    Value::Decimal { coefficient, scale }
+}
+
+/// A value with the scale a comparison of decimals leaves out.
+fn exactly(value: &Value) -> (i128, u8) {
+    match value {
+        Value::Decimal { coefficient, scale } => (*coefficient, *scale),
+        other => panic!("{other:?} is no decimal"),
+    }
+}
+
+/// docs/adr/0162, D11: a sum of decimals is the sum of their coefficients at the scale
+/// of its field, whatever the order of its terms, an absent one adding nothing; a
+/// minimum and a maximum are of the numbers, each at the scale of its field. Red if a
+/// term is added at another scale, or if the sum passes through a floating number:
+/// 0.1 + 0.2 - 0.3 is not 0 of one.
+#[test]
+fn a_decimal_sum_is_exact_whatever_the_order_of_its_terms() {
+    assert_ne!(0.1 + 0.2 - 0.3, 0.0);
+    let plan = reference_plan("shop_totals.scxml");
+    let sales = |order: [u64; 5]| -> Json {
+        let sales = [
+            (1, "0.10", 1, json!("0.30")),
+            (1, "0.20", 1, Json::Null),
+            (1, "-0.30", 1, json!("0.03")),
+            (2, "9999999.99", 65535, Json::Null),
+            (2, "0.01", 3, Json::Null),
+        ];
+        let rows: Vec<Json> = order
+            .iter()
+            .zip(sales)
+            .map(|(key, (shop, price, pieces, off))| {
+                json!({"key": key, "row": {"shop": shop, "price": price, "pieces": pieces, "off": off}})
+            })
+            .collect();
+        json!({"tables": {"sales": rows}})
+    };
+    let value = &answer(&plan, &sales([1, 2, 3, 4, 5]))[0];
+    let of = |row: &Value, name: &str| exactly(&row.field(name));
+    let held = rows(value);
+    // The shop that took most first.
+    assert_eq!(held[0].field("shop"), Value::Int(2));
+    assert_eq!(of(&held[0], "total"), (999_999_999 * 65_535 + 3, 2));
+    assert_eq!(of(&held[0], "off"), (0, 2));
+    assert_eq!(of(&held[0], "least"), (1, 2));
+    assert_eq!(of(&held[0], "most"), (99_999_999_900, 4));
+    assert_eq!(held[1].field("shop"), Value::Int(1));
+    assert_eq!(of(&held[1], "total"), (0, 2));
+    assert_eq!(of(&held[1], "off"), (33, 2));
+    assert_eq!(of(&held[1], "least"), (-30, 2));
+    assert_eq!(of(&held[1], "most"), (2000, 4));
+    for keys in [[5, 4, 3, 2, 1], [2, 5, 1, 3, 4], [3, 1, 2, 5, 4]] {
+        assert_eq!(answer(&plan, &sales(keys))[0].cbor(), value.cbor());
+    }
+}
+
+/// docs/adr/0162, D2: a join of two columns of two scales relates the numbers they
+/// denote, a condition and an order the same, and a product is rounded once in the mode
+/// it names. Red if two decimals are compared by their coefficients: 1.250 is then the
+/// price 12.50 of no sale.
+#[test]
+fn decimals_of_two_scales_are_related_by_their_numbers() {
+    let plan = reference_plan("sale_fees.scxml");
+    let sale = |key: u64, price: &str, off: Json| json!({"key": key, "row": {"shop": 1, "price": price, "pieces": 1, "off": off}});
+    let contents = json!({"tables": {
+        "sales": [
+            sale(1, "1.25", Json::Null),
+            sale(2, "12.50", json!("12.00")),
+            sale(3, "0.12", Json::Null),
+            sale(4, "0.13", Json::Null),
+            sale(5, "7.00", Json::Null),
+            sale(6, "1.25", json!("0.25")),
+        ],
+        "rates": [
+            {"key": 1, "row": {"price": "1.250", "rate": "0.1000"}},
+            {"key": 2, "row": {"price": "12.500", "rate": "0.0100"}},
+            {"key": 3, "row": {"price": "0.120", "rate": "0.1000"}},
+            {"key": 4, "row": {"price": "0.130", "rate": "0.5000"}},
+            {"key": 5, "row": {"price": "7.001", "rate": "0.1000"}},
+        ],
+    }});
+    let value = &answer(&plan, &contents)[0];
+    // 7.00 is not 7.001, and 0.12 is no more than 0.125; the fourth row is cut.
+    assert_eq!(value.field("total"), Value::Int(4));
+    let got: Vec<(Value, (i128, u8), (i128, u8))> = rows(value)
+        .iter()
+        .map(|row| {
+            (
+                row.field("sale"),
+                exactly(&row.field("fee")),
+                exactly(&row.field("left")),
+            )
+        })
+        .collect();
+    assert_eq!(
+        got,
+        [
+            // 0.125 is a tie, which goes to the even cent.
+            (Value::Int(1), (12, 2), (125, 2)),
+            (Value::Int(6), (12, 2), (100, 2)),
+            (Value::Int(2), (12, 2), (50, 2)),
+        ]
+    );
+}
+
+/// docs/adr/0162, D2: a group of a price is known by the number it is, and its key is
+/// that number in the type the result declares for it.
+#[test]
+fn a_decimal_is_the_key_of_its_group() {
+    let plan = reference_plan("price_counts.scxml");
+    let sales: Vec<Json> = ["2.50", "-0.10", "2.50", "0.00", "10.00"]
+        .iter()
+        .enumerate()
+        .map(|(at, price)| {
+            json!({"key": at, "row": {"shop": 1, "price": price, "pieces": 1, "off": null}})
+        })
+        .collect();
+    let value = &answer(&plan, &json!({"tables": {"sales": sales}}))[0];
+    let got: Vec<((i128, u8), Value)> = rows(value)
+        .iter()
+        .map(|row| (exactly(&row.field("price")), row.field("sales")))
+        .collect();
+    assert_eq!(
+        got,
+        [
+            ((-100, 3), Value::Int(1)),
+            ((0, 3), Value::Int(1)),
+            ((2_500, 3), Value::Int(2)),
+            ((10_000, 3), Value::Int(1)),
+        ]
+    );
+    assert_eq!(rows(value)[2].field("price"), decimal(25, 1));
 }
 
 #[test]

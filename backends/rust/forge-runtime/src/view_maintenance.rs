@@ -71,7 +71,7 @@ pub use atom::{bytes_in, compare, count, json_object_in, list_in, text_in, unpro
 pub use cut::{Cut, Cuts, SortKey, Term};
 pub use delta::{map, scan, Changes, Update, Updates};
 pub use filter::{lift, Filter, FilterRule};
-pub use group::{Aggregate, Group};
+pub use group::{Aggregate, Group, Summed};
 pub use join::{Join, JoinRule};
 pub use ranked::Ranked;
 pub use readers::{number_subject, text_subject, ReadHolds};

@@ -359,6 +359,11 @@ pub enum Accumulator {
     /// NaNs counted beside it, and rounded once, to nearest with ties to even,
     /// into a floating number of `format` bits when it is read.
     Floating { bits: u32, format: u8 },
+    /// A decimal of `precision` digits, `scale` of them after the point, its
+    /// coefficient a signed integer of `bits` bits that holds the sum of the
+    /// group's largest count of the column's values, each at that scale: exact,
+    /// as an integer sum is (docs/adr/0162, D11).
+    Decimal { precision: u8, scale: u8, bits: u32 },
 }
 
 /// The rows of a group, as the record the build generates for a nest (D2):
@@ -523,7 +528,10 @@ fn parameter_named(expr: &Expr) -> Option<String> {
             .first()
             .and_then(|first| first.strip_prefix('$'))
             .map(str::to_string),
-        Expr::Unary { operand, .. } | Expr::Float { operand, .. } => parameter_named(operand),
+        Expr::Unary { operand, .. }
+        | Expr::Float { operand, .. }
+        | Expr::Decimal { operand, .. }
+        | Expr::Integer { operand } => parameter_named(operand),
         Expr::Binary { left, right, .. }
         | Expr::Shift { left, right, .. }
         | Expr::Lattice { left, right, .. } => {
@@ -539,6 +547,11 @@ fn parameter_named(expr: &Expr) -> Option<String> {
         Expr::Ring { left, right, .. } => {
             parameter_named(left).or_else(|| right.as_deref().and_then(parameter_named))
         }
+        Expr::Round {
+            mode, left, right, ..
+        } => parameter_named(left)
+            .or_else(|| right.as_deref().and_then(parameter_named))
+            .or_else(|| parameter_named(mode)),
     }
 }
 

@@ -241,6 +241,18 @@ impl Operator {
     }
 }
 
+/// What a sum adds, and so what it is exact in (docs/adr/0151, D1).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Summed {
+    /// Integers, exactly.
+    Integer,
+    /// Floating numbers, in a long accumulator rounded once into the format.
+    Floating(Format),
+    /// Decimals of `scale` fraction digits, exactly: the sum of their
+    /// coefficients, at that scale (docs/adr/0162, D11).
+    Decimal { scale: u8 },
+}
+
 /// A column a group gives.
 #[derive(Debug, Clone)]
 pub enum Aggregate {
@@ -253,12 +265,10 @@ pub enum Aggregate {
     Count {
         name: String,
     },
-    /// A sum: of integers, exactly; of floating numbers, in a long accumulator
-    /// rounded once into `floating`.
     Sum {
         name: String,
         expr: Expr,
-        floating: Option<Format>,
+        of: Summed,
     },
     Min {
         name: String,

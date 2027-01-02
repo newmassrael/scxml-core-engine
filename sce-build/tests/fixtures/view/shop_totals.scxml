@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/adr/0162, D11: what each shop took, the shops that took most first. A sum
+     of decimals is the sum of their coefficients, exact in a field that holds the
+     largest it reaches; a product of a price and a count is exact; a minimum and a
+     maximum compare decimals by their numbers. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0"
+       sce:kind="view"
+       name="shop_totals">
+  <sce:import kind="event-schema" src="sale.scxml" as="Sale"/>
+  <sce:import kind="event-schema" src="shop_total.scxml" as="ShopTotal"/>
+  <sce:table name="sales" type="map&lt;uint64, record:Sale&gt;[sales_max=10000]" public="true"/>
+  <sce:query>
+    <sce:from table="sales" as="s"/>
+    <sce:group by="s.row.shop">
+      <sce:field name="shop" expr="s.row.shop"/>
+      <sce:sum name="total" expr="s.row.price * s.row.pieces"/>
+      <sce:sum name="off" expr="s.row.off"/>
+      <sce:min name="least" expr="s.row.price"/>
+      <sce:max name="most" expr="s.row.price"/>
+    </sce:group>
+    <sce:order by="total desc"/>
+  </sce:query>
+  <sce:result type="record:ShopTotal" key="shop" bound="shops=100"/>
+</scxml>

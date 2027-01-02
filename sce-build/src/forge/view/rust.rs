@@ -72,7 +72,7 @@ use crate::forge::local_spelling::event_schema_field_ident;
 use crate::{language_words, letter_case, literal_escape};
 use std::collections::{BTreeMap, BTreeSet};
 
-use sce_view_reference::expr::{BinaryOp, Expr, LatticeOp, RingOp, ShiftOp, UnaryOp};
+use sce_view_reference::expr::{BinaryOp, Expr, LatticeOp, RingOp, RoundOp, ShiftOp, UnaryOp};
 use sce_view_reference::Value;
 
 use super::identity::SubjectIdentity;
@@ -518,6 +518,7 @@ impl<'o> Converters<'o> {
             ValueType::Scalar(SceType::Bool) => format!("Atom::Truth({})", place.copied()),
             ValueType::Scalar(SceType::Float32) => format!("Atom::float32({})", place.copied()),
             ValueType::Scalar(SceType::Float64) => format!("Atom::float64({})", place.copied()),
+            ValueType::Decimal(_) => format!("Atom::decimal({})", place.copied()),
             ValueType::Scalar(SceType::Enum(_)) => format!(
                 "Atom::Integer(i128::from({}.to_underlying()))",
                 place.receiver()
@@ -580,6 +581,7 @@ impl<'o> Converters<'o> {
             ValueType::Scalar(SceType::Bool) => format!("{atom}.as_truth()"),
             ValueType::Scalar(SceType::Float32) => format!("{atom}.as_float32()"),
             ValueType::Scalar(SceType::Float64) => format!("{atom}.as_float64()"),
+            ValueType::Decimal(_) => format!("{atom}.as_decimal()"),
             ValueType::Scalar(SceType::Enum(reference)) => {
                 let declared = scope.enums.get(&reference.alias).ok_or_else(|| {
                     format!("the enum '{}' is imported by no document", reference.alias)
@@ -660,6 +662,9 @@ enum Kind {
     Truth,
     Float32,
     Float64,
+    /// A decimal of any scale: an atom of one is compared by its number
+    /// (docs/adr/0162, D2).
+    Decimal,
     Text,
     Bytes,
 }
@@ -693,6 +698,7 @@ impl<'t> Typed<'t> {
             },
             Typed::Value(ValueType::Text { .. } | ValueType::Regexp { .. }, _) => Some(Kind::Text),
             Typed::Value(ValueType::Bytes { .. }, _) => Some(Kind::Bytes),
+            Typed::Value(ValueType::Decimal(_), _) => Some(Kind::Decimal),
             _ => None,
         }
     }
@@ -946,6 +952,41 @@ impl<'p, 't> Printer<'p, 't> {
             Expr::Float { bits, operand } => {
                 format!("vm::expr::float({bits}, {})", self.atom(operand)?)
             }
+            Expr::Decimal {
+                precision,
+                scale,
+                operand,
+            } => format!(
+                "vm::expr::decimal({precision}, {scale}, {})",
+                self.atom(operand)?
+            ),
+            Expr::Integer { operand } => {
+                format!("vm::expr::integer({})", self.atom(operand)?)
+            }
+            Expr::Round {
+                op,
+                precision,
+                scale,
+                mode,
+                left,
+                right,
+            } => {
+                let mode = self.atom(mode)?;
+                let left = self.atom(left)?;
+                let right = match right {
+                    Some(right) => format!("Some({})", self.atom(right)?),
+                    None => "None".to_string(),
+                };
+                let op = match op {
+                    RoundOp::Quantize => "Quantize",
+                    RoundOp::Product => "Product",
+                    RoundOp::Quotient => "Quotient",
+                    RoundOp::OfFloat => "OfFloat",
+                };
+                format!(
+                    "vm::expr::round(vm::expr::Round::{op}, {precision}, {scale}, {mode}, {left}, {right})"
+                )
+            }
             Expr::Ring {
                 op,
                 saturating,
@@ -1087,6 +1128,9 @@ fn literal(value: &Value) -> String {
         Value::Int(n) => format!("Atom::Integer({n})"),
         Value::F32(bits) => format!("Atom::Float32({bits:#010x})"),
         Value::F64(bits) => format!("Atom::Float64({bits:#018x})"),
+        Value::Decimal { coefficient, scale } => {
+            format!("Atom::Decimal {{ coefficient: {coefficient}, scale: {scale} }}")
+        }
         Value::Text(text) => format!(
             "Atom::text(\"{}\")",
             literal_escape::escape_rust(text.clone())
@@ -2582,15 +2626,18 @@ impl<'a> Circuit<'a> {
                                     "    let value{k} = {};",
                                     printer.closure(&value)
                                 ));
-                                let floating = match sum.accumulator {
-                                    Accumulator::Floating { format: 32, .. } => {
-                                        "Some(vm::Format::Binary32)"
+                                let of = match sum.accumulator {
+                                    Accumulator::Floating { format, .. } => format!(
+                                        "Floating(vm::Format::Binary{})",
+                                        if format == 32 { 32 } else { 64 }
+                                    ),
+                                    Accumulator::Integer { .. } => "Integer".to_string(),
+                                    Accumulator::Decimal { scale, .. } => {
+                                        format!("Decimal({scale})")
                                     }
-                                    Accumulator::Floating { .. } => "Some(vm::Format::Binary64)",
-                                    Accumulator::Integer { .. } => "None",
                                 };
                                 aggregates.push(format!(
-                                    "vm::Aggregate::Sum {{ value: &value{k}, floating: {floating} }}"
+                                    "vm::Aggregate::Sum {{ value: &value{k}, of: vm::Summed::{of} }}"
                                 ));
                             }
                             PlanAggregate::Nest(nest) => {

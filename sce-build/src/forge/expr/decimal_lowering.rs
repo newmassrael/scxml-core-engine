@@ -488,9 +488,7 @@ fn bring(node: &mut TypedExpr, place: InferredType) {
 /// Whether `place` holds every value of `from` by the two types (docs/adr/0162,
 /// D5), as when its discharge is.
 fn holds_every(place: DecimalType, from: DecimalType) -> Discharge {
-    let holds = place.scale() >= from.scale()
-        && place.precision() - place.scale() >= from.precision() - from.scale();
-    if holds {
+    if place.holds_every(from) {
         Discharge::AtBuild
     } else {
         Discharge::AtRun
@@ -533,6 +531,42 @@ pub(super) fn discharge(node: &mut TypedExpr, proven: Option<&ProvenOperations>)
             *op = DecimalOp::Settled(of, Discharge::AtBuild);
         }
     }
+}
+
+/// `tree`, a judged expression, as the steps that compute it in a place of
+/// `place` where it is stored ([`settle`]): for a reader of a typed tree that
+/// is no emitter, which then decides no type and no scale. A mode stays the
+/// expression the author wrote.
+pub(crate) fn settled(
+    tree: &TypedExpr,
+    place: Option<InferredType>,
+    source: &str,
+) -> Result<TypedExpr, Refusal> {
+    let mut settled = tree.clone();
+    settle(&mut settled, place, source)?;
+    Ok(settled)
+}
+
+/// The first step of `tree`, a judged expression, that neither its types nor
+/// `proven` show never to fail (docs/adr/0162, D5), and where it is written.
+pub(crate) fn unproven_step(
+    tree: &TypedExpr,
+    proven: &ProvenOperations,
+    source: &str,
+) -> Result<Option<(Step, Option<std::ops::Range<usize>>)>, Refusal> {
+    fn first(node: &TypedExpr) -> Option<(Step, Option<std::ops::Range<usize>>)> {
+        if let ExprKind::Decimal {
+            op: DecimalOp::Settled(of, Discharge::AtRun),
+            ..
+        } = &node.kind
+        {
+            return Some((*of, node.span.clone()));
+        }
+        node.children().into_iter().find_map(first)
+    }
+    let mut steps = settled(tree, None, source)?;
+    discharge(&mut steps, Some(proven));
+    Ok(first(&steps))
 }
 
 /// The Rust of the step `of` of `node` over `operands` (docs/adr/0162, D5 and

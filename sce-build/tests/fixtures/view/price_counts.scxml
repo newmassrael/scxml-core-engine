@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/adr/0162, D2: the sales of each price, keyed by it. The price of a sale is
+     grouped as the number it is, and its group is known by the same number in the
+     wider type of the result's key. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0"
+       sce:kind="view"
+       name="price_counts">
+  <sce:import kind="event-schema" src="sale.scxml" as="Sale"/>
+  <sce:import kind="event-schema" src="price_count.scxml" as="PriceCount"/>
+  <sce:table name="sales" type="map&lt;uint64, record:Sale&gt;[sales_max=10000]" public="true"/>
+  <sce:query>
+    <sce:from table="sales" as="s"/>
+    <sce:group by="s.row.price">
+      <sce:field name="price" expr="s.row.price"/>
+      <sce:count name="sales"/>
+    </sce:group>
+    <sce:order by="price asc"/>
+  </sce:query>
+  <sce:result type="record:PriceCount" key="price" bound="prices=10000"/>
+</scxml>

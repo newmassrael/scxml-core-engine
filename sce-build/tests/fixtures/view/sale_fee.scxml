@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- A sale with one of the rates of its price: what it charges on a piece, and what
+     the piece cost once something was taken off. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0"
+       sce:kind="event-schema"
+       name="sale_fee"
+       sce:event-name="shop.fee">
+  <datamodel>
+    <data id="sale" sce:type="uint64" sce:direction="in"/>
+    <data id="by" sce:type="uint64" sce:direction="in"/>
+    <data id="price" sce:type="decimal(9, 2)" sce:direction="in"/>
+    <data id="fee" sce:type="decimal(10, 2)" sce:direction="in"/>
+    <data id="left" sce:type="decimal(12, 2)" sce:direction="in"/>
+  </datamodel>
+</scxml>

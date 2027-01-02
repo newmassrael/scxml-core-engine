@@ -24,8 +24,8 @@ use crate::float::ExactSum;
 use crate::lifted;
 use crate::page::{first_after, looked_at, seek_terms};
 use crate::plan::{
-    Aggregate, Body, Input, Operator, OrderKey, Page, Parameter, Plan, Query, Source, Test, Viewer,
-    Visibility,
+    Aggregate, Body, Input, Operator, OrderKey, Page, Parameter, Plan, Query, Source, Summed, Test,
+    Viewer, Visibility,
 };
 use crate::relations::{self, Derived};
 use crate::value::{compare, Value};
@@ -935,14 +935,10 @@ fn aggregate(rows: &[Env], output: &Aggregate) -> Result<(String, Value), EvalEr
     Ok(match output {
         Aggregate::Field { name, expr } => (name.clone(), expr.eval(&rows[0])?),
         Aggregate::Count { name } => (name.clone(), Value::Int(rows.len() as i128)),
-        Aggregate::Sum {
-            name,
-            expr,
-            floating,
-        } => {
+        Aggregate::Sum { name, expr, of } => {
             let values = present(rows, expr)?;
-            let value = match floating {
-                Some(format) => {
+            let value = match of {
+                Summed::Floating(format) => {
                     let mut exact = ExactSum::default();
                     for value in &values {
                         match value {
@@ -960,7 +956,30 @@ fn aggregate(rows: &[Env], output: &Aggregate) -> Result<(String, Value), EvalEr
                         crate::float::Format::Binary64 => Value::F64(bits),
                     }
                 }
-                None => {
+                Summed::Decimal { scale } => {
+                    let mut total: i128 = 0;
+                    for value in &values {
+                        let coefficient = match value {
+                            Value::Decimal {
+                                coefficient,
+                                scale: of,
+                            } if of == scale => *coefficient,
+                            other => {
+                                return Err(EvalError(format!(
+                                    "a sum of decimals of {scale} fraction digits of {other:?}"
+                                )));
+                            }
+                        };
+                        total = total
+                            .checked_add(coefficient)
+                            .ok_or_else(|| EvalError("a sum past 128 bits".into()))?;
+                    }
+                    Value::Decimal {
+                        coefficient: total,
+                        scale: *scale,
+                    }
+                }
+                Summed::Integer => {
                     let mut total: i128 = 0;
                     for value in &values {
                         let Value::Int(n) = value else {

@@ -11,7 +11,8 @@
 //! in any spelling, since a JSON number read through a double is another value
 //! (docs/adr/0163, "Amendment (2026-12-27)"); bytes a string of their
 //! hexadecimal digits; a floating number
-//! a JSON number, or the string `nan`, `inf`, `-inf` or `-0`; an absent
+//! a JSON number, or the string `nan`, `inf`, `-inf` or `-0`; a decimal the
+//! string of its canonical text (docs/adr/0162, D9); an absent
 //! value `null`, or a record's field left out; a list an array; a record an
 //! object of its fields by name; a map's entry and a set's key an object of
 //! `key` and `value`.
@@ -19,6 +20,7 @@
 use std::collections::BTreeMap;
 
 use sce_json_text::object::HeapRoom;
+use sce_portable_bytes::decimal::{coefficient_of, write_coefficient};
 use serde_json::Value as Json;
 
 use crate::value::Value;
@@ -32,6 +34,12 @@ pub enum Type {
     },
     Float {
         bits: u8,
+    },
+    /// `decimal(P, S)`: a number of at most `precision` digits, `scale` of them
+    /// after the point (docs/adr/0162, D1).
+    Decimal {
+        precision: u8,
+        scale: u8,
     },
     Bool,
     Text,
@@ -62,10 +70,11 @@ impl Type {
     /// Read the type the type grammar spells as `text`: `uint64`,
     /// `string[64]`, `optional<string[64]>`, `record:Task`, `enum:Phase`,
     /// `list<record:Line>[4]`, `map<uint64, record:Task>[tasks_max=10000]`,
-    /// `set<record:Tuple>[4000]`, `json_object[256, depth 4, members 8]`.
+    /// `set<record:Tuple>[4000]`, `json_object[256, depth 4, members 8]`,
+    /// `decimal(9, 2)`.
     pub fn parse(text: &str) -> Result<Self, String> {
         let text = text.trim();
-        let (base, rest) = match text.find(['<', '[']) {
+        let (base, rest) = match text.find(['<', '[', '(']) {
             Some(at) => (&text[..at], &text[at..]),
             None => (text, ""),
         };
@@ -117,6 +126,8 @@ impl Type {
             }),
             "float32" => scalar(Type::Float { bits: 32 }),
             "float64" => scalar(Type::Float { bits: 64 }),
+            "decimal" => decimal(rest)
+                .ok_or_else(|| format!("the type {text} is no decimal of 1 to 38 digits")),
             "bool" => scalar(Type::Bool),
             "string" => scalar(Type::Text),
             "json_object" => {
@@ -151,6 +162,17 @@ impl Type {
             )),
         }
     }
+}
+
+/// The decimal type whose parenthesis `rest` is: its precision and its scale,
+/// within the grammar's (docs/adr/0162, D1).
+fn decimal(rest: &str) -> Option<Type> {
+    let inside = rest.strip_prefix('(')?.strip_suffix(')')?;
+    let (precision, scale) = inside.split_once(',')?;
+    let precision = precision.trim().parse().ok()?;
+    let scale = scale.trim().parse().ok()?;
+    ((1..=38).contains(&precision) && scale <= precision)
+        .then_some(Type::Decimal { precision, scale })
 }
 
 /// The type whose bracket `rest` is: its three bounds, each a number or
@@ -190,15 +212,15 @@ fn arguments(rest: &str) -> Option<&str> {
     None
 }
 
-/// `text` split at each comma outside angle brackets and square brackets.
+/// `text` split at each comma outside every bracket.
 fn split_top(text: &str) -> Vec<&str> {
     let mut parts = Vec::new();
     let mut depth = 0usize;
     let mut start = 0;
     for (at, c) in text.char_indices() {
         match c {
-            '<' | '[' => depth += 1,
-            '>' | ']' => depth = depth.saturating_sub(1),
+            '<' | '[' | '(' => depth += 1,
+            '>' | ']' | ')' => depth = depth.saturating_sub(1),
             ',' if depth == 0 => {
                 parts.push(text[start..at].trim());
                 start = at + 1;
@@ -251,6 +273,15 @@ pub fn decode(json: &Json, ty: &Type, records: &Records) -> Result<Value, String
                 Value::f32(x as f32)
             } else {
                 Value::f64(x)
+            })
+        }
+        Type::Decimal { precision, scale } => {
+            let text = json.as_str().ok_or_else(wrong)?;
+            let coefficient = coefficient_of(text, *precision, *scale)
+                .map_err(|refused| format!("{json} is no value of {ty:?}: {refused:?}"))?;
+            Ok(Value::Decimal {
+                coefficient,
+                scale: *scale,
             })
         }
         Type::Bool => json.as_bool().map(Value::Bool).ok_or_else(wrong),
@@ -355,6 +386,12 @@ pub fn encode(value: &Value) -> Json {
         },
         Value::F32(bits) => float_json(f64::from(f32::from_bits(*bits))),
         Value::F64(bits) => float_json(f64::from_bits(*bits)),
+        Value::Decimal { coefficient, scale } => {
+            let mut text = String::new();
+            write_coefficient(&mut text, *coefficient, *scale)
+                .expect("a text grows to what is written");
+            Json::String(text)
+        }
         Value::Text(s) => Json::String(s.clone()),
         Value::Bytes(data) => Json::String(data.iter().map(|b| format!("{b:02x}")).collect()),
         Value::List(items) => Json::Array(items.iter().map(encode).collect()),
@@ -423,6 +460,22 @@ mod tests {
                 members: 8
             })))
         );
+        assert_eq!(
+            Type::parse("map<decimal(9, 2), optional<decimal(38, 38)>>[4]"),
+            Ok(Type::Map(
+                Box::new(Type::Decimal {
+                    precision: 9,
+                    scale: 2
+                }),
+                Box::new(Type::Optional(Box::new(Type::Decimal {
+                    precision: 38,
+                    scale: 38
+                })))
+            ))
+        );
+        for none in ["decimal", "decimal(9)", "decimal(39, 2)", "decimal(2, 3)"] {
+            assert!(Type::parse(none).is_err(), "{none}");
+        }
         assert!(Type::parse("json_object[256]").is_err());
         assert!(Type::parse("json_object[256, members 8, depth 4]").is_err());
     }
@@ -447,6 +500,25 @@ mod tests {
             assert!(read(past).is_err(), "{past}");
         }
         assert!(decode(&serde_json::json!({"a": 1}), &ty, &Records::new()).is_err());
+    }
+
+    /// docs/adr/0162, D9: a decimal is its canonical text, which is one for each
+    /// value, and a text of any other spelling or of a number the type does not
+    /// hold is no value of it.
+    #[test]
+    fn a_decimal_is_its_canonical_text() {
+        let ty = Type::parse("decimal(5, 2)").expect("a type");
+        let read = |json: &Json| decode(json, &ty, &Records::new());
+        let held = Value::Decimal {
+            coefficient: -250,
+            scale: 2,
+        };
+        assert_eq!(read(&Json::from("-2.50")), Ok(held.clone()));
+        assert_eq!(encode(&held), Json::from("-2.50"));
+        for none in ["-2.5", "1000.00", "2.505", "+2.50", "", "02.50"] {
+            assert!(read(&Json::from(none)).is_err(), "{none}");
+        }
+        assert!(read(&serde_json::json!(2.5)).is_err());
     }
 
     #[test]

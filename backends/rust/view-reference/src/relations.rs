@@ -48,6 +48,7 @@ fn is_blank(id: &Value) -> bool {
         | Value::Bool(_)
         | Value::F32(_)
         | Value::F64(_)
+        | Value::Decimal { .. }
         | Value::List(_)
         | Value::Record(_) => false,
     }

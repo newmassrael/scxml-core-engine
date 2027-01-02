@@ -5,8 +5,8 @@
 //! its `by`, of the columns its outputs give.
 //!
 //! Each group holds what its outputs read, and a change of a row changes only
-//! its group's: a `count` and a `sum` one running value, an integer sum exact
-//! and a floating one in a long accumulator, rounded once where it is read
+//! its group's: a `count` and a `sum` one running value, an integer sum and a
+//! decimal one (docs/adr/0162, D11) exact and a floating one in a long accumulator, rounded once where it is read
 //! (D1), so a sum maintained by each change has the bytes of one computed
 //! again; a `min`, a `max` and a field the values of the group in their
 //! order, each with the count of rows that hold it; a nest the rows of the
@@ -24,17 +24,28 @@ use super::cut::SortKey;
 use super::delta::{Changes, Update};
 use super::work::ViewWork;
 
+/// What a sum adds, as its plan prints it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Summed {
+    /// Integers, exactly.
+    Integer,
+    /// Floating numbers, in a long accumulator rounded once into the format.
+    Floating(Format),
+    /// Decimals of this many fraction digits, exactly: the sum of their
+    /// coefficients, at that scale (docs/adr/0162, D11).
+    Decimal(u8),
+}
+
 /// A column a group gives, as its plan prints it.
 pub enum Aggregate<'r> {
     /// A value the group's `by` determines, read of any row of the group.
     Field(&'r dyn Fn(&Atom) -> Atom),
     /// The group's rows.
     Count,
-    /// The sum of the values there: of integers, exactly; of floating numbers,
-    /// in a long accumulator rounded once into `floating`.
+    /// The sum of the values there.
     Sum {
         value: &'r dyn Fn(&Atom) -> Atom,
-        floating: Option<Format>,
+        of: Summed,
     },
     /// The least value there by D2's comparison, absent where none is.
     Min(&'r dyn Fn(&Atom) -> Atom),
@@ -59,7 +70,8 @@ enum Held {
     /// field's, and a minimum's and a maximum's that are there.
     Values(BTreeMap<Atom, u64>),
     Count,
-    IntegerSum(i128),
+    /// A sum of integers, or of the coefficients of decimals of one scale.
+    ExactSum(i128),
     FloatSum(ExactSum),
     /// The group's rows of a nest, by their place.
     Rows(BTreeMap<SortKey, Atom>),
@@ -83,10 +95,10 @@ impl GroupState {
                         Held::Values(BTreeMap::new())
                     }
                     Aggregate::Count => Held::Count,
-                    Aggregate::Sum { floating: None, .. } => Held::IntegerSum(0),
-                    Aggregate::Sum {
-                        floating: Some(_), ..
-                    } => Held::FloatSum(ExactSum::default()),
+                    Aggregate::Sum { of, .. } => match of {
+                        Summed::Integer | Summed::Decimal(_) => Held::ExactSum(0),
+                        Summed::Floating(_) => Held::FloatSum(ExactSum::default()),
+                    },
                     Aggregate::Nest { .. } => Held::Rows(BTreeMap::new()),
                 })
                 .collect(),
@@ -110,10 +122,26 @@ impl GroupState {
                         values.keys().next_back().cloned().unwrap_or(Atom::Absent)
                     }
                     (Aggregate::Count, Held::Count) => Atom::Integer(i128::from(self.rows)),
-                    (Aggregate::Sum { .. }, Held::IntegerSum(sum)) => Atom::Integer(*sum),
                     (
                         Aggregate::Sum {
-                            floating: Some(format),
+                            of: Summed::Integer,
+                            ..
+                        },
+                        Held::ExactSum(sum),
+                    ) => Atom::Integer(*sum),
+                    (
+                        Aggregate::Sum {
+                            of: Summed::Decimal(scale),
+                            ..
+                        },
+                        Held::ExactSum(sum),
+                    ) => Atom::Decimal {
+                        coefficient: *sum,
+                        scale: *scale,
+                    },
+                    (
+                        Aggregate::Sum {
+                            of: Summed::Floating(format),
                             ..
                         },
                         Held::FloatSum(sum),
@@ -164,15 +192,26 @@ impl GroupState {
                     }
                 }
                 (Aggregate::Count, Held::Count) => {}
-                (Aggregate::Sum { value, .. }, Held::IntegerSum(sum)) => match value(row) {
-                    Atom::Integer(n) => {
-                        *sum = sum
-                            .checked_add(i128::from(weight) * n)
-                            .unwrap_or_else(|| unproven("a sum its accumulator holds"));
-                    }
-                    Atom::Absent => {}
-                    _ => unproven("an integer of an integer sum"),
-                },
+                (Aggregate::Sum { value, of }, Held::ExactSum(sum)) => {
+                    let added = match (value(row), of) {
+                        (Atom::Absent, _) => 0,
+                        (Atom::Integer(n), Summed::Integer) => n,
+                        (Atom::Decimal { coefficient, scale }, Summed::Decimal(at))
+                            if scale == *at =>
+                        {
+                            coefficient
+                        }
+                        _ => unproven("an integer or a decimal at the scale of its sum"),
+                    };
+                    // Modulo 2^128: the build proved that the sum of the rows a
+                    // group holds fits, and between two changes of one step,
+                    // where rows come before others leave, a sum may pass it.
+                    *sum = if weight > 0 {
+                        sum.wrapping_add(added)
+                    } else {
+                        sum.wrapping_sub(added)
+                    };
+                }
                 (Aggregate::Sum { value, .. }, Held::FloatSum(sum)) => match value(row) {
                     Atom::Float32(bits) => sum.take(f64::from(f32::from_bits(bits)), weight),
                     Atom::Float64(bits) => sum.take(f64::from_bits(bits), weight),
@@ -277,7 +316,7 @@ impl Group {
 
 #[cfg(test)]
 mod tests {
-    use super::{Aggregate, Group};
+    use super::{Aggregate, Group, Summed};
     use crate::view_maintenance::{Atom, Format, SortKey, Term, Update, ViewWork};
     use alloc::vec;
 
@@ -309,7 +348,7 @@ mod tests {
             Aggregate::Count,
             Aggregate::Sum {
                 value: &hours,
-                floating: Some(Format::Binary32),
+                of: Summed::Floating(Format::Binary32),
             },
             Aggregate::Min(&hours),
             Aggregate::Max(&hours),
@@ -353,6 +392,60 @@ mod tests {
         let out = group.apply(vec![gone], by, &outputs, key, &mut work);
         assert_eq!(out.len(), 1);
         assert!(out[0].new.is_none());
+    }
+
+    /// docs/adr/0162, D11: a sum of decimals is the sum of their coefficients at
+    /// its scale, an absent one adding nothing; a row removed is taken out of it,
+    /// and one added before another leaves does not stop it where the two
+    /// together pass 128 bits.
+    #[test]
+    fn a_decimal_sum_is_exact_at_its_scale_whatever_order_rows_change_in() {
+        let project = |row: &Atom| row.part(0).clone();
+        let amount = |row: &Atom| row.part(2).clone();
+        let outputs = [
+            Aggregate::Field(&project),
+            Aggregate::Sum {
+                value: &amount,
+                of: Summed::Decimal(2),
+            },
+        ];
+        let by = |row: &Atom| Atom::record([row.part(0).clone()]);
+        let of = |id: i128, coefficient: Option<i128>| {
+            Atom::record([
+                Atom::Integer(1),
+                Atom::Integer(id),
+                coefficient.map_or(Atom::Absent, |coefficient| Atom::Decimal {
+                    coefficient,
+                    scale: 2,
+                }),
+            ])
+        };
+        let gone = |row: Atom| Update {
+            key: Atom::record([row.part(1).clone()]),
+            old: Some(row),
+            new: None,
+        };
+        let mut group = Group::new();
+        let mut work = ViewWork::default();
+        let mut sum = |updates| {
+            let out = group.apply(updates, by, &outputs, by, &mut work);
+            match out[0].new.as_ref().expect("the group holds a row").part(1) {
+                Atom::Decimal { coefficient, scale } => (*coefficient, *scale),
+                other => panic!("{other:?} is no decimal"),
+            }
+        };
+        assert_eq!(sum(vec![put(of(1, None))]), (0, 2));
+        assert_eq!(
+            sum(vec![put(of(2, Some(250))), put(of(3, Some(-1)))]),
+            (249, 2)
+        );
+        assert_eq!(sum(vec![gone(of(2, Some(250)))]), (-1, 2));
+        let most = 10i128.pow(38) - 1;
+        assert_eq!(sum(vec![put(of(4, Some(most)))]), (most - 1, 2));
+        assert_eq!(
+            sum(vec![put(of(5, Some(most - 5))), gone(of(4, Some(most)))]),
+            (most - 6, 2)
+        );
     }
 
     #[test]

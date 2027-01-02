@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- What a shop charges on pieces of one price: the price, held to a tenth of a
+     cent where a sale's is held to a cent, and the rate. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0"
+       sce:kind="event-schema"
+       name="sale_rate"
+       sce:event-name="shop.rate">
+  <datamodel>
+    <data id="price" sce:type="decimal(10, 3)" sce:direction="in"/>
+    <data id="rate" sce:type="decimal(5, 4)" sce:direction="in"/>
+  </datamodel>
+</scxml>

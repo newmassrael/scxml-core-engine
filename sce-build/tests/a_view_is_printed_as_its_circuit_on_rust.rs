@@ -88,9 +88,46 @@ fn rust_sums_a_floating_column_exactly_and_keeps_its_least_and_greatest() {
             "vm::Group::new()",
             "vm::Cut::new(100)",
             "vm::Aggregate::Field(&value0)",
-            "vm::Aggregate::Sum { value: &value1, floating: Some(vm::Format::Binary64) }",
+            "vm::Aggregate::Sum { value: &value1, of: vm::Summed::Floating(vm::Format::Binary64) }",
             "vm::Aggregate::Min(&value2)",
             "vm::Aggregate::Max(&value3)",
+        ],
+    );
+}
+
+/// docs/adr/0162, D11: a sum of decimals adds their coefficients at the scale of its
+/// field, each term brought there where its own is another, and a value of a decimal
+/// field is made and read by its type.
+#[test]
+fn rust_sums_a_decimal_column_by_its_coefficients() {
+    let unit = rust_unit("shop_totals.scxml");
+    assert_holds(
+        &unit,
+        &[
+            "vm::Aggregate::Sum { value: &value1, of: vm::Summed::Decimal(2) }",
+            "vm::Aggregate::Sum { value: &value2, of: vm::Summed::Decimal(2) }",
+            "vm::Aggregate::Min(&value3)",
+            "vm::expr::decimal(12, 4, ",
+            "Atom::decimal(record.price)",
+            ".as_decimal()",
+        ],
+    );
+}
+
+/// docs/adr/0162, D2 and D4: a join of a price held to a cent with one held to a tenth
+/// of a cent is found by its index, whose keys are compared by the numbers they denote,
+/// and a rounding is printed with its mode.
+#[test]
+fn rust_joins_two_decimals_of_two_scales_by_an_index() {
+    let unit = rust_unit("sale_fees.scxml");
+    assert_holds(
+        &unit,
+        &[
+            // Each side by its own column, brought to no other type.
+            "let left_on = |row: &Atom| Atom::record([row.at(&[0, 1, 1]).clone()]);",
+            "let right_on = |row: &Atom| Atom::record([row.at(&[0, 1, 0]).clone()]);",
+            "vm::expr::round(vm::expr::Round::Product, 10, 2, Atom::Integer(0), ",
+            "Atom::Decimal { coefficient: 125, scale: 3 }",
         ],
     );
 }

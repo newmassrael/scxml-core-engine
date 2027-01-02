@@ -455,6 +455,13 @@ impl DecimalType {
         10u128.pow(u32::from(self.precision)) - 1
     }
 
+    /// Whether a place of this type holds every value of `from`, each as the
+    /// same number (docs/adr/0162, D5): no fewer fraction digits, and no fewer
+    /// integer digits.
+    pub fn holds_every(self, from: Self) -> bool {
+        self.scale >= from.scale && self.precision - self.scale >= from.precision - from.scale
+    }
+
     /// The least type of scale `scale` that holds a coefficient of magnitude
     /// `largest` (docs/adr/0162, D3): of as many digits as `largest` has, and
     /// of no fewer than the scale, which the grammar asks; `None` where that is

@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- A shop: what it took, what it took off, and the least and the most a piece
+     cost, the most at another scale than the price it is of. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0"
+       sce:kind="event-schema"
+       name="shop_total"
+       sce:event-name="shop.total">
+  <datamodel>
+    <data id="shop" sce:type="uint64" sce:direction="in"/>
+    <data id="total" sce:type="decimal(18, 2)" sce:direction="in"/>
+    <data id="off" sce:type="decimal(11, 2)" sce:direction="in"/>
+    <data id="least" sce:type="decimal(9, 2)" sce:direction="in"/>
+    <data id="most" sce:type="decimal(12, 4)" sce:direction="in"/>
+  </datamodel>
+</scxml>
