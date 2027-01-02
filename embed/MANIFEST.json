@@ -1,9 +1,9 @@
 {
   "clang_version": "Ubuntu clang version 19.1.1 (1ubuntu1~24.04.2)",
-  "embed_version": "d2aa1ef",
+  "embed_version": "0036669",
   "non_self_contained_headers": [],
   "schema": "sce-embed-manifest.v1",
-  "symbol_count": 1009,
+  "symbol_count": 1021,
   "symbols": [
     {
       "header": "GuardUtils.h",
@@ -681,6 +681,16 @@
       "signature": "const char * SCE::detail::writeLogText(std::ostream &, const char *, bool)"
     },
     {
+      "header": "common/LogFormat.h",
+      "kind": "struct",
+      "members": [
+        "field const char * cursor",
+        "field std::ostream & out",
+        "template FunctionTemplateDecl operator<<"
+      ],
+      "name": "SCE::detail::LogPattern"
+    },
+    {
       "header": "common/LogSink.h",
       "kind": "function",
       "name": "SCE::detail::logEmit",
@@ -706,6 +716,12 @@
         "field void (*)(LogLevel, std::string, const SCE::source_location &) emit"
       ],
       "name": "SCE::LogSink"
+    },
+    {
+      "header": "common/LogSink.h",
+      "kind": "struct",
+      "members": [],
+      "name": "SCE::detail::LogSinkSlot"
     },
     {
       "header": "common/Logger.h",
@@ -753,7 +769,7 @@
       "header": "common/NoParent.h",
       "kind": "struct",
       "members": [
-        "method void (const ForwardedEvent &) raiseExternal"
+        "method void (const ForwardedEvent &) const raiseExternal"
       ],
       "name": "SCE::Common::NoParent"
     },
@@ -1040,6 +1056,37 @@
       "signature": "std::string SCE::ScriptValueJson::text(const ScriptValue &)"
     },
     {
+      "header": "common/ScriptValueJson.h",
+      "kind": "struct",
+      "members": [
+        "field const std::string * key"
+      ],
+      "name": "SCE::ScriptValueJson::detail::PendingKey"
+    },
+    {
+      "header": "common/ScriptValueJson.h",
+      "kind": "struct",
+      "members": [
+        "field std::string & out",
+        "field std::vector<Pending> & pending",
+        "method void (bool) const operator()",
+        "method void (const ScriptNull &) const operator()",
+        "method void (const ScriptUndefined &) const operator()",
+        "method void (const std::shared_ptr<ScriptArray> &) const operator()",
+        "method void (const std::shared_ptr<ScriptObject> &) const operator()",
+        "method void (const std::string &) const operator()",
+        "method void (double) const operator()",
+        "method void (int64_t) const operator()"
+      ],
+      "name": "SCE::ScriptValueJson::detail::ScriptValueWriter"
+    },
+    {
+      "header": "common/ScriptValueJson.h",
+      "kind": "typedef",
+      "name": "SCE::ScriptValueJson::detail::Pending",
+      "type": "std::variant<const ScriptValue *, PendingKey, char>"
+    },
+    {
       "header": "common/SendHelper.h",
       "kind": "class",
       "members": [],
@@ -1197,8 +1244,38 @@
     {
       "header": "common/StringUtils.h",
       "kind": "function",
+      "name": "SCE::codeUnitOf",
+      "signature": "std::uint32_t SCE::codeUnitOf(char) noexcept"
+    },
+    {
+      "header": "common/StringUtils.h",
+      "kind": "function",
+      "name": "SCE::isAsciiDigit",
+      "signature": "bool SCE::isAsciiDigit(char) noexcept"
+    },
+    {
+      "header": "common/StringUtils.h",
+      "kind": "function",
+      "name": "SCE::isAsciiLetter",
+      "signature": "bool SCE::isAsciiLetter(char) noexcept"
+    },
+    {
+      "header": "common/StringUtils.h",
+      "kind": "function",
+      "name": "SCE::isAsciiUpper",
+      "signature": "bool SCE::isAsciiUpper(char) noexcept"
+    },
+    {
+      "header": "common/StringUtils.h",
+      "kind": "function",
       "name": "SCE::isPlatformEvent",
       "signature": "bool SCE::isPlatformEvent(const std::string &)"
+    },
+    {
+      "header": "common/StringUtils.h",
+      "kind": "function",
+      "name": "SCE::lowerAscii",
+      "signature": "char SCE::lowerAscii(char) noexcept"
     },
     {
       "header": "common/StringUtils.h",
@@ -1470,8 +1547,8 @@
       "header": "core/EngineInbox.h",
       "kind": "struct",
       "members": [
-        "method void (void *, std::size_t, std::size_t) noexcept deallocate",
-        "method void *(std::size_t, std::size_t) noexcept allocate"
+        "method void (void *, std::size_t, std::size_t) const noexcept deallocate",
+        "method void *(std::size_t, std::size_t) const noexcept allocate"
       ],
       "name": "SCE::Core::HostedSegmentAllocator"
     },
@@ -1543,7 +1620,7 @@
       "header": "core/EventNameResolver.h",
       "kind": "function",
       "name": "SCE::Core::resolveArrivingEventName<T>",
-      "signature": "auto SCE::Core::resolveArrivingEventName<T>(std::string_view, Lookup &&)"
+      "signature": "auto SCE::Core::resolveArrivingEventName<T>(std::string_view, const Lookup &)"
     },
     {
       "header": "core/EventOrigin.h",
@@ -1747,7 +1824,7 @@
         "field std::string seam",
         "field uint64_t tookUs",
         "field uint64_t withinUs",
-        "method std::optional<SeamBreach> (int, std::string_view, std::string_view, const char *, uint64_t, uint64_t) answered",
+        "method std::optional<SeamBreach> (std::int32_t, std::string_view, std::string_view, const char *, uint64_t, uint64_t) answered",
         "method std::string () const data",
         "method std::string () const eventName"
       ],
@@ -6764,6 +6841,18 @@
       "kind": "typedef",
       "name": "SCE::Forge::TimerCallback",
       "type": "void (*)(void *)"
+    },
+    {
+      "header": "sce/forge/utf8.h",
+      "kind": "function",
+      "name": "SCE::Forge::Detail::utf8_byte",
+      "signature": "std::uint32_t SCE::Forge::Detail::utf8_byte(char) noexcept"
+    },
+    {
+      "header": "sce/forge/utf8.h",
+      "kind": "function",
+      "name": "SCE::Forge::Detail::utf8_byte<T>",
+      "signature": "std::uint32_t SCE::Forge::Detail::utf8_byte<T>(Byte) noexcept"
     },
     {
       "header": "sce/forge/utf8.h",
