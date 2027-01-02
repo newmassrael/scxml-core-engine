@@ -180,7 +180,7 @@ pub mod w3c_suite;
 
 // docs/adr/0242, D2 and D3: a suite's document closure read into its image.
 mod suite_image_read;
-pub use suite_image_read::{compile_image_component, compile_suite_image};
+pub use suite_image_read::{compile_document_image, compile_image_component, compile_suite_image};
 
 /// How far from this crate's manifest a test finds the package's fixtures: the
 /// one rule each crate of the generator counts by.

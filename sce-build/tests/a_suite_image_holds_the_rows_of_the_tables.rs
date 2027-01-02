@@ -514,6 +514,83 @@ fn every_test_component_has_a_program() {
     assert!(programs >= 10, "only {programs} programs");
 }
 
+/// The image of one document of the fixtures.
+fn document_image(file: &str) -> Result<SuiteImage, String> {
+    sce_build::compile_document_image(
+        &profile_dir().join(file),
+        &[],
+        &sce_build::ForgeCompileOptions::default(),
+        provenance(),
+    )
+    .map_err(|error| format!("{error}"))
+}
+
+/// Each document of the profile has an image of what it reaches and no more,
+/// with the same rows and templates as the suite's image holds of it, which
+/// reads back as it was made; a document of another kind has none.
+#[test]
+fn a_document_has_the_image_of_what_it_reaches() {
+    let suite = compiled(&profile_dir().join("job_suite.scxml")).expect("the suite's image");
+    let made = |file: &str| {
+        let image = document_image(file).unwrap_or_else(|error| panic!("{file}: {error}"));
+        assert!(image.suite.is_none(), "{file}: only a suite's holds one");
+        let read = SuiteImage::from_bytes(&image.to_bytes().expect("bytes"))
+            .unwrap_or_else(|error| panic!("{file}: {error}"));
+        assert_eq!(read, image, "{file}");
+        for component in &image.components {
+            let held = suite
+                .components
+                .iter()
+                .find(|held| held.name == component.name)
+                .unwrap_or_else(|| panic!("{file}: {} is not in the suite", component.name));
+            assert_eq!(component.states, held.states, "{file}");
+            assert_eq!(component.transitions, held.transitions, "{file}");
+            assert_eq!(component.selection, held.selection, "{file}");
+        }
+        for template in &image.templates {
+            assert!(
+                suite
+                    .templates
+                    .iter()
+                    .any(|held| held.name == template.name),
+                "{file}: {} is not in the suite",
+                template.name
+            );
+        }
+        image
+    };
+
+    let tester = made("job_tester.scxml");
+    assert_eq!(tester.components.len(), 1);
+    assert_eq!(tester.components[0].name, "job_tester");
+    assert!(!tester.templates.is_empty(), "the templates it uses");
+    assert!(tester.configurations.is_empty() && tester.test_cases.is_empty());
+
+    let template = made("job_report.scxml");
+    assert!(template.components.is_empty());
+    assert!(!template.templates.is_empty());
+
+    let configuration = made("tester_and_helper.scxml");
+    assert_eq!(configuration.configurations.len(), 1);
+    assert!(configuration.test_cases.is_empty());
+    assert_eq!(configuration.components.len(), 2);
+
+    let case = made("completes_in_time.scxml");
+    assert_eq!(case.test_cases.len(), 1);
+    assert_eq!(case.configurations.len(), 1);
+    assert_eq!(case.components.len(), 2);
+
+    for other in ["job_port.scxml", "job_status.scxml"] {
+        let refusal = document_image(other).expect_err(other);
+        assert!(refusal.contains("has no image"), "{other}: {refusal}");
+    }
+    assert_eq!(
+        document_image("job_suite.scxml").expect("image"),
+        suite,
+        "a suite's document image is its suite image"
+    );
+}
+
 /// A branch's value redirect reads parts of the message where they stand, and
 /// a loop over a list of the message reads the list, each crossing no unit.
 #[test]

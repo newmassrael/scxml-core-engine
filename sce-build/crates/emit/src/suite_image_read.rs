@@ -20,7 +20,7 @@ use crate::forge::static_lowering::program::ProgramTarget;
 use crate::generator::Language;
 use crate::model::SCXMLModel;
 use crate::suite_image::program::ImageProgram;
-use crate::suite_image::tables::{ImageConfiguration, ImageTestCase};
+use crate::suite_image::tables::{ImageConfiguration, ImageSuiteTable, ImageTestCase};
 use crate::suite_image::template::ImageTemplate;
 use crate::suite_image::types::TypeTable;
 use crate::suite_image::{ImageComponent, Provenance, SuiteImage};
@@ -288,6 +288,65 @@ impl Closure<'_> {
     }
 }
 
+impl<'a> Closure<'a> {
+    fn new(include_dirs: &'a [PathBuf], options: &'a ForgeCompileOptions) -> Self {
+        Closure {
+            include_dirs,
+            options,
+            types: TypeTable::default(),
+            components: Vec::new(),
+            component_files: BTreeMap::new(),
+            component_names: BTreeMap::new(),
+            configurations: Vec::new(),
+            configuration_files: BTreeMap::new(),
+            test_cases: Vec::new(),
+            test_case_files: BTreeMap::new(),
+            templates: Vec::new(),
+            template_files: BTreeMap::new(),
+        }
+    }
+
+    /// The tables of the test suite `document` at `path`, whose imports are
+    /// `imports`, after its test cases are read.
+    fn suite(
+        &mut self,
+        path: &Path,
+        parsed: &ParsedForge,
+        imports: &[ImportContext],
+    ) -> Result<ImageSuiteTable, Refused> {
+        let ForgeDocument::TestSuite(document) = &parsed.document else {
+            return Err(refused(path, "a suite image is of a test suite"));
+        };
+        let mut numbers = BTreeMap::new();
+        for import in &parsed.imports {
+            if import.kind == ForgeKind::TestCase {
+                let number = self.test_case(&imported(path, import))?;
+                numbers.insert(import.alias.clone(), number);
+            }
+        }
+        image_suite(
+            document,
+            imports,
+            |alias| numbers.get(alias).copied(),
+            &mut self.types,
+        )
+        .map_err(|e| Located::in_file(e, path.display().to_string()))
+    }
+
+    /// What was read, as the image of `suite`, or of the documents alone.
+    fn image(self, provenance: Provenance, suite: Option<ImageSuiteTable>) -> SuiteImage {
+        SuiteImage {
+            provenance,
+            types: self.types.into_types(),
+            components: self.components,
+            configurations: self.configurations,
+            test_cases: self.test_cases,
+            suite,
+            templates: self.templates,
+        }
+    }
+}
+
 /// The image of the test suite at `suite_path`: its closure read and held to
 /// everything generation for C++ holds it to. `include_dirs` are where its
 /// fragments resolve, and `provenance` says which generator and which documents
@@ -301,45 +360,59 @@ pub fn compile_suite_image(
     options: &ForgeCompileOptions,
     provenance: Provenance,
 ) -> Result<SuiteImage, Refused> {
-    let mut closure = Closure {
-        include_dirs,
-        options,
-        types: TypeTable::default(),
-        components: Vec::new(),
-        component_files: BTreeMap::new(),
-        component_names: BTreeMap::new(),
-        configurations: Vec::new(),
-        configuration_files: BTreeMap::new(),
-        test_cases: Vec::new(),
-        test_case_files: BTreeMap::new(),
-        templates: Vec::new(),
-        template_files: BTreeMap::new(),
-    };
+    let mut closure = Closure::new(include_dirs, options);
     let (parsed, imports) = closure.read(suite_path)?;
-    let ForgeDocument::TestSuite(document) = &parsed.document else {
-        return Err(refused(suite_path, "a suite image is of a test suite"));
-    };
-    let mut numbers = BTreeMap::new();
-    for import in &parsed.imports {
-        if import.kind == ForgeKind::TestCase {
-            let number = closure.test_case(&imported(suite_path, import))?;
-            numbers.insert(import.alias.clone(), number);
+    let suite = closure.suite(suite_path, &parsed, &imports)?;
+    Ok(closure.image(provenance, Some(suite)))
+}
+
+/// The image of the document at `path`, a `test-component`, `test-template`,
+/// `test-configuration`, `test-case` or `test-suite`, and of what it reaches
+/// alone: the document's own tables, those of what it imports that a run of it
+/// asks, and the types they name. Only a suite's image holds a suite. Each
+/// document is read and held as [`compile_suite_image`] holds it; a document of
+/// another kind is refused by name.
+pub fn compile_document_image(
+    path: &Path,
+    include_dirs: &[PathBuf],
+    options: &ForgeCompileOptions,
+    provenance: Provenance,
+) -> Result<SuiteImage, Refused> {
+    let mut closure = Closure::new(include_dirs, options);
+    let loaded = crate::load_forge_source(path, include_dirs)?;
+    let path_text = path.to_string_lossy();
+    let label = crate::DocumentLabel::for_input_path(&path_text);
+    let kind = crate::forge::parser::parse_forge_with_imports(loaded.text(), label)
+        .map_err(|e| loaded.positions.authored(e))?
+        .map(|parsed| parsed.document.kind());
+    let suite = match kind {
+        // A `test-component` is a statechart, which the statechart parser reads.
+        None => {
+            closure.component(path)?;
+            None
         }
-    }
-    let suite = image_suite(
-        document,
-        &imports,
-        |alias| numbers.get(alias).copied(),
-        &mut closure.types,
-    )
-    .map_err(|e| Located::in_file(e, suite_path.display().to_string()))?;
-    Ok(SuiteImage {
-        provenance,
-        types: closure.types.into_types(),
-        components: closure.components,
-        configurations: closure.configurations,
-        test_cases: closure.test_cases,
-        suite: Some(suite),
-        templates: closure.templates,
-    })
+        Some(ForgeKind::TestTemplate) => {
+            closure.template(path)?;
+            None
+        }
+        Some(ForgeKind::TestConfiguration) => {
+            closure.configuration(path)?;
+            None
+        }
+        Some(ForgeKind::TestCase) => {
+            closure.test_case(path)?;
+            None
+        }
+        Some(ForgeKind::TestSuite) => {
+            let (parsed, imports) = closure.read(path)?;
+            Some(closure.suite(path, &parsed, &imports)?)
+        }
+        Some(other) => {
+            return Err(refused(
+                path,
+                format!("a document of the kind {other} has no image"),
+            ))
+        }
+    };
+    Ok(closure.image(provenance, suite))
 }
