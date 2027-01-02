@@ -75,6 +75,18 @@ arguments = [
 place = "backends/go/tests/integration/static_datamodel"
 keep = ["*/*.go"]
 
+# The placard of the properties judge's fixtures (docs/adr/0261), whose child is
+# the standard record list: run_trace/a_scenario_hands_a_child_what_a_peer_sent_it_test.go
+# replays the scenarios whose input names that child (D5).
+[[generation]]
+arguments = [
+    "generate", "sce-build/tests/fixtures/formal_properties/placard.scxml", "--with-imports",
+    "-l", "go", "-o", "{out}",
+    "--go-module-prefix", "github.com/newmassrael/sce-go-tests/integration/static_datamodel",
+]
+place = "backends/go/tests/integration/static_datamodel"
+keep = ["*/*.go"]
+
 # The test profile (docs/SCE_TEST_PROFILE.md): the templates
 # a_test_template_matches_its_values_test.go matches against values (§11.4,
 # §11.9), with the records, enums and unions they name; the components

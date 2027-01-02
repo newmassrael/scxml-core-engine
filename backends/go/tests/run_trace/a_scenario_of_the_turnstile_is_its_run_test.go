@@ -50,6 +50,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"testing"
@@ -67,12 +68,33 @@ const scenarioSuffix = ".scenario.json"
 // a scenario: `arrive`, from outside, or `due`, a delayed send come due, with
 // the count of steps of the run that were over when it came, from 1, and the
 // data its event carries (docs/adr/0156, D17), one value in the saved form, or
-// null for none.
+// null for none. An input that came to a child session from outside the
+// machine's tree names the child (docs/adr/0261, D5).
 type scenarioInput struct {
-	Kind  string          `json:"kind"`
-	After *int            `json:"after"`
-	Event string          `json:"event"`
-	Data  json.RawMessage `json:"data"`
+	Kind   string          `json:"kind"`
+	Invoke json.RawMessage `json:"invoke"`
+	After  *int            `json:"after"`
+	Event  string          `json:"event"`
+	Data   json.RawMessage `json:"data"`
+}
+
+// child is the path of the child the input came to, the ids of the invokes that
+// started it joined by `/`, and empty for an input that came to the machine.
+func (input scenarioInput) child() (string, error) {
+	if input.Invoke == nil {
+		return "", nil
+	}
+	var path *string
+	if err := json.Unmarshal(input.Invoke, &path); err != nil {
+		return "", err
+	}
+	if path == nil || slices.Contains(strings.Split(*path, "/"), "") {
+		return "", fmt.Errorf("`invoke` is %s, which names no child", input.Invoke)
+	}
+	if input.Kind != "arrive" {
+		return "", fmt.Errorf("an input of the kind %q names a child", input.Kind)
+	}
+	return *path, nil
 }
 
 // delivered is the JSON the delivery of the input's event carries: its data,
@@ -95,9 +117,9 @@ type scenarioDocument struct {
 	Cycle   *int              `json:"cycle"`
 }
 
-// fixtureDir is a directory of the turnstile's scenarios and of each lane's run
-// of them, from this package's directory: scenarios, a property's, or paths, its
-// suite of paths.
+// fixtureDir is a directory of scenarios and of each lane's run of them, from
+// this package's directory: the turnstile's scenarios, a property's, and paths,
+// its suite of paths, and the placard's child_scenarios.
 func fixtureDir(name string) string {
 	return filepath.Join("..", "..", "..", "..", "sce-build", "tests", "fixtures", "formal_properties", name)
 }
@@ -144,35 +166,66 @@ func readInputs(path string) ([]scenarioInput, error) {
 		if input.Data == nil {
 			return nil, fmt.Errorf("inputs[%d] has no `data`", at)
 		}
+		if _, err := input.child(); err != nil {
+			return nil, fmt.Errorf("inputs[%d]: %w", at, err)
+		}
 	}
 	return document.Inputs, nil
 }
 
-// replay is the run the trace port is told when the turnstile is given inputs.
-func replay(t *testing.T, name string, inputs []scenarioInput) *sce.RunTrace {
-	t.Helper()
-	trace := &sce.RunTrace{}
+// replayTurnstile is the run of the turnstile given inputs.
+func replayTurnstile(inputs []scenarioInput) (*sce.RunTrace, error) {
 	policy := turnstile.NewTurnstilePolicy()
 	policy.SessionID = sce.GenerateSessionID()
 	policy.ScriptEngine = scegotest.NewLuaEngine()
-	engine := sce.NewEngine[turnstile.TurnstileState, turnstile.TurnstileEvent](&policy)
-	// Before the start: the entry configuration's <onentry> may arm a delayed send.
+	return replayOn[turnstile.TurnstileState, turnstile.TurnstileEvent](&policy, inputs)
+}
+
+// settleRounds is how many rounds a machine is given after an event, before its
+// run is read: a child session takes what its parent sent it in one round and
+// what it answers may reach the parent in the next. Five is what the lane's
+// scenario replays give a machine, and a round that finds nothing to do takes no
+// step.
+const settleRounds = 5
+
+// replayOn is the run the trace port is told when the machine of policy is given
+// inputs, each one that names a child by way of the child's router
+// (docs/adr/0261, D5), or why they are not replayed.
+func replayOn[S comparable, E comparable](policy sce.StatePolicy[S, E], inputs []scenarioInput) (*sce.RunTrace, error) {
+	trace := &sce.RunTrace{}
+	children := scenarioChildren{}
+	engine := sce.NewEngine[S, E](policy)
+	// Before the start: the entry configuration's <onentry> may arm a delayed
+	// send, and it may start a child.
 	engine.SetClock(sce.NewManualClock(0))
 	engine.SetTracePort(trace.Push)
+	engine.RegisterChildMeshRouters(func(invokeID, _ string) sce.ChildMeshRouter {
+		return children.open(invokeID)
+	})
 	if err := engine.Initialize(); err != nil {
-		t.Fatalf("%s: the machine did not start: %v", name, err)
+		return nil, fmt.Errorf("the machine did not start: %w", err)
 	}
 	for _, input := range inputs {
 		if told := len(trace.Steps()); told < *input.After {
-			t.Fatalf("%s: the machine took %d steps, and the model %d before `%s` came",
-				name, told, *input.After, input.Event)
+			return nil, fmt.Errorf("the machine took %d steps, and the model %d before `%s` came",
+				told, *input.After, input.Event)
 		}
 		if input.Kind == "arrive" {
 			// docs/adr/0156, D17: the event carries the data the scenario gives
 			// it, the JSON its delivery reads; one that carries none is given
 			// none.
-			engine.RaiseExternalByName(input.Event, input.delivered())
-			engine.Tick()
+			path, err := input.child()
+			if err != nil {
+				return nil, err
+			}
+			if path == "" {
+				engine.RaiseExternalByName(input.Event, input.delivered())
+			} else if !children.deliver(path, input.Event, input.delivered()) {
+				return nil, fmt.Errorf("no child of `%s` is running to be sent `%s`", path, input.Event)
+			}
+			for round := 0; round < settleRounds; round++ {
+				engine.Tick()
+			}
 			continue
 		}
 		// None pending: the send came due with an earlier one of its deadline,
@@ -181,7 +234,7 @@ func replay(t *testing.T, name string, inputs []scenarioInput) *sce.RunTrace {
 			engine.AdvanceTimeMs(wait.Milliseconds())
 		}
 	}
-	return trace
+	return trace, nil
 }
 
 // holdsToTheRecordedScenarioRun holds trace to the recorded run at path, or
@@ -198,17 +251,17 @@ func holdsToTheRecordedScenarioRun(t *testing.T, path string, trace *sce.RunTrac
 	recorded, err := os.ReadFile(path)
 	if err != nil {
 		t.Fatalf("%s cannot be read (%v): record it with `UPDATE_EXPECT=1 go test -tags sce_trace_port "+
-			"./run_trace/ -run 'TestEach(Scenario|Path)OfTheTurnstileIsItsRun'` in backends/go/tests", path, err)
+			"./run_trace/ -run 'TestEach(Scenario|Path)Of'` in backends/go/tests", path, err)
 	}
 	if string(recorded) != text {
 		t.Fatalf("the run of %s is not the recorded one the replay judge reads.\nThe run:\n%s", path, text)
 	}
 }
 
-// eachScenarioIsItsRun replays each scenario in dir: the machine, given the
-// scenario's inputs, tells its trace port the run recorded beside it. writer
-// names the command that writes the scenarios.
-func eachScenarioIsItsRun(t *testing.T, dir, writer string) {
+// eachScenarioIsItsRun replays each scenario in dir: the machine replay drives,
+// given the scenario's inputs, tells its trace port the run recorded beside it.
+// writer names how the scenarios are written.
+func eachScenarioIsItsRun(t *testing.T, dir, writer string, replay func([]scenarioInput) (*sce.RunTrace, error)) {
 	t.Helper()
 	names := scenarioNames(t, dir, writer)
 	if len(names) == 0 {
@@ -219,18 +272,21 @@ func eachScenarioIsItsRun(t *testing.T, dir, writer string) {
 		if err != nil {
 			t.Fatalf("the inputs of the scenario %s are not read: %v", name, err)
 		}
-		trace := replay(t, name, inputs)
+		trace, err := replay(inputs)
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
 		holdsToTheRecordedScenarioRun(t, filepath.Join(dir, name+".go.json"), trace)
 	}
 }
 
 // Each scenario of the turnstile is its run on the Go lane.
 func TestEachScenarioOfTheTurnstileIsItsRun(t *testing.T) {
-	eachScenarioIsItsRun(t, fixtureDir("scenarios"), "sce-codegen formal properties --scenarios")
+	eachScenarioIsItsRun(t, fixtureDir("scenarios"), "sce-codegen formal properties --scenarios", replayTurnstile)
 }
 
 // Each path of the turnstile's suite, the model's own test of it
 // (docs/adr/0156, D16), is its run on the Go lane.
 func TestEachPathOfTheTurnstileIsItsRun(t *testing.T) {
-	eachScenarioIsItsRun(t, fixtureDir("paths"), "sce-codegen formal paths --suite")
+	eachScenarioIsItsRun(t, fixtureDir("paths"), "sce-codegen formal paths --suite", replayTurnstile)
 }
