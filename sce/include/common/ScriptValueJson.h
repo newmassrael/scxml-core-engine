@@ -6,14 +6,16 @@
 #include "SCXMLTypes.h"
 #include "common/JsonText.h"
 
+#include <algorithm>
 #include <cmath>
+#include <cstddef>
 #include <cstdint>
 #include <map>
 #include <memory>
 #include <string>
-#include <type_traits>
 #include <utility>
 #include <variant>
+#include <vector>
 
 /**
  * @brief The one JSON text of a script value: what a value that leaves the data model is
@@ -60,52 +62,106 @@ inline std::string object(const std::map<std::string, std::string> &members) {
     return out;
 }
 
+namespace detail {
+
+/// The key of a member still to be written, with the colon after it.
+struct PendingKey {
+    const std::string *key;
+};
+
+/// What of an array or an object is still to be written: a value, a member's key, or a mark.
+using Pending = std::variant<const ScriptValue *, PendingKey, char>;
+
+/// Writes one value to `out`. A scalar is written at once; an array or an object writes its
+/// opening mark and leaves the rest on `pending`, the last of it first, so a value nested to
+/// any depth is walked by a loop and not by a call of a function by itself.
+struct ScriptValueWriter {
+    std::string &out;
+    std::vector<Pending> &pending;
+
+    // JSON has no `undefined`; an absent value is `null`.
+    void operator()(const ScriptUndefined & /*held*/) const {
+        out += "null";
+    }
+
+    void operator()(const ScriptNull & /*held*/) const {
+        out += "null";
+    }
+
+    void operator()(bool held) const {
+        out += held ? "true" : "false";
+    }
+
+    void operator()(int64_t held) const {
+        out += std::to_string(held);
+    }
+
+    // JSON has no spelling for a float that is not finite.
+    void operator()(double held) const {
+        out += std::isfinite(held) ? JsonText::numberText(held) : "null";
+    }
+
+    void operator()(const std::string &held) const {
+        out += '"';
+        JsonText::appendEscaped(out, held);
+        out += '"';
+    }
+
+    void operator()(const std::shared_ptr<ScriptArray> &held) const {
+        out += '[';
+        pending.emplace_back(']');
+        if (held) {
+            for (std::size_t at = held->elements.size(); at > 0U; --at) {
+                pending.emplace_back(&held->elements[at - 1U]);
+                if (at > 1U) {
+                    pending.emplace_back(',');
+                }
+            }
+        }
+    }
+
+    // The properties are held unordered; the text orders them by their keys' bytes.
+    void operator()(const std::shared_ptr<ScriptObject> &held) const {
+        out += '{';
+        pending.emplace_back('}');
+        if (held) {
+            std::vector<const std::pair<const std::string, ScriptValue> *> members;
+            members.reserve(held->properties.size());
+            for (const auto &member : held->properties) {
+                members.push_back(&member);
+            }
+            std::sort(members.begin(), members.end(),
+                      [](const auto *left, const auto *right) { return left->first < right->first; });
+            for (std::size_t at = members.size(); at > 0U; --at) {
+                pending.emplace_back(&members[at - 1U]->second);
+                pending.emplace_back(PendingKey{&members[at - 1U]->first});
+                if (at > 1U) {
+                    pending.emplace_back(',');
+                }
+            }
+        }
+    }
+};
+
+}  // namespace detail
+
 /** @brief Append the JSON text of `value` */
 inline void append(std::string &out, const ScriptValue &value) {
-    std::visit(
-        [&out](const auto &held) {
-            using T = std::decay_t<decltype(held)>;
-            if constexpr (std::is_same_v<T, ScriptNull> || std::is_same_v<T, ScriptUndefined>) {
-                // JSON has no `undefined`; an absent value is `null`.
-                out += "null";
-            } else if constexpr (std::is_same_v<T, bool>) {
-                out += held ? "true" : "false";
-            } else if constexpr (std::is_same_v<T, int64_t>) {
-                out += std::to_string(held);
-            } else if constexpr (std::is_same_v<T, double>) {
-                // JSON has no spelling for a float that is not finite.
-                out += std::isfinite(held) ? JsonText::numberText(held) : "null";
-            } else if constexpr (std::is_same_v<T, std::string>) {
-                out += '"';
-                JsonText::appendEscaped(out, held);
-                out += '"';
-            } else if constexpr (std::is_same_v<T, std::shared_ptr<ScriptArray>>) {
-                out += '[';
-                if (held) {
-                    bool first = true;
-                    for (const auto &element : held->elements) {
-                        if (!first) {
-                            out += ',';
-                        }
-                        first = false;
-                        append(out, element);
-                    }
-                }
-                out += ']';
-            } else if constexpr (std::is_same_v<T, std::shared_ptr<ScriptObject>>) {
-                // The properties are held unordered; the text orders them.
-                std::map<std::string, std::string> members;
-                if (held) {
-                    for (const auto &[key, property] : held->properties) {
-                        std::string written;
-                        append(written, property);
-                        members.emplace(key, std::move(written));
-                    }
-                }
-                appendObject(out, members);
-            }
-        },
-        value);
+    std::vector<detail::Pending> pending;
+    const detail::ScriptValueWriter write{out, pending};
+    std::visit(write, value);
+    while (!pending.empty()) {
+        const detail::Pending next = pending.back();
+        pending.pop_back();
+        if (const auto *mark = std::get_if<char>(&next)) {
+            out += *mark;
+        } else if (const auto *member = std::get_if<detail::PendingKey>(&next)) {
+            write(*member->key);
+            out += ':';
+        } else {
+            std::visit(write, *std::get<const ScriptValue *>(next));
+        }
+    }
 }
 
 /** @brief The JSON text of `value` */
