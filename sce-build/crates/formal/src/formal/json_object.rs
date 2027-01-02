@@ -108,6 +108,7 @@ fn holds(held: &Held) -> bool {
     match held {
         Held::JsonObject { .. } => true,
         Held::Integer(_)
+        | Held::Decimal(_)
         | Held::Boolean
         | Held::Enum { .. }
         | Held::Text { .. }
@@ -283,6 +284,7 @@ pub(super) fn gather(
             }
         }
         Held::Integer(_)
+        | Held::Decimal(_)
         | Held::Boolean
         | Held::Enum { .. }
         | Held::Text { .. }

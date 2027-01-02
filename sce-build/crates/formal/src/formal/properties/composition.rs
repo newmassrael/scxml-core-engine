@@ -5055,7 +5055,14 @@ mod tests {
         }
         assert_eq!(
             extended,
-            ["Effects", "Map", "Checked", "Values", "Iteration"]
+            [
+                "Effects",
+                "Map",
+                "Decimal",
+                "Checked",
+                "Values",
+                "Iteration"
+            ]
         );
         for module in extended {
             let (_, text) = semantics

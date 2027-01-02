@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/adr/0162: a share as decimal_target.scxml measures it, a decimal of
+     three fraction digits. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0"
+       sce:kind="event-schema"
+       name="decimal_target_measured"
+       sce:event-name="share.measured">
+  <datamodel>
+    <data id="share" sce:type="decimal(6, 3)" sce:direction="in"/>
+  </datamodel>
+</scxml>

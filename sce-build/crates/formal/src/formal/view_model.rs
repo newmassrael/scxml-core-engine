@@ -1594,6 +1594,7 @@ fn text_value(text: &str) -> String {
 fn convert(held: &Held, x: &str, depth: usize) -> Result<String, String> {
     Ok(match held {
         Held::Integer(_) => format!("VwInt({x})"),
+        Held::Decimal(_) => return Err(format!("a row of {DECIMALS}")),
         Held::Boolean => format!("VwBool({x})"),
         Held::Enum {
             alias, variants, ..

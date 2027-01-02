@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/adr/0162, D13: the promise of decimal_target_properties.scxml the
+     truncating desk breaks: a share of 94.995 is on its target, and is judged
+     below it. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="properties" name="decimal_target_truncated_properties">
+  <sce:machine src="decimal_target_truncated.scxml"/>
+  <sce:guarantee>
+    <sce:always req="TARGET-CUT-1" cond="share &lt; least || met"/>
+  </sce:guarantee>
+</scxml>

@@ -108,7 +108,7 @@
 (*   CallsComplete    the environment completes a call that waits: its     *)
 (*                    completion comes onto the external queue (Complete)  *)
 (* and the parts of the value modules, which a document's model takes out  *)
-(* as these are (Values.tla, Checked.tla, Map.tla, Effects.tla).           *)
+(* as these are (Values, Checked, Decimal, Map and Effects).               *)
 (*                                                                         *)
 (* One step is a microstep, the taking of an event that enables nothing,   *)
 (* the start or the exit of the interpreter, the calls a macrostep leaves  *)

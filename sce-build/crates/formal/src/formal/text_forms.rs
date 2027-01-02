@@ -473,6 +473,11 @@ impl<'g> Reader<'g> {
                         .to_string(),
                 ),
             },
+            Computation::CoefficientText(..) => Err(
+                "the text of a decimal that is no literal, whose texts the build holds no \
+                 finite set of"
+                    .to_string(),
+            ),
             Computation::Choose(_, yes, no) => {
                 let mut texts = self.texts(yes, scope)?;
                 texts.extend(self.texts(no, scope)?);

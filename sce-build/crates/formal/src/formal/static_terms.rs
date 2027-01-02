@@ -38,7 +38,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use sce_rust_regexp::{Expanded, Step, Test};
 
 use crate::forge::expr::{
-    BinOp, CheckedOp, ConcatOperand, ExprKind, TypedExpr, UnaryOp, MEMBER_READ,
+    BinOp, CheckedOp, ConcatOperand, DecimalOp, ExprKind, TypedExpr, UnaryOp, MEMBER_READ,
 };
 pub use crate::forge::held_kinds::{enum_identity, held, record_identity, LeftOut, Unheld};
 use crate::forge::model::EnumModel;
@@ -46,11 +46,12 @@ use crate::forge::normal_form::{Formed, NormalForm};
 use crate::forge::ring_ops::{LatticeOp, OverflowRule, RingOp, TotalOp};
 use crate::forge::type_ctx::{StateArg, StateCallName, StaticSlot};
 use crate::forge::types::InferredType;
-use crate::forge::value_type::TypeScope;
+use crate::forge::value_type::{DecimalType, TypeScope};
 
 use super::algorithm_terms::Callees;
+use super::decimal_terms::{self, DecimalOperation};
 use super::document_model::{
-    case_tag, fitted_value, state_field, tla_string, Held, HeldCase, TlaForm, Width,
+    case_tag, fitted_value, of_one_form, state_field, tla_string, Held, HeldCase, TlaForm, Width,
 };
 use super::json_object::{MemberRead, Place};
 
@@ -79,6 +80,19 @@ impl Relation {
 
     fn orders(self) -> bool {
         !matches!(self, Relation::Equal | Relation::NotEqual)
+    }
+
+    /// The relation the operator `op` tells, or none where it is no comparison.
+    pub(super) fn of(op: BinOp) -> Option<Self> {
+        match op {
+            BinOp::StrictEq => Some(Relation::Equal),
+            BinOp::StrictNeq => Some(Relation::NotEqual),
+            BinOp::Lt => Some(Relation::Less),
+            BinOp::Gt => Some(Relation::Greater),
+            BinOp::LtEq => Some(Relation::LessOrEqual),
+            BinOp::GtEq => Some(Relation::GreaterOrEqual),
+            _ => None,
+        }
     }
 }
 
@@ -171,6 +185,25 @@ pub enum Computation {
     Choose(Box<Computation>, Box<Computation>, Box<Computation>),
     /// An integer operation at a width, its operands computed in order.
     Checked(Operation, Width, Vec<Computation>),
+    /// A decimal literal of a type, by its coefficient at the type's scale
+    /// (docs/adr/0162, D13).
+    Coefficient(i128, DecimalType),
+    /// An operation of decimals, its operands computed in order, whose value is
+    /// of the type `ty` ([`super::decimal_terms`]).
+    Decimal {
+        operation: DecimalOperation,
+        ty: DecimalType,
+        operands: Vec<Computation>,
+    },
+    /// Two decimals of two scales compared, each as if it were multiplied by
+    /// the power of ten `raise` gives it, which brings the two to one scale;
+    /// neither product is formed (Decimal.tla's `DecimalOrder`).
+    DecimalOrder {
+        relation: Relation,
+        raise: [u8; 2],
+        left: Box<Computation>,
+        right: Box<Computation>,
+    },
     /// `max` or `min` of two integers, one of them, never a failure.
     Lattice(LatticeOp, Box<Computation>, Box<Computation>),
     /// The record the event's data is, read whole (`_event.data`), as the
@@ -213,6 +246,9 @@ pub enum Computation {
     /// The text of an integer as every lane joins one to a text: its decimal
     /// digits after a minus sign below zero (Values.tla's `IntegerText`).
     IntegerText(Box<Computation>),
+    /// The canonical text of a decimal of a scale, as every lane that holds one
+    /// joins it to a text (docs/adr/0162, D9; Decimal.tla's `CoefficientText`).
+    CoefficientText(u8, Box<Computation>),
     /// Two texts ordered (docs/adr/0151, D2): by code point, the first that
     /// differs deciding and a text before every text it begins (Values.tla's
     /// `TextOrder`).
@@ -315,6 +351,7 @@ impl Computation {
     pub(super) fn parts(&self) -> Vec<&Computation> {
         match self {
             Computation::Integer(_)
+            | Computation::Coefficient(..)
             | Computation::Boolean(_)
             | Computation::Variant { .. }
             | Computation::Data(_)
@@ -336,6 +373,7 @@ impl Computation {
             | Computation::StoreText(_, inner)
             | Computation::StoreBytes(_, inner)
             | Computation::IntegerText(inner)
+            | Computation::CoefficientText(_, inner)
             | Computation::TextTest { text: inner, .. }
             | Computation::NormalForm { of: inner, .. }
             | Computation::RegexpMade(inner)
@@ -350,9 +388,12 @@ impl Computation {
             | Computation::And(left, right)
             | Computation::Or(left, right)
             | Computation::TextOrder(_, left, right)
+            | Computation::DecimalOrder { left, right, .. }
             | Computation::Lattice(_, left, right) => vec![left, right],
             Computation::Choose(condition, yes, no) => vec![condition, yes, no],
-            Computation::Checked(_, _, operands) => operands.iter().collect(),
+            Computation::Checked(_, _, operands) | Computation::Decimal { operands, .. } => {
+                operands.iter().collect()
+            }
             Computation::Record(fields) => fields.iter().map(|(_, value)| value).collect(),
             Computation::Case { fields, .. } => {
                 fields.iter().flatten().map(|(_, value)| value).collect()
@@ -382,8 +423,9 @@ impl Computation {
     }
 
     /// The kind of its value, the kinds of what it reads given by `reading`,
-    /// where it is the value of a place or a field the model holds: none for
-    /// the value of an operation, a literal and `null`.
+    /// where it is the value of a place or a field the model holds, or a
+    /// decimal, whose type says where its coefficient's point stands: none for
+    /// the value of another operation, another literal and `null`.
     pub fn held(&self, reading: &Reading<'_>) -> Option<Held> {
         match self {
             Computation::Data(id) => reading.variables.get(id).cloned(),
@@ -441,6 +483,17 @@ impl Computation {
             // A text stored is held within the bound of the place it lands in.
             Computation::StoreText(bound, _) => Some(Held::Text { bound: *bound }),
             Computation::StoreBytes(bound, _) => Some(Held::Bytes { bound: *bound }),
+            Computation::Coefficient(_, ty) | Computation::Decimal { ty, .. } => {
+                Some(Held::Decimal(*ty))
+            }
+            // A value that is made present on one side and is absent on the
+            // other.
+            Computation::Choose(_, some, none) | Computation::Choose(_, none, some)
+                if matches!(**none, Computation::Absent) =>
+            {
+                some.held(reading)
+                    .filter(|held| matches!(held, Held::Optional(_)))
+            }
             // A kind both sides hold: a literal's width is the place's to
             // check, not a kind it holds.
             Computation::Choose(_, yes, no) => {
@@ -466,6 +519,7 @@ impl Computation {
             | Computation::Or(..)
             | Computation::Has { .. }
             | Computation::TextOrder(..)
+            | Computation::DecimalOrder { .. }
             | Computation::TextTest { .. }
             | Computation::IsPresent(_) => "Bool".to_string(),
             Computation::NormalForm { form, .. } if !form.answers_text() => "Bool".to_string(),
@@ -474,7 +528,8 @@ impl Computation {
             Computation::Text(_)
             | Computation::Origin(_)
             | Computation::Join(_)
-            | Computation::IntegerText(_) => TEXT_TYPE.to_string(),
+            | Computation::IntegerText(_)
+            | Computation::CoefficientText(..) => TEXT_TYPE.to_string(),
             Computation::Bytes(_) => BYTES_TYPE.to_string(),
             // `c ? null : v` is of the type of the side that is no `null`.
             Computation::Choose(_, yes, no) if matches!(**yes, Computation::Absent) => {
@@ -502,7 +557,7 @@ impl Computation {
     /// reads the module, so a run of TLC is refused by the literal's name
     /// (docs/adr/0156, D17), and Apalache reads it whole.
     pub fn literals_past_tlc(&self, found: &mut Vec<i128>) {
-        if let Computation::Integer(n) = self {
+        if let Computation::Integer(n) | Computation::Coefficient(n, _) = self {
             if *n > i128::from(i32::MAX) || *n < i128::from(i32::MIN) {
                 found.push(*n);
             }
@@ -988,13 +1043,17 @@ pub fn computation(expr: &TypedExpr, reading: &Reading<'_>) -> Result<Computatio
     ) {
         return Err(Untranslated::Real);
     }
-    // A comparison of decimals is refused at the operand that is one, so no part
-    // of it is read as an integer (docs/adr/0162, D13).
-    if matches!(expr.ty.unwrap_optional(), InferredType::Decimal(_)) {
-        return Err(why("a decimal"));
-    }
     match &expr.kind {
-        ExprKind::Decimal { op, .. } => Err(why(format!("{} of a decimal", op.name()))),
+        // docs/adr/0162, D13: an operation of decimals, of coefficients. The
+        // caller settled the tree into the steps that compute it
+        // ([`crate::forge::expr::settled`]), so no operation stands unsettled.
+        ExprKind::Decimal { op, operands } => match op {
+            DecimalOp::Settled(step, _) => decimal_terms::step(expr, *step, operands, reading),
+            _ => Err(why(format!(
+                "{} of a decimal, which is settled into no step",
+                op.name()
+            ))),
+        },
         ExprKind::NumberLit(written) => integer_literal(written)
             .map(Computation::Integer)
             .ok_or_else(|| why(format!("`{written}` is no integer"))),
@@ -1262,7 +1321,6 @@ fn width_of(node: &TypedExpr) -> Result<Width, Untranslated> {
 pub fn unheld_words(unheld: Unheld) -> String {
     match unheld {
         Unheld::Real => "a binary floating number, which the model holds no form of".to_string(),
-        Unheld::Decimal => "a decimal, whose form no translation writes yet".to_string(),
         Unheld::Inductive => {
             "a value of a recursive type, whose form no translation writes yet".to_string()
         }
@@ -1460,11 +1518,10 @@ fn union_member(
             "`{property}` is no field of a case of the union `{alias}`"
         )));
     };
-    let kind = kind.snowcat();
-    if declaring
-        .iter()
-        .any(|case| case.field(property).map(Held::snowcat).as_deref() != Some(kind.as_str()))
-    {
+    if !declaring.iter().all(|case| {
+        case.field(property)
+            .is_some_and(|field| of_one_form(field, kind))
+    }) {
         return Err(why(format!(
             "`{property}` is a field the cases of the union `{alias}` declare of two kinds"
         )));
@@ -1852,15 +1909,7 @@ fn binary(
     right: &TypedExpr,
     reading: &Reading<'_>,
 ) -> Result<Computation, Untranslated> {
-    let relation = match op {
-        BinOp::StrictEq => Some(Relation::Equal),
-        BinOp::StrictNeq => Some(Relation::NotEqual),
-        BinOp::Lt => Some(Relation::Less),
-        BinOp::Gt => Some(Relation::Greater),
-        BinOp::LtEq => Some(Relation::LessOrEqual),
-        BinOp::GtEq => Some(Relation::GreaterOrEqual),
-        _ => None,
-    };
+    let relation = Relation::of(op);
     let l = computation(left, reading)?;
     let r = computation(right, reading)?;
     let texts = left.ty == InferredType::Str || right.ty == InferredType::Str;
@@ -1932,9 +1981,16 @@ fn joined(operands: [(Computation, InferredType); 2]) -> Result<Computation, Unt
                 Computation::Integer(n) => Computation::Text(n.to_string()),
                 other => Computation::IntegerText(Box::new(other)),
             },
-            ConcatOperand::Canonical => {
-                return Err(why("a join of a text with a decimal"));
-            }
+            // docs/adr/0162, D9: its canonical text.
+            ConcatOperand::Canonical => match (value, ty.strip_quantity()) {
+                (Computation::Coefficient(coefficient, of), _) => {
+                    Computation::Text(of.text(coefficient))
+                }
+                (value, InferredType::Decimal(of)) => {
+                    Computation::CoefficientText(of.scale(), Box::new(value))
+                }
+                _ => return Err(why("a join of a text with a decimal of no type")),
+            },
             ConcatOperand::Refused(what) => {
                 return Err(why(format!(
                     "a join of a text with {what}, which no lane joins"
@@ -1999,7 +2055,7 @@ fn folded(operation: Operation, l: &Computation, r: &Computation) -> Result<i128
 /// A comparison. A value of an enum compared with an integer literal is
 /// compared with the variant carried as that integer, or with none; an
 /// optional value is compared by equality alone ([`optional_equal`]).
-fn compare(
+pub(super) fn compare(
     relation: Relation,
     l: Computation,
     r: Computation,
@@ -2071,6 +2127,20 @@ fn compare(
             // An integer no variant is carried as: no value of the enum is it.
             _ => Computation::Boolean(relation == Relation::NotEqual),
         });
+    }
+    // docs/adr/0162, D2: two decimals are compared by the numbers they are,
+    // whatever scale each is held at. Two of one scale are compared by their
+    // coefficients, as integers are.
+    if let Some(raise) = decimal_terms::meeting(l.held(reading).as_ref(), r.held(reading).as_ref())
+    {
+        if raise != [0, 0] {
+            return Ok(Computation::DecimalOrder {
+                relation,
+                raise,
+                left: Box::new(l),
+                right: Box::new(r),
+            });
+        }
     }
     Ok(Computation::Compare(relation, Box::new(l), Box::new(r)))
 }
@@ -2183,8 +2253,12 @@ impl<'n> Printer<'n> {
     /// `computation` as TLA+ at `at`.
     pub fn print(&mut self, computation: &Computation, at: At<'_>) -> Printed {
         match computation {
-            Computation::Integer(n) if *n < 0 => Printed::value(format!("({n})")),
-            Computation::Integer(n) => Printed::value(n.to_string()),
+            Computation::Integer(n) | Computation::Coefficient(n, _) if *n < 0 => {
+                Printed::value(format!("({n})"))
+            }
+            Computation::Integer(n) | Computation::Coefficient(n, _) => {
+                Printed::value(n.to_string())
+            }
             Computation::Boolean(value) => {
                 Printed::value(String::from(if *value { "TRUE" } else { "FALSE" }))
             }
@@ -2249,6 +2323,33 @@ impl<'n> Printer<'n> {
                         "{}({width}, {})",
                         operation.operator(),
                         values.join(", ")
+                    ))
+                })
+            }
+            Computation::Decimal {
+                operation,
+                operands,
+                ..
+            } => {
+                let printed = operands
+                    .iter()
+                    .map(|operand| self.print(operand, at))
+                    .collect();
+                self.sequence(printed, |values| Printed::answered(operation.call(values)))
+            }
+            Computation::DecimalOrder {
+                relation,
+                raise: [raised, other],
+                left,
+                right,
+            } => {
+                let printed = vec![self.print(left, at), self.print(right, at)];
+                self.sequence(printed, |values| {
+                    Printed::value(format!(
+                        "(DecimalOrder({raised}, {other}, {}, {}) {} 0)",
+                        values[0],
+                        values[1],
+                        relation.tla()
                     ))
                 })
             }
@@ -2397,6 +2498,9 @@ impl<'n> Printer<'n> {
             Computation::IntegerText(inner) => {
                 self.wrapped(inner, at, |value| format!("IntegerText({value})"))
             }
+            Computation::CoefficientText(scale, inner) => self.wrapped(inner, at, |value| {
+                format!("CoefficientText({scale}, {value})")
+            }),
             Computation::TextOrder(relation, left, right) => {
                 let printed = vec![self.print(left, at), self.print(right, at)];
                 self.sequence(printed, |values| {

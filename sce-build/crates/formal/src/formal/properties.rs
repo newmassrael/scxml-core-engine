@@ -5063,8 +5063,9 @@ fn kind_of(ty: &Ty) -> Option<Held> {
 /// one type, `l_literal` and `r_literal` whether each is an integer written
 /// as a literal: of one type as the model writes it and of one enum where
 /// each is a value of one, an optional value with a value of the kind it
-/// holds, and a value of an enum with a literal, the variant it carries
-/// (docs/adr/0055; docs/adr/0156, D17).
+/// holds, a value of an enum with a literal, the variant it carries
+/// (docs/adr/0055; docs/adr/0156, D17), and a decimal with a decimal of any
+/// scale and with an integer.
 fn kinds_meet(l: &Held, l_literal: bool, r: &Held, r_literal: bool) -> bool {
     match (l, r) {
         (Held::Optional(l), Held::Optional(r)) => kinds_meet(l, false, r, false),
@@ -5072,6 +5073,10 @@ fn kinds_meet(l: &Held, l_literal: bool, r: &Held, r_literal: bool) -> bool {
         (l, Held::Optional(r)) => kinds_meet(l, l_literal, r, false),
         (Held::Enum { .. }, Held::Integer(_)) => r_literal,
         (Held::Integer(_), Held::Enum { .. }) => l_literal,
+        // docs/adr/0162, D2: by the numbers they are, whatever scale each is
+        // held at, and an integer is a decimal of no fraction digits.
+        (Held::Decimal(_), Held::Decimal(_) | Held::Integer(_))
+        | (Held::Integer(_), Held::Decimal(_)) => true,
         (l, r) => document_model::same_one_value(l, r),
     }
 }
@@ -7898,6 +7903,43 @@ mod tests {
         assert!(model.contains("\"late\""), "{model}");
     }
 
+    /// docs/adr/0162, D13: a desk that keeps a share rounded once to two
+    /// fraction digits and judges it against its target has its model, its
+    /// shares named by the exploration as decimal texts, and its properties
+    /// read each decimal as the number it is, at the scale its type gives it.
+    /// The gate judges the pair under TLC, and its twin that truncates. Turns
+    /// red if a decimal has no kind a property reads, if one is compared with
+    /// an integer by its coefficient, or if a rounding loses its mode.
+    #[test]
+    fn a_property_reads_a_decimal_as_the_number_it_is() {
+        let module = written_of(
+            "decimal_target_properties.scxml",
+            "decimal_target_exploration.scxml",
+        );
+        for expected in [
+            // The tie, 94.995, named in the exploration by its text.
+            "Variant(\"Ev_share_2emeasured\", [share |-> 94995])",
+            // The two of one scale by their coefficients, and the mean with an
+            // integer, a decimal of no fraction digits.
+            "((obs.data.share < obs.data.least) \\/ obs.data.met)",
+            "(DecimalOrder(0, 2, obs.data.mean, 100) <= 0)",
+        ] {
+            assert!(
+                module.text.contains(expected),
+                "missing {expected:?} in\n{}",
+                module.text
+            );
+        }
+        let model = format!("{}{}", module.machine.text, module.machine.flat);
+        for expected in [
+            "InDecimal(5, d.kept)",
+            "DecimalQuantize(6, 0, 1, DocThen9.share, \"ties_to_even\")",
+            "(<<107, 101, 112, 116, 32>> \\o CoefficientText(2, DocThen22.kept))",
+        ] {
+            assert!(model.contains(expected), "missing {expected:?} in\n{model}");
+        }
+    }
+
     /// docs/adr/0156, D17: a timer whose delay is a text computed at run
     /// time, a count the deployment supplies joined to its unit
     /// (`cfg.ms + 'ms'`), has its model: the deployment chosen from the two
@@ -9332,8 +9374,15 @@ mod tests {
             assert!(ours.contains(operator), "{operator} in {ours:?}");
         }
         // The flat module extends DocumentTables and Effects, which extends
-        // Map, Checked and Values in turn.
-        let extended = ["DocumentTables", "Values", "Checked", "Map", "Effects"];
+        // Map, Decimal, Checked and Values in turn.
+        let extended = [
+            "DocumentTables",
+            "Values",
+            "Checked",
+            "Decimal",
+            "Map",
+            "Effects",
+        ];
         for (module, text) in document_model::SEMANTICS_MODULES {
             if !extended.contains(&module) {
                 continue;

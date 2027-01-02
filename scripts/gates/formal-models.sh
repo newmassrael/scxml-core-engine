@@ -467,6 +467,17 @@ if [[ "$MODE" == whole || "$MODE" == fixtures ]]; then
         "every property holds as judged"
     judge_properties aliased_kinds_properties.scxml aliased_kinds_exploration.scxml 0 \
         "every property holds as judged"
+    # docs/adr/0162, D13: a desk that rounds a share once, to an even last
+    # digit, judges the tie 94.995 on its target of 95 as its policy says, and
+    # its twin that truncates does not.
+    judge_properties decimal_target_properties.scxml decimal_target_exploration.scxml 0 \
+        "every macrostep ends: holds within: the most events from outside (2) reached" \
+        "TARGET-1 (<sce:always>): holds within: the most events from outside (2) reached" \
+        "TARGET-2 (<sce:always>): holds within: the most events from outside (2) reached" \
+        "every property holds as judged"
+    judge_properties decimal_target_truncated_properties.scxml \
+        decimal_target_truncated_exploration.scxml 1 \
+        "TARGET-CUT-1 (<sce:always>): violated"
     # docs/adr/0163, D15, "A violation through a lift": a machine that lifts
     # the text an event carries and keeps a number of what it read, the gauge
     # by a schema and the shelf through a text codec. The build knows what

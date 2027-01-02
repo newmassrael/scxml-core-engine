@@ -20,7 +20,7 @@
 (*   WalkInPutOrder  a walk reads the entries in the order their keys      *)
 (*                   were first put, else in the order of the keys         *)
 (***************************************************************************)
-EXTENDS Checked
+EXTENDS Decimal
 
 CONSTANTS
     \* @type: Bool;

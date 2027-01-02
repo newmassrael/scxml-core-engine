@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/adr/0162, D13: the truncating desk searched over the shares
+     decimal_target_exploration.scxml names. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="exploration" name="decimal_target_truncated_exploration">
+  <sce:machine src="decimal_target_truncated.scxml"/>
+  <sce:outside most="2">
+    <sce:event name="share.measured">
+      <sce:value>{"share": "94.994"}</sce:value>
+      <sce:value>{"share": "94.995"}</sce:value>
+      <sce:value>{"share": "94.996"}</sce:value>
+    </sce:event>
+  </sce:outside>
+</scxml>

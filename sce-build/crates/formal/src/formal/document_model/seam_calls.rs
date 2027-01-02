@@ -42,8 +42,8 @@ use crate::model::{Invoke, Param, UnsupportedInvokeInfo};
 use super::super::seam_model::{CallClause, CallContract, CallPlaces, CallReader};
 use super::super::static_terms::{self, Computation, Printed, Printer};
 use super::{
-    case_text, event_tag, expression_refusal, fitted, is_tla_identifier, record_type, tla_string,
-    Construct, Held, Role, TlaForm, Writer, NO_ORIGIN,
+    case_text, event_tag, expression_refusal, fitted, is_tla_identifier, of_one_form, record_type,
+    tla_string, Construct, Held, Role, TlaForm, Writer, NO_ORIGIN,
 };
 
 /// The part that the seams a document calls keep their contracts: each
@@ -1035,7 +1035,7 @@ impl<'m> Writer<'m> {
                     .and_then(|statics| statics.held.get(named))
                     .is_some_and(|kind| {
                         matches!(kind, Held::List { bound: of, .. } if of <= bound)
-                            && kind.snowcat() == held.snowcat()
+                            && of_one_form(kind, &held)
                     });
                 if fits {
                     types.push(format!("{name}: {}", held.snowcat()));

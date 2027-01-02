@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/adr/0162, D13: a share on its target is judged on it (TARGET-1)
+     and one below it is not (TARGET-2), the two of three fraction digits and
+     the verdict of two; the sum of what was kept is no less than the last of
+     it (TARGET-3) and the mean no more than a hundred (TARGET-4), and no
+     computation of the desk fails (TARGET-5). -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="properties" name="decimal_target_properties">
+  <sce:machine src="decimal_target.scxml"/>
+  <sce:guarantee>
+    <sce:always req="TARGET-1" cond="share &lt; least || met"/>
+    <sce:always req="TARGET-2" cond="share &gt;= least || !met"/>
+    <sce:always req="TARGET-3" cond="sum &gt;= kept"/>
+    <sce:always req="TARGET-4" cond="mean &lt;= 100"/>
+    <sce:always req="TARGET-5" cond="!In('wrong')"/>
+  </sce:guarantee>
+</scxml>

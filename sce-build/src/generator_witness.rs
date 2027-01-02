@@ -103,6 +103,7 @@ pub const WITNESS_FILES: &[&str] = &[
     "docs/formal/CheckpointWrite_live.cfg",
     "docs/formal/CheckpointWrite_two_requests.cfg",
     "docs/formal/Clock.tla",
+    "docs/formal/Decimal.tla",
     "docs/formal/DocumentTables.tla",
     "docs/formal/DurableReceipt.cfg",
     "docs/formal/DurableReceipt.tla",

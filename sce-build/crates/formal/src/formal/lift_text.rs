@@ -77,6 +77,14 @@ fn spelled(held: &Held, value: &Json) -> Result<String, String> {
                 number.to_string()
             })
         }
+        // docs/adr/0162, D9: a decimal is the text of its canonical form.
+        Held::Decimal(ty) => match value {
+            Json::String(text) => ty
+                .hold_text(text)
+                .map(|()| quote(text))
+                .map_err(|rule| format!("{value} is not {rule}")),
+            _ => Err(format!("{value} is no {ty}, written as its text")),
+        },
         Held::Boolean => value
             .as_bool()
             .map(|truth| truth.to_string())
@@ -263,13 +271,14 @@ pub(super) fn shaped(held: &Held, value: &Json) -> Result<Shape, String> {
             };
             Ok(Shape::Case(variant.to_string(), record))
         }
-        Held::Boolean
+        Held::Decimal(_)
+        | Held::Boolean
         | Held::Bytes { .. }
         | Held::Map { .. }
         | Held::Set { .. }
         | Held::JsonObject { .. } => Err(
-            "it holds a truth value, a byte string, a map, a set or a JSON object of no schema, \
-             which no part of a grammar binds (docs/adr/0163, D3)"
+            "it holds a decimal, a truth value, a byte string, a map, a set or a JSON object of no \
+             schema, which no part of a grammar binds (docs/adr/0163, D3)"
                 .to_string(),
         ),
     }
@@ -487,7 +496,11 @@ pub(super) fn texts_named(held: &Held, value: &Json, texts: &mut Vec<String>) {
             }
         }
         Held::JsonObject { .. } => super::json_object::texts(value, texts),
-        Held::Integer(_) | Held::Boolean | Held::Enum { .. } | Held::Bytes { .. } => {}
+        Held::Integer(_)
+        | Held::Decimal(_)
+        | Held::Boolean
+        | Held::Enum { .. }
+        | Held::Bytes { .. } => {}
     }
 }
 
@@ -591,6 +604,36 @@ mod tests {
                 r#"{"amount":"9007199254740993","id":8,"kind":"meeting","note":"hi","priority":0,"tag":"","title":"a\"b"}"#
             )
         );
+    }
+
+    /// docs/adr/0162, D9: a decimal is printed as the quoted canonical text it
+    /// crosses as, which the reader of a lift reads back whole, and a number in
+    /// its place is no value of it. Turns red if one is printed as a JSON number,
+    /// or a number is taken for its text.
+    #[test]
+    fn a_decimal_is_printed_as_its_canonical_text() {
+        let rate = Held::Record {
+            alias: "Rate".to_string(),
+            identity: "Rate".to_string(),
+            fields: vec![(
+                "rate".to_string(),
+                Held::Decimal(crate::forge::value_type::DecimalType::new(5, 3).expect("a decimal")),
+            )],
+        };
+        let text = printed(&rate, &json(r#"{"rate": "-0.025"}"#)).expect("a text");
+        assert_eq!(text, r#"{"rate":"-0.025"}"#);
+        let read = PayloadFields::lift(&text, 1, 64, None).expect("the reader takes the text");
+        assert_eq!(
+            read.field("rate")
+                .and_then(|rate| rate.text_within(6).map(str::to_string)),
+            Ok("-0.025".to_string())
+        );
+        for refused in ["-0.025", r#""0.25""#, "null"] {
+            assert!(
+                printed(&rate, &json(&format!("{{\"rate\": {refused}}}"))).is_err(),
+                "{refused}"
+            );
+        }
     }
 
     /// A list is the array of its elements and a union one object of its tag
@@ -906,8 +949,8 @@ mod tests {
             (
                 answer(),
                 bytes,
-                "it holds a truth value, a byte string, a map, a set or a JSON object of no \
-                 schema, which no part of a grammar binds (docs/adr/0163, D3)",
+                "it holds a decimal, a truth value, a byte string, a map, a set or a JSON object \
+                 of no schema, which no part of a grammar binds (docs/adr/0163, D3)",
             ),
             (
                 version(),

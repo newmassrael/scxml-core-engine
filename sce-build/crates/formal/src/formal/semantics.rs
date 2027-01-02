@@ -44,6 +44,7 @@ semantics_modules! {
     "DocumentTables" => "docs/formal/DocumentTables.tla",
     "Values" => "docs/formal/Values.tla",
     "Checked" => "docs/formal/Checked.tla",
+    "Decimal" => "docs/formal/Decimal.tla",
     "Map" => "docs/formal/Map.tla",
     "Effects" => "docs/formal/Effects.tla",
     "AppendixDTimed" => "docs/formal/AppendixDTimed.tla",

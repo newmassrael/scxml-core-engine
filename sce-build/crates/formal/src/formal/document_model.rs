@@ -185,13 +185,14 @@ pub const DOCUMENT_PREFIX: &str = "Doc";
 
 /// The modules a document's model may not be named as: the semantics, and the
 /// standard modules TLC, Apalache and tlapm find before any module beside it.
-pub(super) const TAKEN_MODULE_NAMES: [&str; 20] = [
+pub(super) const TAKEN_MODULE_NAMES: [&str; 21] = [
     SEMANTICS,
     iteration::MODULE,
     iteration::DEFINED_MODULE,
     "DocumentTables",
     "Values",
     "Checked",
+    "Decimal",
     "Map",
     "Effects",
     "AppendixDTimed",
@@ -435,8 +436,6 @@ pub enum Construct {
     /// A `float32` or `float64` value or operation: neither checker holds a
     /// binary floating number (docs/adr/0156, D17).
     Real,
-    /// A decimal (docs/adr/0162), which its own step translates.
-    Decimal,
     /// A variable that holds the value of a view with no viewer
     /// (docs/adr/0151, D9), a field every expression reads.
     View(String),
@@ -615,9 +614,6 @@ impl fmt::Display for Construct {
             Construct::Real => f.write_str(
                 "a float32 or float64 value or operation: neither checker holds a binary \
                  floating number (docs/adr/0156, D17)",
-            ),
-            Construct::Decimal => f.write_str(
-                "a decimal, which no translation writes before docs/adr/0162's own step",
             ),
             Construct::View(id) => write!(
                 f,
@@ -1299,12 +1295,60 @@ impl Ty {
 /// enumeration or one union where they are values of one, by the document
 /// that declares it ([`Held`]'s equality).
 pub(super) fn same_one_value(held: &Held, other: &Held) -> bool {
-    held.snowcat() == other.snowcat()
+    of_one_form(held, other)
         && match (held, other) {
             (Held::Enum { identity, .. }, Held::Enum { identity: of, .. })
             | (Held::Union { identity, .. }, Held::Union { identity: of, .. }) => identity == of,
             _ => true,
         }
+}
+
+/// Whether a term of the kind `held` and one of `other` are written alike: of one
+/// type as Snowcat writes it, and each decimal in one a decimal of the same scale
+/// in the other. A coefficient says no number without its scale
+/// (docs/adr/0162, D2), and Snowcat writes it as the integer it is.
+pub(super) fn of_one_form(held: &Held, other: &Held) -> bool {
+    held.snowcat() == other.snowcat() && scales(held) == scales(other)
+}
+
+/// The scale of each decimal a value of the kind `held` holds, with the path to
+/// it: the fields by their names, since one record type has one spelling.
+fn scales(held: &Held) -> BTreeMap<String, u8> {
+    fn within(held: &Held, path: &str, found: &mut BTreeMap<String, u8>) {
+        match held {
+            Held::Decimal(ty) => {
+                found.insert(path.to_string(), ty.scale());
+            }
+            Held::Integer(_)
+            | Held::Boolean
+            | Held::Enum { .. }
+            | Held::Text { .. }
+            | Held::Bytes { .. }
+            | Held::JsonObject { .. } => {}
+            Held::Record { fields, .. } => {
+                for (name, field) in fields {
+                    within(field, &format!("{path}.{name}"), found);
+                }
+            }
+            Held::Union { cases, .. } => {
+                for case in cases {
+                    for (name, field) in case.fields.iter().flatten() {
+                        within(field, &format!("{path}|{}.{name}", case.variant), found);
+                    }
+                }
+            }
+            Held::Optional(inner)
+            | Held::List { elem: inner, .. }
+            | Held::Set { key: inner, .. } => within(inner, &format!("{path}*"), found),
+            Held::Map { key, value, .. } => {
+                within(key, &format!("{path}[]"), found);
+                within(value, &format!("{path}*"), found);
+            }
+        }
+    }
+    let mut found = BTreeMap::new();
+    within(held, "", &mut found);
+    found
 }
 
 /// The type of a record of `fields`, as Snowcat writes it, its fields in the
@@ -1346,7 +1390,7 @@ pub(super) trait TlaForm {
 impl TlaForm for Held {
     fn longest_sequence(&self) -> u32 {
         match self {
-            Held::Integer(_) | Held::Boolean | Held::Enum { .. } => 0,
+            Held::Integer(_) | Held::Decimal(_) | Held::Boolean | Held::Enum { .. } => 0,
             Held::Record { fields, .. } => fields
                 .iter()
                 .map(|(_, held)| held.longest_sequence())
@@ -1373,7 +1417,7 @@ impl TlaForm for Held {
 
     fn snowcat(&self) -> String {
         match self {
-            Held::Integer(_) => "Int".to_string(),
+            Held::Integer(_) | Held::Decimal(_) => "Int".to_string(),
             Held::Boolean => "Bool".to_string(),
             Held::Enum { .. } => "Str".to_string(),
             Held::Record { fields, .. } => record_type(fields),
@@ -1408,7 +1452,7 @@ impl TlaForm for Held {
 
     fn start(&self) -> String {
         match self {
-            Held::Integer(_) => "0".to_string(),
+            Held::Integer(_) | Held::Decimal(_) => "0".to_string(),
             Held::Boolean => "FALSE".to_string(),
             Held::Enum { variants, .. } => variants
                 .first()
@@ -1450,6 +1494,7 @@ fn entry_type(key: &Held, value: &Held) -> String {
 fn predicate_within(held: &Held, value: &str, depth: usize, names: &mut Printer<'_>) -> String {
     match held {
         Held::Integer(width) => format!("InWidth({}, {value})", tla_string(width.name())),
+        Held::Decimal(ty) => format!("InDecimal({}, {value})", ty.precision()),
         Held::Boolean => format!("{value} \\in BOOLEAN"),
         Held::Enum { variants, .. } => {
             let names: Vec<String> = variants.iter().map(|(name, _)| tla_string(name)).collect();
@@ -3126,7 +3171,9 @@ pub(super) fn fitted_value(
             })
         }
         Held::Integer(width) => {
-            if ty != "Int" {
+            // A decimal lands in an integer's place by the step that takes it
+            // there, and its coefficient is no integer of the document's.
+            if ty != "Int" || matches!(kind, Some(Held::Decimal(_))) {
                 return None;
             }
             // A literal the judge held to the place, a value of a place or a
@@ -3143,6 +3190,7 @@ pub(super) fn fitted_value(
                 Computation::Checked(Operation::Store, *width, vec![value.clone()])
             })
         }
+        Held::Decimal(place) => super::decimal_terms::fitted(*place, value, kind, ty),
         // A list, a map and a set are taken whole, from a place of exactly
         // the kind or as the empty one (docs/adr/0108, D12 rule 4).
         Held::List { .. } | Held::Map { .. } | Held::Set { .. } => {
@@ -3847,7 +3895,11 @@ fn texts_held(
         // A member's text is JSON, which no id the machine generates is
         // ([`ID_PREFIX`]).
         Held::JsonObject { .. } => {}
-        Held::Integer(_) | Held::Boolean | Held::Enum { .. } | Held::Bytes { .. } => {}
+        Held::Integer(_)
+        | Held::Decimal(_)
+        | Held::Boolean
+        | Held::Enum { .. }
+        | Held::Bytes { .. } => {}
     }
 }
 
@@ -6138,7 +6190,6 @@ impl<'m> Writer<'m> {
                         None
                     }
                     Some(Err(Unheld::Real)) => Some(Construct::Real),
-                    Some(Err(Unheld::Decimal)) => Some(Construct::Decimal),
                     Some(Err(Unheld::Inductive)) => Some(Construct::Inductive(variable.id.clone())),
                     Some(Err(Unheld::Kind(why))) => Some(Construct::Data(why)),
                 }
@@ -6329,7 +6380,6 @@ impl<'m> Writer<'m> {
             }
             Some(Ok(held)) => held,
             Some(Err(Unheld::Real)) => return Err(Construct::Real),
-            Some(Err(Unheld::Decimal)) => return Err(Construct::Decimal),
             Some(Err(Unheld::Inductive)) => return Err(Construct::Inductive(variable.id.clone())),
             Some(Err(Unheld::Kind(why))) => return Err(Construct::Data(why)),
         };
@@ -7004,15 +7054,18 @@ impl<'m> Writer<'m> {
                 if number < least || number > most {
                     return Err(format!("{number} is no {}", width.name()));
                 }
-                if i32::try_from(number).is_err() {
-                    self.values.past_tlc.push(number);
-                }
-                if number < 0 {
-                    self.integers = true;
-                    Ok(format!("({number})"))
-                } else {
-                    Ok(number.to_string())
-                }
+                Ok(self.explored_number(number))
+            }
+            // docs/adr/0162, D13: the decimal's canonical text, as the saved
+            // form writes it, read as the coefficient it is.
+            Held::Decimal(ty) => {
+                let Json::String(text) = value else {
+                    return Err(format!("{value} is no {ty}, written as its text"));
+                };
+                let coefficient = ty
+                    .coefficient_of(text)
+                    .map_err(|rule| format!("{value} is not {rule}"))?;
+                Ok(self.explored_number(coefficient))
             }
             Held::Boolean => match value {
                 Json::Bool(true) => Ok("TRUE".to_string()),
@@ -7157,6 +7210,21 @@ impl<'m> Writer<'m> {
                 distinct_keys(held, value, &keys)?;
                 Ok(format!("<<{}>>", entries.join(", ")))
             }
+        }
+    }
+
+    /// The integer `number`, which the exploration names, as TLA+ writes it: one
+    /// TLC cannot hold is recorded as one the module writes
+    /// ([`ModelTables::past_tlc`]).
+    fn explored_number(&mut self, number: i128) -> String {
+        if i32::try_from(number).is_err() {
+            self.values.past_tlc.push(number);
+        }
+        if number < 0 {
+            self.integers = true;
+            format!("({number})")
+        } else {
+            number.to_string()
         }
     }
 
@@ -7890,14 +7958,18 @@ impl<'m> Writer<'m> {
                 )));
             }
         };
-        let typed = self.typed_here(trigger, |_, ctx| match expected {
-            Some(ty) => crate::forge::expr::judged(
-                &rewrite.text,
-                ctx,
-                crate::forge::expr::Expected::Slot(ty),
-            ),
-            None => crate::forge::expr::resolve(&rewrite.text, ctx),
-        })?;
+        let typed = self
+            .typed_here(trigger, |_, ctx| match expected {
+                Some(ty) => crate::forge::expr::judged(
+                    &rewrite.text,
+                    ctx,
+                    crate::forge::expr::Expected::Slot(ty),
+                ),
+                None => crate::forge::expr::resolve(&rewrite.text, ctx),
+            })?
+            // docs/adr/0162, D5: an expression of decimals is read as the steps
+            // that compute it, its value brought to the type of its place.
+            .and_then(|tree| crate::forge::expr::settled(&tree, expected, &rewrite.text));
         // docs/adr/0214, the amendment of 2026-12-09, S15: `_event.origin`
         // reads the origin of the event being processed, where the events
         // carry one.
@@ -8304,7 +8376,7 @@ impl<'m> Writer<'m> {
                     };
                     if declaring
                         .iter()
-                        .any(|(_, other)| other.snowcat() != field.snowcat())
+                        .any(|(_, other)| !of_one_form(other, field))
                     {
                         return Err(format!(
                             "`{segment}` is a field the cases of the union `{alias}` declare \
@@ -12126,10 +12198,6 @@ mod tests {
                  floating number (docs/adr/0156, D17)",
             ),
             (
-                Construct::Decimal,
-                "a decimal, which no translation writes before docs/adr/0162's own step",
-            ),
-            (
                 Construct::View("v".to_string()),
                 "`v` holds the value of a view with no viewer, a field every expression \
                  reads, which the model would compute again after every statement that writes \
@@ -15390,7 +15458,14 @@ DocSeamLedgerBytes4Optional == {Absent} \cup {Present(v) : v \in DocSeamLedgerBy
         let mut seen = BTreeSet::new();
         let twice: Vec<&String> = timed.iter().filter(|name| !seen.insert(*name)).collect();
         assert!(twice.is_empty(), "{twice:?} in\n{}", model.timed);
-        let extended = ["DocumentTables", "Values", "Checked", "Map", "Effects"];
+        let extended = [
+            "DocumentTables",
+            "Values",
+            "Checked",
+            "Decimal",
+            "Map",
+            "Effects",
+        ];
         let taken: BTreeSet<String> = definitions_of(&code_of_module(&model.flat))
             .into_iter()
             .chain(definitions_of(&code_of_module(&model.text)))
@@ -17698,6 +17773,68 @@ DocSeamLedgerBytes4Optional == {Absent} \cup {Present(v) : v \in DocSeamLedgerBy
         );
     }
 
+    /// docs/adr/0162, D13: an exploration names a decimal by its canonical
+    /// text, which is read exactly as the coefficient at the type's scale. A
+    /// number, which a reader would hold as a binary real, a text of fewer
+    /// fraction digits and one past the type's digits are each refused. Turns
+    /// red if one is rounded, padded or read, or a coefficient is taken at
+    /// another scale.
+    #[test]
+    fn an_exploration_names_a_decimal_by_its_canonical_text() {
+        let text = std::fs::read_to_string(
+            Path::new(&fixture_path("formal_properties")).with_file_name("decimal_target.scxml"),
+        )
+        .expect("the fixture");
+        let document = fixture_text("formal_properties", &text);
+        let outside = ["share.measured".to_string()];
+        let written = |share: &str| {
+            let payloads = [ExploredValues {
+                name: "share.measured".to_string(),
+                values: vec![format!("{{\"share\": {share}}}")],
+                line: None,
+            }];
+            write(
+                &document,
+                "doc.scxml",
+                Options {
+                    events: &outside,
+                    given: Given {
+                        manifest: "exploration.scxml",
+                        payloads: &payloads,
+                        ..Given::default()
+                    },
+                    ..Options::default()
+                },
+            )
+        };
+        let model = written("\"-0.005\"").expect("a model");
+        assert_eq!(
+            model.tables.outside.get("share.measured"),
+            Some(&vec![
+                "Variant(\"Ev_share_2emeasured\", [share |-> (-5)])".to_string()
+            ])
+        );
+        for (share, said) in [
+            ("94.995", "94.995 is no decimal(6, 3), written as its text"),
+            (
+                "\"94.99\"",
+                "\"94.99\" is not the canonical text of a value of `decimal(6, 3)`",
+            ),
+            (
+                "\"1094.995\"",
+                "\"1094.995\" is not the canonical text of a value of `decimal(6, 3)`",
+            ),
+        ] {
+            match written(share) {
+                Err(FormalError::Declaration { problems, .. }) => assert!(
+                    matches!(problems.as_slice(), [problem] if problem.contains(said)),
+                    "missing {said:?} in {problems:#?}"
+                ),
+                other => panic!("expected {share} refused, got {other:?}"),
+            }
+        }
+    }
+
     /// docs/adr/0172, D6: the turn's instant is held under its own field of
     /// the datamodel, starting at 0, and chosen as each turn opens from the
     /// moments the exploration names, never below the last turn's; the
@@ -18547,6 +18684,147 @@ DocSeamLedgerBytes4Optional == {Absent} \cup {Present(v) : v \in DocSeamLedgerBy
             "block = \"onentry a\" -> Called(data, Variant(\"Call_show\", [count |-> data.n, \
              big |-> (data.n >= 3)]))",
             "Call_show({count: Int, big: Bool})",
+        ] {
+            assert!(text.contains(expected), "missing {expected:?} in\n{text}");
+        }
+    }
+
+    /// docs/adr/0162, D13: a decimal is held as its coefficient at the scale of
+    /// its type, each operation is the one of Decimal.tla in the type of its
+    /// result, its operands brought to one scale, and the result is stored into
+    /// the place by the digits the place holds. Turns red if a scale is raised
+    /// on the wrong side or by another count, a literal is written at the scale
+    /// it is spelled in, a mode computed at run time is fixed, a number is
+    /// stored unchecked, or two coefficients of two scales are compared.
+    #[test]
+    fn a_decimal_is_modelled_as_its_coefficient() {
+        let text = both(&static_fixture(
+            r#"<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+                    version="1.0" datamodel="sce-static" initial="a">
+                <sce:import kind="enum" src="sce:std/decimal/rounding.scxml" as="Rounding"/>
+                <datamodel>
+                    <data id="price" sce:type="decimal(9, 2)" expr="-1.5"/>
+                    <data id="fine" sce:type="decimal(9, 3)" expr="0.125"/>
+                    <data id="whole" sce:type="decimal(4, 0)" expr="0"/>
+                    <data id="maybe" sce:type="optional&lt;decimal(9, 2)&gt;" expr="null"/>
+                    <data id="n" sce:type="uint8" expr="3"/>
+                    <data id="got" sce:type="optional&lt;uint16&gt;" expr="null"/>
+                    <data id="how" sce:type="enum:Rounding" expr="Rounding.ties_to_even"/>
+                    <data id="met" sce:type="bool" expr="false"/>
+                    <data id="line" sce:type="string[64]" expr="''"/>
+                </datamodel>
+                <state id="a">
+                    <onentry>
+                        <assign location="price" expr="2.25"/>
+                        <assign location="fine" expr="price"/>
+                        <assign location="price" expr="n"/>
+                        <assign location="price" expr="-price"/>
+                        <assign location="fine" expr="price + fine + 0.5"/>
+                        <assign location="fine" expr="price - fine"/>
+                        <assign location="fine" expr="n * fine"/>
+                        <assign location="price" expr="quantize(fine, 2, how)"/>
+                        <assign location="fine" expr="quantize(price, 3, Rounding.toward_zero)"/>
+                        <assign location="price" expr="roundingMul(fine, fine, 2, how)"/>
+                        <assign location="price" expr="roundingDiv(price, n, 2, how)"/>
+                        <assign location="n" expr="whole"/>
+                        <assign location="maybe" expr="price"/>
+                        <assign location="price" expr="maybe ?? 0.5"/>
+                        <assign location="met" expr="price === fine"/>
+                        <assign location="met" expr="price &gt;= 95"/>
+                        <assign location="met" expr="maybe === 1.5"/>
+                        <assign location="line" expr="'at ' + price + '/' + fine + ' of ' + n"/>
+                    </onentry>
+                </state>
+            </scxml>"#,
+        ));
+        for expected in [
+            // Held as the coefficient, within the type's digits.
+            "DocData0 == [price |-> 0, ",
+            "InDecimal(9, d.price) /\\ InDecimal(9, d.fine) /\\ InDecimal(4, d.whole)",
+            "(IsPresent(d.maybe) => InDecimal(9, VariantGetUnsafe(\"Present\", d.maybe)))",
+            // A literal at its place's scale.
+            "EXCEPT !.price = (-150)]",
+            "EXCEPT !.fine = 125]",
+            "EXCEPT !.price = 225]",
+            // A decimal and an integer into a place of a finer scale.
+            "DecimalStore(9, 1, DocThen9.price)",
+            "DecimalStore(9, 2, DocThen11.n)",
+            "DecimalNegate(DocThen13.price)",
+            // Each operation in its own type, aligned, and then stored.
+            "DecimalSum(11, 1, 0, DocThen15.price, DocThen15.fine)",
+            "DecimalSum(12, 0, 2, ValueOf(DocAnswer16), 5)",
+            "DecimalDifference(11, 1, 0, DocThen19.price, DocThen19.fine)",
+            "DecimalProduct(12, ValueOf(DocAnswer23), DocThen22.fine)",
+            "THEN DecimalStore(9, 0, ValueOf(DocAnswer24))",
+            // A rounding, by the mode written and by one computed.
+            "DecimalQuantize(9, 0, 1, DocThen26.fine, DocThen26.how)",
+            "DecimalQuantize(10, 1, 0, DocThen28.price, \"toward_zero\")",
+            "DecimalRoundingProduct(14, 0, 4, DocThen31.fine, DocThen31.fine, DocThen31.how)",
+            "DecimalRoundingQuotient(9, 0, 0, DocThen34.price, ValueOf(DocAnswer35), DocThen34.how)",
+            // A decimal of no fraction digits is the integer it is.
+            "Store(\"uint8\", DocThen37.whole)",
+            "EXCEPT !.maybe = Present(DocThen39.price)]",
+            "THEN VariantGetUnsafe(\"Present\", DocThen40.maybe) ELSE 50)",
+            // Two scales are compared as the numbers they write.
+            "(DecimalOrder(1, 0, DocThen41.price, DocThen41.fine) = 0)",
+            "(DecimalOrder(0, 2, DocThen42.price, 95) >= 0)",
+            "(IsPresent(DocThen43.maybe) /\\ (DecimalOrder(0, 1, \
+             VariantGetUnsafe(\"Present\", DocThen43.maybe), 15) = 0))",
+            // The canonical text of each, at its own scale.
+            "CoefficientText(2, DocThen44.price) \\o <<47>> \\o CoefficientText(3, DocThen44.fine)",
+        ] {
+            assert!(text.contains(expected), "missing {expected:?} in\n{text}");
+        }
+    }
+
+    /// docs/adr/0162, D13, over the till the Rust lane runs, without the binary
+    /// real it counts beside: a decimal is handed to an algorithm and taken back
+    /// as the coefficient it is, one that may be absent included, and the body
+    /// computes in the type its own judge gives. A decimal of more digits than
+    /// TLC's integers hold has its model too, held within its type: a step that
+    /// reaches past them is cut (`integer-range`), and a literal there is
+    /// recorded for the run that reads it. Turns red if a decimal is refused for
+    /// its digits, or an algorithm's decimal is read at another scale.
+    #[test]
+    fn a_decimal_machine_and_the_algorithms_it_calls_have_their_model() {
+        let path = Path::new(&fixture_path("decimal_machine")).with_file_name("decimal_till.scxml");
+        let till = std::fs::read_to_string(&path).expect("the till");
+        let without = |text: &str, line: &str| {
+            assert_eq!(text.matches(line).count(), 1, "{line}");
+            text.replace(line, "")
+        };
+        let text = [
+            r#"<data id="near" sce:type="float64" expr="0"/>"#,
+            r#"<assign location="near" expr="near + 0.1"/>"#,
+            r#"<assign location="nearMet" expr="near >= 95.0"/>"#,
+        ]
+        .into_iter()
+        .fold(till, |text, line| without(&text, line))
+        .replacen(
+            r#"id="cents" sce:type="decimal(10, 0)" expr="0""#,
+            r#"id="cents" sce:type="decimal(10, 0)" expr="3000000000""#,
+            1,
+        );
+        let written = write(
+            &fixture_text("decimal_machine", &text),
+            &path.to_string_lossy(),
+            Options::default(),
+        )
+        .expect("a model");
+        assert_eq!(written.tables.past_tlc, [3_000_000_000]);
+        let text = format!("{}{}", written.text, written.flat);
+        for expected in [
+            "InDecimal(10, d.cents)",
+            "(IsPresent(d.left) => InDecimal(9, VariantGetUnsafe(\"Present\", d.left)))",
+            // An integer of the event, and a hundredth of it.
+            "DecimalStore(10, 0, ",
+            "DecimalProduct(12, DocThen",
+            "DocAlgorithm_decimal_till_due(DocThen",
+            "DocAlgorithm_decimal_till_left(data.amount, data.share)",
+            // 1.025 at its own three digits, and a mode the caller gives.
+            " DecimalRoundingProduct(10, 0, 3, (IF IsPresent(DocStart",
+            ".vars.amount), 1025, DocStart",
+            " == DecimalDifference(10, 0, 0, DocState",
         ] {
             assert!(text.contains(expected), "missing {expected:?} in\n{text}");
         }
@@ -22517,6 +22795,42 @@ DocSeamLedgerBytes4Optional == {Absent} \cup {Present(v) : v \in DocSeamLedgerBy
             fitted_value(&elsewhere, &sent, Some(&here), &here.snowcat()),
             None
         );
+    }
+
+    /// docs/adr/0162, D13: two kinds are written alike only where each decimal
+    /// inside one has the scale of the decimal inside the other, however deep:
+    /// the two are an integer to Snowcat, and the coefficient of one at the
+    /// scale of the other is another number. The digits do not tell them apart,
+    /// as the width of an integer does not. Turns red if the scale is read of
+    /// the outermost kind alone, or the digits are read too.
+    #[test]
+    fn a_decimal_inside_a_value_is_of_one_form_at_one_scale() {
+        let decimal = |precision, scale| {
+            Held::Decimal(
+                crate::forge::value_type::DecimalType::new(precision, scale).expect("a decimal"),
+            )
+        };
+        let inside = |held: Held| Held::List {
+            elem: Box::new(Held::Record {
+                alias: "Line".to_string(),
+                identity: "/here/line.scxml".to_string(),
+                fields: vec![("price".to_string(), Held::Optional(Box::new(held)))],
+            }),
+            bound: 2,
+        };
+        assert!(of_one_form(&decimal(9, 2), &decimal(5, 2)));
+        assert!(of_one_form(&inside(decimal(9, 2)), &inside(decimal(5, 2))));
+        assert!(!of_one_form(&decimal(9, 2), &decimal(9, 3)));
+        assert!(!of_one_form(&inside(decimal(9, 2)), &inside(decimal(9, 3))));
+        let integer = Held::Integer(Width {
+            signed: true,
+            bits: 32,
+        });
+        assert_eq!(
+            inside(integer.clone()).snowcat(),
+            inside(decimal(9, 0)).snowcat()
+        );
+        assert!(!of_one_form(&inside(integer), &inside(decimal(9, 0))));
     }
 
     /// An enum and a union are one kind by the document that declares each,

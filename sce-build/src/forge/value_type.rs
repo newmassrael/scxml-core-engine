@@ -505,20 +505,30 @@ impl DecimalType {
     /// text of one (docs/adr/0162, D6 and D9), by the reader a delivered value is
     /// read with; the rule it breaks where it is none.
     pub fn hold_text(self, text: &str) -> Result<(), String> {
-        sce_decimal::coefficient_of(text, self.precision, self.scale)
-            .map(|_| ())
-            .map_err(|_| {
-                let (least, largest) = crate::forge::expr::decimal::extremes(self);
-                let fraction = match self.scale {
-                    0 => "no point".to_string(),
-                    1 => "1 digit after the point".to_string(),
-                    s => format!("{s} digits after the point"),
-                };
-                format!(
-                    "the canonical text of a value of `{self}`, from `{least}` to `{largest}`: \
-                     no leading zero, {fraction} and no sign on a zero (docs/adr/0162, D9)"
-                )
-            })
+        self.coefficient_of(text).map(|_| ())
+    }
+
+    /// The coefficient of the value of the type whose canonical text is `text`,
+    /// or the rule the text breaks ([`Self::hold_text`]).
+    pub fn coefficient_of(self, text: &str) -> Result<i128, String> {
+        sce_decimal::coefficient_of(text, self.precision, self.scale).map_err(|_| {
+            let (least, largest) = crate::forge::expr::decimal::extremes(self);
+            let fraction = match self.scale {
+                0 => "no point".to_string(),
+                1 => "1 digit after the point".to_string(),
+                s => format!("{s} digits after the point"),
+            };
+            format!(
+                "the canonical text of a value of `{self}`, from `{least}` to `{largest}`: \
+                 no leading zero, {fraction} and no sign on a zero (docs/adr/0162, D9)"
+            )
+        })
+    }
+
+    /// The canonical text of the value of the type whose coefficient is
+    /// `coefficient` (docs/adr/0162, D9).
+    pub fn text(self, coefficient: i128) -> String {
+        crate::forge::expr::decimal::number_text(coefficient, u32::from(self.scale))
     }
 
     /// The canonical text of zero at this scale (docs/adr/0162, D9): `0`, or `0.`

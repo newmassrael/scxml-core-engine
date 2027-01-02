@@ -19,7 +19,7 @@ use crate::forge::quantity::NumericBaseType;
 use crate::forge::type_ctx::{StaticEnum, StaticEnumSpelling, StaticScope};
 use crate::forge::types::{InferredType, OptionalElem};
 use crate::forge::value_type::{
-    Bound, BoundSlot, JsonObjectType, MapOrder, TypeOf, TypeScope, ValueType,
+    Bound, BoundSlot, DecimalType, JsonObjectType, MapOrder, TypeOf, TypeScope, ValueType,
 };
 use crate::model::SCXMLModel;
 
@@ -169,6 +169,10 @@ impl Width {
 pub enum Held {
     /// An integer of the width, as the mathematical integer it is.
     Integer(Width),
+    /// A decimal (docs/adr/0162, D13), as its coefficient at the scale of its
+    /// type: the integer `value 10^scale`, of at most the type's precision in
+    /// digits (Decimal.tla's `InDecimal`).
+    Decimal(DecimalType),
     Boolean,
     /// A value of the enum the import `alias` names, as its variant's name:
     /// each variant by its name and the integer it is carried as, in the
@@ -265,6 +269,10 @@ pub enum Held {
 #[derive(PartialEq, Eq, PartialOrd, Ord, Hash)]
 enum HeldKey<'a> {
     Integer(Width),
+    Decimal {
+        precision: u8,
+        scale: u8,
+    },
     Boolean,
     Enum {
         identity: &'a str,
@@ -312,6 +320,10 @@ impl Held {
     fn key(&self) -> HeldKey<'_> {
         match self {
             Held::Integer(width) => HeldKey::Integer(*width),
+            Held::Decimal(ty) => HeldKey::Decimal {
+                precision: ty.precision(),
+                scale: ty.scale(),
+            },
             Held::Boolean => HeldKey::Boolean,
             Held::Enum {
                 identity, variants, ..
@@ -444,6 +456,7 @@ impl Held {
             Held::Map { .. } => Some("a map"),
             Held::Set { .. } => Some("a set"),
             Held::Integer(_)
+            | Held::Decimal(_)
             | Held::Boolean
             | Held::Enum { .. }
             | Held::Text { .. }
@@ -462,6 +475,7 @@ impl Held {
     pub fn word(&self) -> String {
         match self {
             Held::Integer(width) => width.name().to_string(),
+            Held::Decimal(ty) => ty.to_string(),
             Held::Boolean => "bool".to_string(),
             Held::Enum { alias, .. } => format!("value of the enum `{alias}`"),
             Held::Record { alias, .. } => format!("record `{alias}`"),
@@ -489,6 +503,7 @@ impl Held {
     pub fn inferred(&self) -> Option<InferredType> {
         match self {
             Held::Integer(width) => Some(width.inferred()),
+            Held::Decimal(ty) => Some(InferredType::Decimal(*ty)),
             Held::Boolean => Some(InferredType::Bool),
             Held::Text { .. } => Some(InferredType::Str),
             Held::Bytes { .. } => Some(InferredType::Bytes),
@@ -499,6 +514,9 @@ impl Held {
                         signed: width.signed,
                         bits: width.bits,
                     },
+                ))),
+                Held::Decimal(ty) => Some(InferredType::Optional(OptionalElem::Number(
+                    NumericBaseType::Decimal(ty),
                 ))),
                 Held::Boolean => Some(InferredType::Optional(OptionalElem::Bool)),
                 Held::Text { .. } => Some(InferredType::Optional(OptionalElem::Str)),
@@ -568,8 +586,6 @@ impl Held {
 pub enum Unheld {
     /// A `float32` or a `float64` (`Construct::Real`).
     Real,
-    /// A decimal (`Construct::Decimal`).
-    Decimal,
     /// A value of a recursive type (`Construct::Inductive`).
     Inductive,
     /// A kind whose form no translation writes: what the reason says.
@@ -628,7 +644,8 @@ fn declared(identity: Option<&str>, alias: &str) -> String {
 pub fn held<B: BoundSlot>(ty: &TypeOf<B>, scope: &TypeScope) -> Result<Held, Unheld> {
     match ty {
         TypeOf::Scalar(scalar) => held_scalar(scalar, scope),
-        TypeOf::Decimal(_) => Err(Unheld::Decimal),
+        // docs/adr/0162, D13: its coefficient.
+        TypeOf::Decimal(ty) => Ok(Held::Decimal(*ty)),
         TypeOf::Inductive { .. } => Err(Unheld::Inductive),
         // docs/adr/0163, "Amendment (2026-12-27)", V5.
         TypeOf::JsonObject(ty) => held_json_object(ty),

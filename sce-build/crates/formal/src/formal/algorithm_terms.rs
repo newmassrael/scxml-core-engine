@@ -208,7 +208,7 @@ impl Translator<'_> {
         let resolved =
             Imports::resolve(&m.name, imports, dir, &m.name).map_err(|e| e.error.to_string())?;
         static_js_algorithm::judge(m, &resolved).map_err(|e| e.to_string())?;
-        let constants = self.constants(m)?;
+        let constants = self.constants(m, resolved.contexts())?;
         // The algorithms it calls, each written before it.
         let mut callees = Callees::new();
         for import in imports
@@ -416,10 +416,16 @@ impl Translator<'_> {
     /// read by index as a list is (`ElementAt`, `out-of-range` outside it).
     /// Each is written as a definition of its own and read in the body as that
     /// definition ([`Local`]); none is a value of the body's state, since no
-    /// statement writes one. A constant of a binary floating number has no
+    /// statement writes one. A decimal is its coefficient at its type's scale
+    /// (docs/adr/0162, D13), computed with the rounding modes `imports` names.
+    /// A constant of a binary floating number has no
     /// form here, as a value of its type has none, and a fold that fails
     /// refuses the algorithm by the words it refuses the build by.
-    fn constants(&mut self, m: &AlgorithmModel) -> Result<Constants, String> {
+    fn constants(
+        &mut self,
+        m: &AlgorithmModel,
+        imports: &[ImportContext],
+    ) -> Result<Constants, String> {
         let mut budget = const_fold::Budget::default();
         let mut constants = Constants::default();
         for constant in &m.consts {
@@ -432,7 +438,10 @@ impl Translator<'_> {
                 (AlgorithmConstType::Array { elem, len }, Some(fold), None) => {
                     let elem = constant_kind(name, elem)?;
                     let values = const_fold::evaluate_fold(fold, &mut budget, site)
-                        .map_err(|e| e.to_string())?;
+                        .map_err(|e| e.to_string())?
+                        .into_iter()
+                        .map(|value| folded_term(value).ok_or_else(|| real_constant(name)))
+                        .collect::<Result<Vec<_>, String>>()?;
                     if u32::try_from(values.len()).ok() != Some(*len) {
                         return Err(format!(
                             "the constant `{name}`, whose fold gives {} elements where it \
@@ -450,12 +459,19 @@ impl Translator<'_> {
                     let held = constant_kind(name, ty)?;
                     let value = const_fold::evaluate_scalar_init(init, ty, site)
                         .map_err(|e| e.to_string())?;
-                    (held, vec![value])
+                    let folded = folded_term(value).ok_or_else(|| real_constant(name))?;
+                    (held, vec![folded])
                 }
-                (AlgorithmConstType::Decimal { decimal }, _, _) => {
-                    return Err(format!(
-                        "the constant `{name}` of {decimal}, which the model holds no form of"
-                    ))
+                (AlgorithmConstType::Decimal { decimal }, None, Some(init)) => {
+                    let coefficient = const_fold::evaluate_decimal_init(
+                        init,
+                        constant.init_spelling.as_ref(),
+                        *decimal,
+                        imports,
+                        site,
+                    )
+                    .map_err(|e| e.to_string())?;
+                    (Held::Decimal(*decimal), vec![integer_term(coefficient)])
                 }
                 _ => {
                     return Err(format!(
@@ -464,8 +480,7 @@ impl Translator<'_> {
                 }
             };
             let mut terms = Vec::with_capacity(values.len());
-            for value in values {
-                let (term, integer) = folded_term(value).ok_or_else(|| real_constant(name))?;
+            for (term, integer) in values {
                 if let Some(n) = integer.filter(|n| i32::try_from(*n).is_err()) {
                     constants.past_tlc.push(n);
                 }
@@ -526,7 +541,7 @@ fn real_constant(name: &str) -> String {
 
 /// A value the build folded a constant to, as TLA+ writes it, with the
 /// integer it is where it is one; none for a binary floating number.
-fn folded_term(value: ConstValue) -> Option<(String, Option<i128>)> {
+fn folded_term(value: ConstValue) -> Option<FoldedTerm> {
     let integer = match value {
         ConstValue::U8(v) => i128::from(v),
         ConstValue::U16(v) => i128::from(v),
@@ -539,7 +554,16 @@ fn folded_term(value: ConstValue) -> Option<(String, Option<i128>)> {
         ConstValue::Bool(v) => return Some((if v { "TRUE" } else { "FALSE" }.to_string(), None)),
         ConstValue::F32(_) | ConstValue::F64(_) => return None,
     };
-    Some((integer.to_string(), Some(integer)))
+    Some(integer_term(integer))
+}
+
+/// What a constant is folded to as TLA+ writes it, with the integer it is where
+/// it is one.
+type FoldedTerm = (String, Option<i128>);
+
+/// The integer `n` as TLA+ writes it, with itself.
+fn integer_term(n: i128) -> FoldedTerm {
+    (n.to_string(), Some(n))
 }
 
 /// Why a construct of a body has no translation.
@@ -1595,6 +1619,9 @@ impl<'b> Body<'b, '_> {
             None if expr::reads_an_element_whole(text) => expr::resolve_element_copy(text, ctx),
             None => expr::resolve(text, ctx),
         }
+        // docs/adr/0162, D5: an expression of decimals is read as the steps
+        // that compute it, its value brought to the type of its place.
+        .and_then(|tree| expr::settled(&tree, expected, text.trim()))
         .map_err(|refusal| format!("`{}`: {refusal}", text.trim()))
     }
 
@@ -1916,6 +1943,60 @@ mod tests {
             assert!(
                 body.contains(read.as_str()),
                 "{read} is not read in\n{body}"
+            );
+        }
+    }
+
+    /// docs/adr/0162, D13: a decimal constant is the coefficient the build folds
+    /// it to, at its type's scale, by the rounding its document names. Turns red
+    /// if it is written at the scale it is spelled in, or folded as a real.
+    #[test]
+    fn a_decimal_constant_is_the_coefficient_the_build_folds() {
+        let written = translated_beside(
+            r#"<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+                    version="1.0" datamodel="sce-static" initial="open">
+                <sce:import kind="algorithm" src="probe_due.scxml" as="Due"/>
+                <datamodel>
+                    <data id="price" sce:type="decimal(5, 2)" expr="1"/>
+                </datamodel>
+                <state id="open">
+                    <transition event="go" type="internal">
+                        <assign location="price" expr="Due(price)"/>
+                    </transition>
+                </state>
+            </scxml>"#,
+            &[(
+                "probe_due.scxml",
+                r#"<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+                    sce:kind="algorithm" name="probe_due" version="1.0">
+                <sce:import kind="enum" src="sce:std/decimal/rounding.scxml" as="Rounding"/>
+                <sce:signature>
+                    <sce:param name="price" type="decimal(5, 2)"/>
+                    <sce:return type="decimal(5, 2)" may-fail="true"/>
+                </sce:signature>
+                <sce:const name="RATE" type="decimal(4, 3)" init="1.5"/>
+                <sce:const name="THIRD" type="decimal(7, 5)"
+                           init="roundingDiv(2, 3, 5, Rounding.ties_to_even)"/>
+                <sce:body>
+                    <sce:if cond="price &lt; THIRD">
+                        <sce:return expr="price"/>
+                    </sce:if>
+                    <sce:return expr="quantize(price * RATE, 2, Rounding.ties_to_even)"/>
+                </sce:body>
+            </scxml>"#,
+            )],
+        );
+        operator(&written, "Due");
+        for expected in [
+            " == 1500\n",
+            " == 66667\n",
+            "DecimalProduct(",
+            "DecimalOrder(3, 0, ",
+        ] {
+            assert!(
+                written.text.contains(expected),
+                "missing {expected:?} in\n{}",
+                written.text
             );
         }
     }

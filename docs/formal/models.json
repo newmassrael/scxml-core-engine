@@ -3081,6 +3081,48 @@
       ]
     },
     {
+      "module": "DecimalLaws",
+      "decision": "docs/adr/0162",
+      "no_progress": "it states the laws of a decimal's arithmetic, which take no step: every state is one choice of operands, scales and a rounding's mode",
+      "runs": [
+        {
+          "config": "DecimalLaws.cfg",
+          "expect": "holds",
+          "states": 71415
+        },
+        {
+          "config": "DecimalLaws_ties_toward_zero.cfg",
+          "expect": "violates",
+          "invariant": "RoundingContract",
+          "against": "a tie to even, which goes toward zero as every fraction does"
+        },
+        {
+          "config": "DecimalLaws_any_integer.cfg",
+          "expect": "violates",
+          "invariant": "ExactContract",
+          "against": "the digits of a type, every integer a coefficient of it"
+        },
+        {
+          "config": "DecimalLaws_order_of_coefficients.cfg",
+          "expect": "violates",
+          "invariant": "OrderContract",
+          "against": "the scales of two decimals, which are ordered by their coefficients"
+        },
+        {
+          "config": "DecimalLaws_text_of_coefficient.cfg",
+          "expect": "violates",
+          "invariant": "TextContract",
+          "against": "the canonical text of a decimal, which is the text of its coefficient"
+        },
+        {
+          "config": "DecimalLaws_overflow_past_tlc.cfg",
+          "expect": "violates",
+          "invariant": "CutContract",
+          "against": "the cut at TLC's integers, which is answered as an overflow"
+        }
+      ]
+    },
+    {
       "module": "MapLaws",
       "decision": "docs/adr/0156",
       "parts": {

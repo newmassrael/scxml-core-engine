@@ -972,12 +972,12 @@ fn text_of(value: &Value) -> Option<String> {
 /// `value`, a value of the kind `held` as TLC prints it, in the saved form
 /// (`schemas/sce-saved-state.v4.schema.json`, docs/adr/0156, D17): an integer
 /// of up to 32 bits as a number and one of 64 as the text of its digits, a
+/// decimal from its coefficient as its canonical text (docs/adr/0162, D9), a
 /// boolean as itself, an enum's value as its variant's name, a text from its
 /// code points, a byte string as the Latin-1 text of its bytes, each byte the
 /// character of that code point, as every lane's saved state writes it and
 /// the wire carries it (docs/adr/0005, decision 2), a record as the object of
-/// its fields, a union's value as one
-/// object of its tag beside its case's fields, an optional value as `null`
+/// its fields, a union's value as one object of its tag beside its case's fields, an optional value as `null`
 /// or the value it holds, a JSON object of no schema as itself, a list as the
 /// array of its elements, a set as the
 /// array of its keys and a map as the array of its entries, each `[key,
@@ -990,6 +990,10 @@ fn saved(held: &Held, value: &Value) -> Option<Json> {
         } else {
             Json::from(*number)
         }),
+        // docs/adr/0162, D9: the canonical text of the number the coefficient is.
+        (Held::Decimal(ty), Value::Int(coefficient)) => {
+            Some(Json::String(ty.text(i128::from(*coefficient))))
+        }
         (Held::Boolean, Value::Bool(truth)) => Some(Json::Bool(*truth)),
         (Held::Enum { variants, .. }, Value::Str(name)) => variants
             .iter()
@@ -2316,6 +2320,18 @@ mod tests {
             saved(&int(false, 32), &printed("7")),
             Some(serde_json::json!(7))
         );
+        // docs/adr/0162, D9: a decimal is the canonical text of the number.
+        let price =
+            Held::Decimal(crate::forge::value_type::DecimalType::new(9, 2).expect("a decimal"));
+        assert_eq!(
+            saved(&price, &printed("-5")),
+            Some(serde_json::json!("-0.05"))
+        );
+        assert_eq!(
+            saved(&price, &printed("0")),
+            Some(serde_json::json!("0.00"))
+        );
+        assert_eq!(saved(&price, &printed("TRUE")), None);
         assert_eq!(
             saved(&Held::Boolean, &printed("TRUE")),
             Some(serde_json::json!(true))

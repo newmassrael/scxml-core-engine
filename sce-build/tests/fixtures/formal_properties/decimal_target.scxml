@@ -1,0 +1,38 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/adr/0162, D13: a desk that judges a measured share against its
+     target. The share has three fraction digits and is kept with two, rounded
+     once, a tie to even, and is on its target where what is kept is. So the
+     least share that is on it is half a hundredth below: 94.995, a tie whose
+     even neighbour is 95.00. The desk keeps the sum and the mean of what it
+     kept, and a line that reads it. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" datamodel="sce-static" name="decimal_target" initial="desk">
+  <sce:import kind="event-schema" src="decimal_target_measured.scxml" as="Measured"/>
+  <sce:import kind="enum" src="sce:std/decimal/rounding.scxml" as="Rounding"/>
+  <datamodel>
+    <data id="target" sce:type="decimal(5, 2)" expr="95"/>
+    <data id="least" sce:type="decimal(6, 3)" expr="94.995" sce:direction="out"/>
+    <data id="share" sce:type="decimal(6, 3)" expr="0" sce:direction="out"/>
+    <data id="kept" sce:type="decimal(5, 2)" expr="0" sce:direction="out"/>
+    <data id="met" sce:type="bool" expr="false" sce:direction="out"/>
+    <data id="sum" sce:type="decimal(7, 2)" expr="0" sce:direction="out"/>
+    <data id="count" sce:type="uint8" expr="0"/>
+    <data id="mean" sce:type="decimal(5, 2)" expr="0" sce:direction="out"/>
+    <data id="line" sce:type="string[16]" expr="''"/>
+  </datamodel>
+  <state id="desk" initial="open">
+    <transition event="share.measured" target="judged">
+      <assign location="share" expr="_event.data.share"/>
+      <assign location="kept" expr="quantize(share, 2, Rounding.ties_to_even)"/>
+      <assign location="met" expr="kept >= target"/>
+      <assign location="sum" expr="sum + kept"/>
+      <assign location="count" expr="count + 1"/>
+      <assign location="mean" expr="roundingDiv(sum, count, 2, Rounding.ties_to_even)"/>
+      <assign location="line" expr="'kept ' + kept"/>
+    </transition>
+    <transition event="error.execution" target="wrong"/>
+    <state id="open"/>
+    <state id="judged"/>
+  </state>
+  <state id="wrong"/>
+</scxml>

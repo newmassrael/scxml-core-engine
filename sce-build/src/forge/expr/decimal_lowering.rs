@@ -61,7 +61,7 @@ pub enum Step {
 
 impl Step {
     /// The name a refusal gives the step: the runtime function it is.
-    pub(crate) fn name(self) -> &'static str {
+    pub fn name(self) -> &'static str {
         self.function(false)
     }
 
@@ -537,7 +537,7 @@ pub(super) fn discharge(node: &mut TypedExpr, proven: Option<&ProvenOperations>)
 /// `place` where it is stored ([`settle`]): for a reader of a typed tree that
 /// is no emitter, which then decides no type and no scale. A mode stays the
 /// expression the author wrote.
-pub(crate) fn settled(
+pub fn settled(
     tree: &TypedExpr,
     place: Option<InferredType>,
     source: &str,

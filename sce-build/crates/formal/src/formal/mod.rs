@@ -159,6 +159,7 @@ pub mod behaviour;
 pub mod cbmc;
 pub mod costs;
 pub mod coverage;
+mod decimal_terms;
 pub mod derived;
 pub mod discharge;
 #[cfg(feature = "cli")]

@@ -1244,9 +1244,9 @@ fn ascii(text: &str) -> String {
 /// integer of its width's range, a boolean and an enum as the position of its
 /// variant; a `uint64`, whose range passes a signed 64-bit integer, is
 /// refused by the name of its kind until an amendment of ADR 0119 writes it,
-/// and so are a record, a union, an optional value, a text, a byte string, a
-/// list, a map, a set and a JSON object of no schema, which no variable of it
-/// holds.
+/// and so are a decimal, a record, a union, an optional value, a text, a byte
+/// string, a list, a map, a set and a JSON object of no schema, which no
+/// variable of it holds.
 /// A document whose data it would hold is refused for its computations, each
 /// checked at its width (`docs/formal/Checked.tla`), which the encoding
 /// writes at a step of its own.
@@ -1259,6 +1259,7 @@ fn typed_refusals(typed: &[(String, Held)]) -> Vec<String> {
                  which no variable of the second encoding holds until an amendment of ADR 0119 \
                  (docs/adr/0156, D17)"
             )),
+            Held::Decimal(_) => Some(unheld_composite(data, "a decimal")),
             Held::Record { .. } => Some(unheld_composite(data, "a record")),
             Held::Union { .. } => Some(unheld_composite(data, "a union")),
             Held::Optional(_) => Some(unheld_composite(data, "an optional value")),

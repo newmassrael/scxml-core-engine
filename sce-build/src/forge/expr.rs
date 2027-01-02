@@ -96,6 +96,8 @@ use go_tree::{GoBinOp, GoExpr, GoUnOp};
 use kotlin_tree::{KotlinBinOp, KotlinExpr, KotlinLambda, KotlinUnOp};
 use rust_tree::{RustBinOp, RustExpr, RustStmt, RustUnOp};
 
+pub use decimal::DecimalOp;
+pub use decimal_lowering::{settled, Step as DecimalStep};
 pub use json_object::MEMBER_READ;
 
 // ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
