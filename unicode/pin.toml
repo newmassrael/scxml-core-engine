@@ -50,17 +50,22 @@ normalization_test = "NormalizationTest.txt"
 published_sha256 = "5019ffd530751a741900c849c0e010332f142a3612234639bd200b82138a87db"
 sha256 = "437f84e715febc5bd8285020560768318045eb51d3e06cfa8c2a54fed2dddcc3"
 
-# CLDR's plural rules with their samples, which the compiled data leaves out (docs/adr/0158, order
-# of work 5), under `cldr/`: `common/supplemental/plurals.xml` and `ordinals.xml` of
-# https://github.com/unicode-org/cldr at the tag of the CLDR version above, and its licence, each
-# byte for byte. `the_plural_rules_are_the_files_the_pin_hashes` holds the directory to this list.
-[cldr_plurals]
+# What of https://github.com/unicode-org/cldr the tests read, at the tag of the CLDR version above,
+# under `cldr/`, each byte for byte, and its licence: the plural rules with their samples, which the
+# compiled data leaves out (docs/adr/0158, order of work 5), `common/supplemental/plurals.xml` and
+# `ordinals.xml`; and the texts of the conformance test in the order of the root collation, with the
+# characters that are ignorable weighed and shifted (order of work 7), the short forms of
+# `common/uca`, which leave out the comments alone.
+# `the_cldr_files_are_the_files_the_pin_hashes` holds the directory to this list.
+[cldr]
 tag = "release-48-2"
 
-[cldr_plurals.sha256]
+[cldr.sha256]
 "LICENSE" = "b49d0e9f8ead51ca8b7df6fec89cc3ae6809198b4b9d43c74216da0118f23f5b"
 "ordinals.xml" = "129bf4aa6f41d47931bf908ebaa261ec0b73b768f1fe3be90c06ab11fb49880a"
 "plurals.xml" = "d701d8b461afd2ba5eb21f9c1d645c8a661de225596afcf0f492ee36c69d727d"
+"uca/CollationTest_CLDR_NON_IGNORABLE_SHORT.txt" = "7063c05ad292803f8d4269abc64e2ce50ab96d0038f799670ed325f9a5e20bb8"
+"uca/CollationTest_CLDR_SHIFTED_SHORT.txt" = "51a2f9d9d0ed4a54bb123c72df7211e9f3b83ca15249ad350cd8780f8ccbf7c5"
 
 # The published test suite of MessageFormat 2 (docs/adr/0158, order of work 3), under
 # `message_format/`: the files of `test/tests` of https://github.com/unicode-org/message-format-wg

@@ -13,8 +13,9 @@
 //!
 //! So is the published test suite of MessageFormat 2 (docs/adr/0158, order of work 3): the files
 //! under `unicode/message_format` are the ones the pin hashes, of the specification of the CLDR
-//! version it names. And so are CLDR's plural rules under `unicode/cldr`, whose samples the plural
-//! categories of a message are held to (order of work 5).
+//! version it names. And so are the files of CLDR under `unicode/cldr`: the plural rules, whose
+//! samples the plural categories of a message are held to (order of work 5), and the texts in the
+//! order of the root collation, which a host's collator is held to (order of work 7).
 
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -235,15 +236,15 @@ fn the_message_format_suite_is_the_files_the_pin_hashes() {
 }
 
 #[test]
-fn the_plural_rules_are_the_files_the_pin_hashes() {
+fn the_cldr_files_are_the_files_the_pin_hashes() {
     let pin = table(PIN, "unicode/pin.toml");
-    let rules = &pin["cldr_plurals"];
-    holds_the_files_of(rules, "cldr");
+    let files = &pin["cldr"];
+    holds_the_files_of(files, "cldr");
     let released = cldr_release(&pin);
     assert_eq!(
-        rules["tag"].as_str(),
+        files["tag"].as_str(),
         Some(format!("release-{}", released.replace('.', "-")).as_str()),
-        "the rules are those of CLDR {released}"
+        "the files are those of CLDR {released}"
     );
 }
 
