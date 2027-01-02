@@ -1,9 +1,9 @@
 {
   "clang_version": "Ubuntu clang version 19.1.1 (1ubuntu1~24.04.2)",
-  "embed_version": "617d25b",
+  "embed_version": "d2aa1ef",
   "non_self_contained_headers": [],
   "schema": "sce-embed-manifest.v1",
-  "symbol_count": 1001,
+  "symbol_count": 1009,
   "symbols": [
     {
       "header": "GuardUtils.h",
@@ -557,8 +557,32 @@
     {
       "header": "common/JsonText.h",
       "kind": "function",
+      "name": "SCE::JsonText::detail::byteValue",
+      "signature": "std::uint32_t SCE::JsonText::detail::byteValue(char)"
+    },
+    {
+      "header": "common/JsonText.h",
+      "kind": "function",
+      "name": "SCE::JsonText::detail::exponentValue",
+      "signature": "std::int32_t SCE::JsonText::detail::exponentValue(std::string_view)"
+    },
+    {
+      "header": "common/JsonText.h",
+      "kind": "function",
+      "name": "SCE::JsonText::detail::isDigit",
+      "signature": "bool SCE::JsonText::detail::isDigit(char)"
+    },
+    {
+      "header": "common/JsonText.h",
+      "kind": "function",
       "name": "SCE::JsonText::detail::numberTextWith<T>",
       "signature": "std::string SCE::JsonText::detail::numberTextWith<T>(double, Scientific)"
+    },
+    {
+      "header": "common/JsonText.h",
+      "kind": "function",
+      "name": "SCE::JsonText::detail::sameValue",
+      "signature": "bool SCE::JsonText::detail::sameValue(double, double)"
     },
     {
       "header": "common/JsonText.h",
@@ -1061,6 +1085,24 @@
     {
       "header": "common/SessionId.h",
       "kind": "function",
+      "name": "SCE::SessionId::detail::appendHexByte",
+      "signature": "void SCE::SessionId::detail::appendHexByte(std::string &, std::uint8_t)"
+    },
+    {
+      "header": "common/SessionId.h",
+      "kind": "function",
+      "name": "SCE::SessionId::detail::byteValue",
+      "signature": "std::uint32_t SCE::SessionId::detail::byteValue(char)"
+    },
+    {
+      "header": "common/SessionId.h",
+      "kind": "function",
+      "name": "SCE::SessionId::detail::codePointDigits",
+      "signature": "std::string SCE::SessionId::detail::codePointDigits(std::uint32_t)"
+    },
+    {
+      "header": "common/SessionId.h",
+      "kind": "function",
       "name": "SCE::SessionId::detail::drawnBytes",
       "signature": "std::array<std::uint8_t, 16> SCE::SessionId::detail::drawnBytes()"
     },
@@ -1075,6 +1117,12 @@
       "kind": "function",
       "name": "SCE::SessionId::detail::isNameStartChar",
       "signature": "bool SCE::SessionId::detail::isNameStartChar(std::uint32_t)"
+    },
+    {
+      "header": "common/SessionId.h",
+      "kind": "function",
+      "name": "SCE::SessionId::detail::lowerHexValue",
+      "signature": "std::optional<std::uint32_t> SCE::SessionId::detail::lowerHexValue(char)"
     },
     {
       "header": "common/SessionId.h",
@@ -6456,13 +6504,13 @@
       "header": "sce/forge/queue.h",
       "kind": "function",
       "name": "SCE::Forge::Queue::detail::give_back<T>",
-      "signature": "void SCE::Forge::Queue::detail::give_back<T>(T &, T &&) noexcept"
+      "signature": "void SCE::Forge::Queue::detail::give_back<T>(T &, std::remove_reference_t<T> &&) noexcept"
     },
     {
       "header": "sce/forge/queue.h",
       "kind": "function",
       "name": "SCE::Forge::Queue::detail::log2_exact",
-      "signature": "unsigned int SCE::Forge::Queue::detail::log2_exact(std::size_t) noexcept"
+      "signature": "std::uint32_t SCE::Forge::Queue::detail::log2_exact(std::size_t) noexcept"
     },
     {
       "header": "sce/forge/queue.h",
