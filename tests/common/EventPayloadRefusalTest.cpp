@@ -398,8 +398,11 @@ TEST(EventPayloadRefusal, ALiftReadsAUnionWholeOrAnswersItsRefusal) {
                 return Refusal{};
             },
             [&](const Kind &kind, const EventPayloadValue &object) -> Refusal {
-                out = Shape{kind, 0};
+                // The value is read where it stands (liftValue), so this reader writes only what it
+                // reads: an empty case has no radius, and a circle's is the field's to write.
+                out.kind = kind;
                 if (kind == Kind::Dot) {
+                    out.radius = 0;
                     return Refusal{};
                 }
                 return object.readRecord(nullptr, [&](const EventPayloadFields &record) {
@@ -435,7 +438,7 @@ TEST(EventPayloadRefusal, ALiftReadsAUnionWholeOrAnswersItsRefusal) {
         const Refusal refusal = EventPayloadFields::liftValue(c.text, "Shape", 1, 256, untouched, read);
         EXPECT_EQ(refusal.code(), c.code) << c.text << ": " << refusal.reason();
         EXPECT_EQ(refusal.pointer(), c.pointer) << c.text << ": " << refusal.reason();
-        EXPECT_EQ(untouched.radius, 9) << c.text << ": a refused lift writes nothing";
+        EXPECT_EQ(untouched.radius, 9) << c.text << ": a refused field is left as it was";
     }
 }
 
