@@ -272,6 +272,30 @@ fn corpus() -> Vec<(&'static str, String)> {
             ),
         ),
         (
+            "run_a_scenario_with_an_input_of_a_child",
+            format!(
+                r#"{{"version": 3, "lane": "model", "steps": [{START}], "inputs": [{{"kind": "arrive", "invoke": "list", "after": 1, "event": "go", "data": null}}, {{"kind": "arrive", "invoke": "list/log", "after": 1, "event": "go", "data": null}}]}}"#
+            ),
+        ),
+        (
+            "an_input_of_a_child_by_an_empty_id",
+            format!(
+                r#"{{"version": 3, "lane": "model", "steps": [{START}], "inputs": [{{"kind": "arrive", "invoke": "list//log", "after": 1, "event": "go", "data": null}}]}}"#
+            ),
+        ),
+        (
+            "an_input_of_no_child_said_as_null",
+            format!(
+                r#"{{"version": 3, "lane": "model", "steps": [{START}], "inputs": [{{"kind": "arrive", "invoke": null, "after": 1, "event": "go", "data": null}}]}}"#
+            ),
+        ),
+        (
+            "a_send_of_a_child_come_due",
+            format!(
+                r#"{{"version": 3, "lane": "model", "steps": [{START}], "inputs": [{{"kind": "due", "invoke": "list", "after": 1, "event": "go", "data": null}}]}}"#
+            ),
+        ),
+        (
             "an_input_before_the_start",
             format!(
                 r#"{{"version": 3, "lane": "model", "steps": [{START}], "inputs": [{{"kind": "arrive", "after": 0, "event": "go", "data": null}}]}}"#
@@ -703,12 +727,21 @@ fn a_written_run_reads_back_the_same() {
         inputs: vec![
             Input {
                 kind: InputKind::Arrive,
+                invoke: None,
                 after: 1,
                 event: "go".to_string(),
                 data: Some(serde_json::json!(3)),
             },
             Input {
+                kind: InputKind::Arrive,
+                invoke: Some("list/log".to_string()),
+                after: 1,
+                event: "entry".to_string(),
+                data: None,
+            },
+            Input {
                 kind: InputKind::Due,
+                invoke: None,
                 after: 3,
                 event: "late".to_string(),
                 data: None,

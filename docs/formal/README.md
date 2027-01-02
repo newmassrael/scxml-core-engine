@@ -252,8 +252,8 @@ observer calls no host: an `<sce:action>` of one is refused.
   its own (`PStart`, `PEventless`, `PInternal`, `PExternal`, `PStop`, `PArrive`, `PDueAny`), so the behaviour TLC
   reports says which step of Appendix D each state was reached by; `sce-build/crates/formal/src/formal/behaviour.rs` reads it back as
   a run in the run trace format, with the events the environment put on the external queue as its `inputs` (each an
-  `arrive` or a delayed send come `due`, after the count of steps over when it came) and, for a run that ends in a
-  cycle, the step the `cycle` starts at. The record holds it with the verdict; a violation whose behaviour is not read
+  `arrive` or a delayed send come `due`, after the count of steps over when it came; one that came to a child names it
+  by the ids of its invokes, `invoke`, docs/adr/0261, D5) and, for a run that ends in a cycle, the step the `cycle` starts at. The record holds it with the verdict; a violation whose behaviour is not read
   as a scenario is *not judged*, since no lane could show it is the code's. A `<sce:possible>` that holds has a
   witness, the run TLC finds to a state where its condition holds, held the same way. A `<sce:possible>` that fails
   has no run, and its scenario of the state from which it was lost is a step after this one. `--scenarios <dir>`
@@ -585,7 +585,7 @@ a child of a child by the ids joined by `/` (docs/adr/0261, D4): each comes at a
 environment waits, once the whole family has settled, onto the child's external queue by a step of its own,
 `PChildArrive<n>`, and `most` counts those of one session of the child. Each event the child takes that neither its
 parent sends nor the exploration names is a bound of a verdict that holds, "the events the child `<id>` takes that
-nothing gives it" (D3). A behaviour in which one came is refused as a scenario. Every other model of one document, the one
+nothing gives it" (D3). A scenario says each that came, with the child it came to (D5). Every other model of one document, the one
 `sce-codegen model` writes among them, holds no child and refuses an `<invoke>` as before.
 
 **A deployment by composition** (docs/adr/0214, D9). The product proves nothing past its cutoff and does not scale.

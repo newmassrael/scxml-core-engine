@@ -533,6 +533,7 @@ pub fn choose(
                     &answer.output,
                     &written.rows,
                     &written.machine.tables,
+                    &written.children,
                 ) {
                     Ok(run) => Search::Found(Box::new(run)),
                     Err(why) => Search::Unanswered(format!(

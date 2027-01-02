@@ -115,8 +115,7 @@ The list makes each such send the last act of its block, so there the two differ
 ### D5. A scenario says what came to a child
 
 A scenario written from a behaviour (ADR 0156, D11; S27) gives the event that came to a child as a step with
-`invoke`, which every lane's driver delivers through the child's router. Until the step that writes it lands, such a
-behaviour is refused as no run a lane replays, by the name S27 gives a child's delayed send that came due.
+`invoke`, which every lane's driver delivers through the child's router.
 
 ### D6. The list says the schema of everything it sends
 
@@ -155,6 +154,12 @@ where a parent reads them.
    outside to a session of the child `list`", and a behaviour that ends with that bound refusing every further event
    judges no progress, as one that ends at the machine's own bound does (ADR 0115, D15).
 3. **The scenario.** D5.
+
+   *Built 2027-01-02, the form and the model's side*: an input of a scenario says the child an event came to by
+   `invoke`, the ids of the `<invoke>`s from the machine to it joined by `/`, as a step of the scenarios every lane
+   replays does, and the data in the form the child's own document gives them. An input that names no child reads as it
+   did, so the version of the form stays. A child's delayed send that came due is refused as before (S27).
+   `placard_peer_broken_properties.scxml` breaks by such an event, so its violation is a scenario that says one.
 
 ## Sources
 

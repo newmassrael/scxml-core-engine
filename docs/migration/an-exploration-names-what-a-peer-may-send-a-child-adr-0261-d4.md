@@ -17,4 +17,5 @@ No generated machine changes, and an exploration with no such element is read as
   `<sce:arrival when="settled"/>`.
 - A name that no child of the machine has, a child that sends to no peer, and an event the child does not take are
   `formal/declaration`.
-- A violation that needs such an event is shown as TLC's run and is not written as a scenario yet.
+- A scenario of a run such an event came in says it as an input with `invoke`, the child it came to. Hand it to the
+  router the child was given; a reader that knows no such member refuses the scenario.

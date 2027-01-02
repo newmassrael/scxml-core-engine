@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/adr/0115, D15 and docs/adr/0261, D5: what the placard placard.scxml
+     does not promise where another member of its list writes the label too,
+     explored by placard_peer_exploration.scxml: that it shows only what it
+     wrote. What breaks it is the other member's change, so the scenario of
+     the violation says the event that came to the child `list`, and a lane
+     that replays it hands the change to that child. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="properties" name="placard_peer_broken_properties">
+  <sce:machine src="placard.scxml"/>
+  <sce:guarantee>
+    <sce:always req="BROKEN-PEER-1" cond="shown &lt;= written"/>
+  </sce:guarantee>
+</scxml>

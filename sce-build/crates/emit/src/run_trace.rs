@@ -63,8 +63,9 @@
 //! lane replays. It says, beside its steps, what its environment did, which a
 //! lane must do to replay it: its `inputs`, each event that came from outside
 //! (`arrive`, AppendixD's `Arrive`) or a delayed send that came due (`due`,
-//! `Due`), with its data and the count of steps taken before it came; and,
-//! for a run that
+//! `Due`), with its data and the count of steps taken before it came, and an
+//! event that came to a child the machine invokes with the path of invoke ids
+//! that started the child (`invoke`, docs/adr/0261, D5); and, for a run that
 //! ends in a cycle the model takes again and again, the place of the step the
 //! `cycle` starts at, which a lane replays once. A lane's trace port writes
 //! neither: what came to it is the harness's, and is not the run's to say.
@@ -658,6 +659,11 @@ impl InputKind {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Input {
     pub kind: InputKind,
+    /// The child session it came to, by the path of invoke ids that started
+    /// it from the machine, joined by `/`, as a step of a scenario every lane
+    /// replays names one; none for an event that came to the machine
+    /// (docs/adr/0261, D5).
+    pub invoke: Option<String>,
     /// How many steps of the run were over when it came: from 1, since an
     /// event comes once the interpreter has started.
     pub after: usize,
@@ -772,6 +778,12 @@ enum InputKindWire {
 #[serde(deny_unknown_fields)]
 struct InputWire {
     kind: InputKindWire,
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    invoke: Option<String>,
     after: usize,
     event: String,
     #[serde(
@@ -1118,6 +1130,7 @@ impl RunTrace {
                         InputKind::Arrive => InputKindWire::Arrive,
                         InputKind::Due => InputKindWire::Due,
                     },
+                    invoke: input.invoke.clone(),
                     after: input.after,
                     event: input.event.clone(),
                     data: Some(datum_or_null(input.data.as_ref())),
@@ -1182,6 +1195,20 @@ fn inputs_read(inputs: Vec<InputWire>, steps: usize) -> Result<Vec<Input>, Trace
                 input.event
             )));
         }
+        if let Some(path) = &input.invoke {
+            if path.split('/').any(str::is_empty) {
+                return Err(refuse(format!(
+                    "`invoke` {path:?} is no path of a child: the ids of the invokes from \
+                     the machine to it, joined by `/`, none empty"
+                )));
+            }
+            if input.kind != InputKindWire::Arrive {
+                return Err(refuse(format!(
+                    "`invoke` names the child {path:?} beside a send that came due, and a \
+                     scenario gives no child a moment"
+                )));
+            }
+        }
         let data = match input.data {
             None => {
                 return Err(refuse(
@@ -1197,6 +1224,7 @@ fn inputs_read(inputs: Vec<InputWire>, steps: usize) -> Result<Vec<Input>, Trace
                 InputKindWire::Arrive => InputKind::Arrive,
                 InputKindWire::Due => InputKind::Due,
             },
+            invoke: input.invoke,
             after: input.after,
             event: input.event,
             data,
@@ -2041,8 +2069,8 @@ mod tests {
         .contains("steps[1] (eventless): `data` is no field of this kind"));
     }
 
-    /// Turns red if a scenario's inputs, their data or its cycle are dropped
-    /// on the way through the form, or one that cannot be the run's is read.
+    /// Turns red if a scenario's inputs, their data, the child one came to or
+    /// its cycle are dropped on the way through the form, or one that cannot be the run's is read.
     #[test]
     fn a_scenario_says_its_inputs_and_its_cycle() {
         let microstep = format!(
@@ -2054,7 +2082,7 @@ mod tests {
             )
         };
         let read = RunTrace::from_json(&scenario(
-            r#"{"kind": "arrive", "after": 1, "event": "go", "data": {"by": 1}}, {"kind": "due", "after": 1, "event": "late.one", "data": null}"#,
+            r#"{"kind": "arrive", "after": 1, "event": "go", "data": {"by": 1}}, {"kind": "arrive", "invoke": "peer/inner", "after": 1, "event": "told", "data": null}, {"kind": "due", "after": 1, "event": "late.one", "data": null}"#,
             r#", "cycle": 1"#,
         ))
         .expect("a scenario reads");
@@ -2063,12 +2091,21 @@ mod tests {
             vec![
                 Input {
                     kind: InputKind::Arrive,
+                    invoke: None,
                     after: 1,
                     event: "go".to_string(),
                     data: Some(json!({"by": 1})),
                 },
                 Input {
+                    kind: InputKind::Arrive,
+                    invoke: Some("peer/inner".to_string()),
+                    after: 1,
+                    event: "told".to_string(),
+                    data: None,
+                },
+                Input {
                     kind: InputKind::Due,
+                    invoke: None,
                     after: 1,
                     event: "late.one".to_string(),
                     data: None,
@@ -2100,6 +2137,21 @@ mod tests {
                 r#"{"kind": "due", "after": 1, "event": "a..b", "data": null}"#,
                 "",
                 "is no event name",
+            ),
+            (
+                r#"{"kind": "arrive", "invoke": "peer/", "after": 1, "event": "go", "data": null}"#,
+                "",
+                "inputs[0]: `invoke` \"peer/\" is no path of a child",
+            ),
+            (
+                r#"{"kind": "arrive", "invoke": null, "after": 1, "event": "go", "data": null}"#,
+                "",
+                "invalid type: null",
+            ),
+            (
+                r#"{"kind": "due", "invoke": "peer", "after": 1, "event": "go", "data": null}"#,
+                "",
+                "a scenario gives no child a moment",
             ),
             (
                 r#"{"kind": "arrive", "after": 1, "event": "go"}"#,

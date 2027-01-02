@@ -76,9 +76,9 @@ use super::models::{
     read_roots, semantics_extend_apalache, Carrying, Over, ParseRoot, Parsed, Report,
 };
 use super::properties::{
-    Check, Documents, Guarantee, Judged, PropertiesModule, Spec, Strengthened, COPIES_NO_OVERFLOW,
-    HAND_OFF_BOUND, INTEGER_RANGE, MACROSTEPS_END, SENT_COUNTS_UNHELD, SETTLES_AGAIN,
-    WITHIN_HAND_OFFS, WITHIN_INTEGER_RANGE, WITHIN_MOST,
+    Check, ChildModel, Documents, Guarantee, Judged, PropertiesModule, Spec, Strengthened,
+    COPIES_NO_OVERFLOW, HAND_OFF_BOUND, INTEGER_RANGE, MACROSTEPS_END, SENT_COUNTS_UNHELD,
+    SETTLES_AGAIN, WITHIN_HAND_OFFS, WITHIN_INTEGER_RANGE, WITHIN_MOST,
 };
 use super::run_store::{self, RunStore};
 use super::{behaviour, coverage, tlc, toolchain, FormalError, WorkDir};
@@ -2159,6 +2159,7 @@ impl Runner<'_> {
                 &answer.output,
                 &self.written.rows,
                 &self.written.machine.tables,
+                &self.written.children,
             )
             .map_err(|why| {
                 format!(
@@ -2183,6 +2184,7 @@ impl Runner<'_> {
             output,
             &self.written.rows,
             &self.written.machine.tables,
+            &self.written.children,
         )
     }
 
@@ -2422,19 +2424,20 @@ fn beyond_tlc(module: &str, machine: &DocumentModel) -> Option<FormalError> {
 
 /// `verdict` with the scenario of the run TLC gave in `output`, where it is
 /// a violation: one whose behaviour cannot be read as a scenario is not
-/// judged, since no lane could replay it. `rows` and `tables` are the
-/// machine's, as [`scenario_of`] reads them.
+/// judged, since no lane could replay it. `rows`, `tables` and `children` are
+/// the machine's, as [`scenario_of`] reads them.
 fn with_scenario(
     verdict: Verdict,
     output: &str,
     rows: &[Option<Fired>],
     tables: &ModelTables,
+    children: &[ChildModel],
 ) -> Verdict {
     match verdict {
         Verdict::Violated {
             run,
             scenario: None,
-        } => match scenario_of(output, rows, tables) {
+        } => match scenario_of(output, rows, tables, children) {
             Ok(scenario) => Verdict::Violated {
                 run,
                 scenario: Some(Box::new(scenario)),
@@ -2452,13 +2455,15 @@ fn with_scenario(
 
 /// The scenario of the behaviour TLC reports in `output`, the machine's rows
 /// numbered as `rows` names them and its data written by the kinds its model
-/// `tables` holds them in (docs/adr/0156, D17).
+/// `tables` holds them in (docs/adr/0156, D17), and what came to a child of
+/// `children` by the kinds of the child's (docs/adr/0261, D5).
 pub(super) fn scenario_of(
     output: &str,
     rows: &[Option<Fired>],
     tables: &ModelTables,
+    children: &[ChildModel],
 ) -> Result<RunTrace, String> {
-    behaviour::read(output).and_then(|read| behaviour::scenario(&read, rows, tables))
+    behaviour::read(output).and_then(|read| behaviour::scenario(&read, rows, tables, children))
 }
 
 /// What a run of TLC says of the property it checked: `holding` where it
@@ -3655,7 +3660,8 @@ mod tests {
                 violated.clone(),
                 &said::invariant_violated("G"),
                 &[],
-                &ModelTables::default()
+                &ModelTables::default(),
+                &[]
             ),
             Verdict::NotJudged { why }
                 if why.starts_with("TLC found a run that breaks it, which is not read as a scenario")
@@ -3677,7 +3683,7 @@ mod tests {
                  /\\ told = [exited |-> <<>>, fired |-> <<1>>, entered |-> <<\"a\">>, called |-> <<>>]"
             )
         );
-        match with_scenario(violated, &output, &[], &ModelTables::default()) {
+        match with_scenario(violated, &output, &[], &ModelTables::default(), &[]) {
             Verdict::Violated {
                 scenario: Some(run),
                 ..
@@ -3689,7 +3695,8 @@ mod tests {
                 Verdict::HoldsOfTheWholeSpace,
                 "",
                 &[],
-                &ModelTables::default()
+                &ModelTables::default(),
+                &[]
             ),
             Verdict::HoldsOfTheWholeSpace
         );

@@ -43,7 +43,8 @@ use super::document_model::{
     LIFT_TAKEN_FIELD, SEND_INSTANCE_TAG, SEND_TAG, SESSION_DATA,
 };
 use super::properties::{
-    CALL_ACTION, CHILD_ACTION, CHILD_ARRIVE_ACTION, CHILD_DUE_ACTION, HAND_ACTION,
+    invoke_path, ChildModel, CALL_ACTION, CHILD_ACTION, CHILD_ARRIVE_ACTION, CHILD_DUE_ACTION,
+    HAND_ACTION,
 };
 use super::tla_value::UNIT;
 use super::tlc;
@@ -74,8 +75,7 @@ pub(super) enum Taken {
     /// moment, so a behaviour that takes one is no run a lane replays (S27).
     ChildDue,
     /// An event came from outside to a child (docs/adr/0261, D4): a scenario
-    /// says what comes to the machine alone, so a behaviour that takes one is
-    /// no run a lane replays until D5 gives a scenario the step.
+    /// says it as an input that names the child (D5).
     ChildArrive,
 }
 
@@ -280,11 +280,14 @@ fn action_of(header: &str) -> Option<String> {
 /// names (docs/adr/0214, S12): no scenario gives a session's id.
 /// `rows` is each row of the machine's transitions, from 1, as
 /// [`super::properties::PropertiesModule::rows`] names it, and `tables` the
-/// machine's model, whose kinds the data are written by.
+/// machine's model, whose kinds the data are written by; `children` is the
+/// children that model composes, each of which an event from outside may come
+/// to (docs/adr/0261, D5).
 pub fn scenario(
     behaviour: &Behaviour,
     rows: &[Option<Fired>],
     tables: &ModelTables,
+    children: &[ChildModel],
 ) -> Result<RunTrace, String> {
     // docs/adr/0163, D15: what a lift read in the run is the model's choice
     // of it, and no text is shown to read so, so a run that took one is no
@@ -346,10 +349,34 @@ pub fn scenario(
                 ));
             }
             Taken::ChildArrive => {
-                return Err(format!(
-                    "state {place}: an event came from outside to a child the machine invokes, \
-                     and a scenario says what comes to the machine alone (docs/adr/0261, D5)"
-                ));
+                if steps.is_empty() {
+                    return Err(format!(
+                        "state {place}: an event came to a child before the interpreter started"
+                    ));
+                }
+                let child = name
+                    .strip_prefix(CHILD_ARRIVE_ACTION)
+                    .and_then(|number| number.parse::<usize>().ok())
+                    .and_then(|number| children.iter().find(|child| child.number == number))
+                    .ok_or_else(|| {
+                        format!(
+                            "state {place} is reached by `{name}`, and the machine's model \
+                             composes no such child"
+                        )
+                    })?;
+                // The event is the child's, so its data are of the kinds its
+                // own model holds them in.
+                let (event, data) = read.last_queued(
+                    &format!("c{}_{EXTERNAL_QUEUE}", child.number),
+                    &child.model.tables,
+                )?;
+                inputs.push(Input {
+                    kind: InputKind::Arrive,
+                    invoke: Some(invoke_path(children, child)),
+                    after: steps.len(),
+                    event,
+                    data,
+                });
             }
             Taken::Start => {
                 steps.push(Step::Start {
@@ -401,6 +428,7 @@ pub fn scenario(
                 let (event, data) = read.last_queued(queue, tables)?;
                 inputs.push(Input {
                     kind,
+                    invoke: None,
                     after: steps.len(),
                     event,
                     data,
@@ -1456,7 +1484,7 @@ mod tests {
         assert_eq!(behaviour.back_to, None);
         assert_eq!(behaviour.states[0].action, None);
         assert_eq!(behaviour.states[3].action.as_deref(), Some("PExternal"));
-        let run = scenario(&behaviour, &rows(), &ModelTables::default()).expect("a scenario");
+        let run = scenario(&behaviour, &rows(), &ModelTables::default(), &[]).expect("a scenario");
         assert_eq!(run.lane, MODEL_LANE);
         assert_eq!(
             run.steps,
@@ -1484,12 +1512,14 @@ mod tests {
             vec![
                 Input {
                     kind: InputKind::Arrive,
+                    invoke: None,
                     after: 1,
                     event: "coin".to_string(),
                     data: None,
                 },
                 Input {
                     kind: InputKind::Due,
+                    invoke: None,
                     after: 2,
                     event: "relock".to_string(),
                     data: None,
@@ -1518,7 +1548,7 @@ mod tests {
         assert_eq!(behaviour.states.len(), 6);
         assert_eq!(behaviour.states[5].action.as_deref(), Some("PExternal"));
         assert_eq!(behaviour.states[5].variables, behaviour.states[3].variables);
-        let run = scenario(&behaviour, &rows(), &ModelTables::default()).expect("a scenario");
+        let run = scenario(&behaviour, &rows(), &ModelTables::default(), &[]).expect("a scenario");
         assert_eq!(run.steps.len(), 3);
         assert_eq!(
             run.cycle,
@@ -1548,6 +1578,7 @@ mod tests {
             &read(&renamed).expect("a behaviour"),
             &rows(),
             &ModelTables::default(),
+            &[],
         )
         .expect_err("no action of a properties module");
         assert!(
@@ -1561,6 +1592,7 @@ mod tests {
             &read(&quantifier).expect("a behaviour"),
             &rows(),
             &ModelTables::default(),
+            &[],
         )
         .expect_err("the quantifier is no step TLC names");
         assert!(
@@ -1572,6 +1604,7 @@ mod tests {
             &read(&unwritten).expect("a behaviour"),
             &rows(),
             &ModelTables::default(),
+            &[],
         )
         .expect_err("a row that is no written transition");
         assert!(
@@ -1715,6 +1748,7 @@ mod tests {
                 &read(&text).expect("a behaviour"),
                 &rows(),
                 &ModelTables::default(),
+                &[],
             )
             .expect("a scenario");
             assert_eq!(run.inputs.len(), 1, "{run:?}");
@@ -1937,8 +1971,8 @@ mod tests {
             ("limit".to_string(), Chosen::Deployed),
             ("ready".to_string(), Chosen::Sampled),
         ];
-        let run =
-            scenario(&read(&report).expect("a behaviour"), &rows(), &tables).expect("a scenario");
+        let run = scenario(&read(&report).expect("a behaviour"), &rows(), &tables, &[])
+            .expect("a scenario");
         let object = |value: serde_json::Value| value.as_object().cloned().expect("an object");
         assert_eq!(run.given.deployed, object(serde_json::json!({"limit": 3})));
         assert_eq!(
@@ -1998,8 +2032,8 @@ mod tests {
             ));
         }
         tables.chosen = vec![(instant.to_string(), Chosen::Instant)];
-        let run =
-            scenario(&read(&report).expect("a behaviour"), &rows(), &tables).expect("a scenario");
+        let run = scenario(&read(&report).expect("a behaviour"), &rows(), &tables, &[])
+            .expect("a scenario");
         let object = |value: serde_json::Value| value.as_object().cloned().expect("an object");
         assert!(run.given.deployed.is_empty());
         assert_eq!(
@@ -2068,7 +2102,7 @@ mod tests {
         }
         tables.chosen = vec![(field.clone(), Chosen::Lifted)];
         let untaken = typed_report(logged).replace("name |-> <<104, 105>>]", &choice("FALSE"));
-        let run = scenario(&read(&untaken).expect("a behaviour"), &rows(), &tables)
+        let run = scenario(&read(&untaken).expect("a behaviour"), &rows(), &tables, &[])
             .expect("a run through no lift is a scenario");
         let object = |value: serde_json::Value| value.as_object().cloned().expect("an object");
         assert!(run.given.deployed.is_empty() && run.given.sampled.is_empty());
@@ -2081,7 +2115,7 @@ mod tests {
         let taken = typed_report(logged)
             .replacen("name |-> <<104, 105>>]", &choice("FALSE"), 2)
             .replace("name |-> <<104, 105>>]", &choice("TRUE"));
-        let why = scenario(&read(&taken).expect("a behaviour"), &rows(), &tables)
+        let why = scenario(&read(&taken).expect("a behaviour"), &rows(), &tables, &[])
             .expect_err("a run through a lift is no scenario");
         assert_eq!(
             why,
@@ -2115,7 +2149,7 @@ mod tests {
             "read |-> TRUE, value |-> 7, refusal |-> 0]",
             "read |-> FALSE, value |-> 7, refusal |-> [code |-> \"tooDeep\"]]",
         );
-        let why = scenario(&read(&refused).expect("a behaviour"), &rows(), &tables)
+        let why = scenario(&read(&refused).expect("a behaviour"), &rows(), &tables, &[])
             .expect_err("a run through a lift is no scenario");
         assert_eq!(
             why,
@@ -2132,6 +2166,7 @@ mod tests {
             &read(&typed_report(logged)).expect("a behaviour"),
             &rows(),
             &tables,
+            &[],
         )
         .expect_err("a datamodel that holds no choice is refused");
         assert!(
@@ -2175,6 +2210,7 @@ mod tests {
             &read(&under(unnamed)).expect("a behaviour"),
             &rows(),
             &tables,
+            &[],
         )
         .expect("a run under the unnamed id is a scenario");
         let object = |value: serde_json::Value| value.as_object().cloned().expect("an object");
@@ -2189,6 +2225,7 @@ mod tests {
             &read(&under("desk")).expect("a behaviour"),
             &rows(),
             &tables,
+            &[],
         )
         .expect_err("a run under a named id is no scenario");
         assert_eq!(
@@ -2201,6 +2238,7 @@ mod tests {
             &read(&typed_report(logged)).expect("a behaviour"),
             &rows(),
             &tables,
+            &[],
         )
         .expect_err("a datamodel that holds no id is refused");
         assert!(
@@ -2226,6 +2264,7 @@ mod tests {
             &read(&typed_report(logged)).expect("a behaviour"),
             &rows(),
             &typed_tables(),
+            &[],
         )
         .expect("a scenario");
         let object = |value: serde_json::Value| value.as_object().cloned().expect("an object");
@@ -2267,6 +2306,7 @@ mod tests {
             &read(&typed_report(logged)).expect("a behaviour"),
             &rows(),
             &unsaved,
+            &[],
         )
         .expect("a scenario");
         assert!(
@@ -2282,6 +2322,7 @@ mod tests {
             &read(&typed_report(&beeped)).expect("a behaviour"),
             &rows(),
             &typed_tables(),
+            &[],
         )
         .expect_err("an argument of no kind the model holds");
         assert!(
@@ -2304,6 +2345,7 @@ mod tests {
             &read(&typed_report(logged)).expect("a behaviour"),
             &rows(),
             &typed_tables(),
+            &[],
         )
         .expect("a scenario");
         let object = |value: serde_json::Value| value.as_object().cloned().expect("an object");

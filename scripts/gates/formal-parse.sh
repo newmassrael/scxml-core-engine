@@ -184,6 +184,7 @@ parse_properties teller_desk_properties.scxml teller_desk_exploration.scxml 0
 parse_properties hall_properties.scxml hall_exploration.scxml 0
 parse_properties placard_properties.scxml placard_exploration.scxml 0
 parse_properties placard_peer_properties.scxml placard_peer_exploration.scxml 0
+parse_properties placard_peer_broken_properties.scxml placard_peer_exploration.scxml 0
 parse_properties tray_properties.scxml tray_exploration.scxml 0
 parse_properties kind_desk_properties.scxml kind_desk_exploration.scxml 0
 parse_properties listen_properties.scxml listen_exploration.scxml 0

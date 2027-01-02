@@ -497,7 +497,7 @@ pub(super) fn misgiven(
 /// The place of `child` among `children` as a scenario names a child: the ids
 /// of the `<invoke>`s from the machine to it, joined by `/` (docs/adr/0043,
 /// section 6).
-pub(super) fn invoke_path(children: &[ChildModel], child: &ChildModel) -> String {
+pub(crate) fn invoke_path(children: &[ChildModel], child: &ChildModel) -> String {
     let own = &child.invoke.id;
     match children
         .iter()

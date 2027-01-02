@@ -526,6 +526,11 @@
             "due"
           ]
         },
+        "invoke": {
+          "description": "The child session the event came to, by the path of invoke ids that started it from the machine, joined by `/`; a lane replaying the scenario hands the event to the router the child was given (docs/adr/0261, D5). Said only by an `arrive`, and by one that came to a child.",
+          "type": "string",
+          "pattern": "^[^/]+(/[^/]+)*$"
+        },
         "after": {
           "description": "How many steps were over when it came: from 1, since an event comes once the interpreter has started.",
           "type": "integer",
@@ -536,6 +541,18 @@
         },
         "data": {
           "$ref": "#/definitions/data"
+        }
+      },
+      "if": {
+        "required": [
+          "invoke"
+        ]
+      },
+      "then": {
+        "properties": {
+          "kind": {
+            "const": "arrive"
+          }
         }
       }
     },

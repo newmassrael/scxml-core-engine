@@ -116,11 +116,11 @@ pub mod composition;
 pub mod deployment;
 mod refinement;
 
-pub use children::{ChildModel, ReadChild};
 pub(crate) use children::{
-    CALL_ACTION, CHILD_ACTION, CHILD_ARRIVE_ACTION, CHILD_DUE_ACTION, COPIES_NO_OVERFLOW,
-    HAND_ACTION, HAND_OFF_BOUND, WITHIN_HAND_OFFS,
+    invoke_path, CALL_ACTION, CHILD_ACTION, CHILD_ARRIVE_ACTION, CHILD_DUE_ACTION,
+    COPIES_NO_OVERFLOW, HAND_ACTION, HAND_OFF_BOUND, WITHIN_HAND_OFFS,
 };
+pub use children::{ChildModel, ReadChild};
 
 pub use refinement::{Clause, ReadPromise, Refinement};
 
@@ -10219,6 +10219,110 @@ mod tests {
             problems.len() == 1 && problems[0].contains("which composes no child"),
             "{problems:#?}"
         );
+    }
+
+    /// docs/adr/0261, D5: an event that came from outside to a child is an
+    /// input of the scenario that names the child by the ids of the invokes
+    /// from the machine to it, with its data in the saved form of the schema
+    /// the child's own document imports for it. Turns red if it is said as
+    /// the machine's, is read off another queue or by the machine's kinds, or
+    /// the child of a child is named by its own id alone.
+    #[test]
+    fn a_scenario_names_the_child_an_event_came_to() {
+        use crate::formal::tlc::said;
+        let placard = written_of(
+            "placard_peer_properties.scxml",
+            "placard_peer_exploration.scxml",
+        );
+        let mut children = placard.children;
+        let mut inner = children[0].clone();
+        inner.number = 2;
+        inner.parent = Some(1);
+        inner.invoke.id = "log".to_string();
+        children.push(inner);
+        let state = |number: usize, action: &str, queued: [&str; 2]| {
+            let queue = |events: &str| {
+                let held = usize::from(!events.is_empty());
+                format!("[len |-> {held}, over |-> FALSE{events}]")
+            };
+            said::state(
+                number,
+                action,
+                &format!(
+                    "/\\ active = [s_holding |-> TRUE]\n\
+                     /\\ told = [exited |-> <<>>, fired |-> <<1>>, entered |-> <<\"holding\">>, \
+                     called |-> <<>>]\n\
+                     /\\ c1_externalQueue = {}\n/\\ c2_externalQueue = {}",
+                    queue(queued[0]),
+                    queue(queued[1])
+                ),
+            )
+        };
+        let change = ", s1 |-> [Ev_record__list_2echange |-> [by |-> 2, wallTime |-> 10, \
+                      counter |-> 0, ops |-> <<[kind |-> 0, id |-> 1, field |-> 1, value |-> 9, \
+                      text |-> <<>>, wallTime |-> 0, counter |-> 0, nodeId |-> 0]>>]]";
+        let output = format!(
+            "{}{}{}{}{}{}",
+            said::invariant_violated("G"),
+            said::behaviour_follows(),
+            state(1, "<Initial predicate>", ["", ""]),
+            state(
+                2,
+                "<PStart line 1, col 1 to line 1, col 9 of module M>",
+                ["", ""]
+            ),
+            state(
+                3,
+                "<PChildArrive1 line 2, col 1 to line 2, col 9 of module M>",
+                [change, ""]
+            ),
+            state(
+                4,
+                "<PChildArrive2 line 3, col 1 to line 3, col 9 of module M>",
+                [change, change]
+            ),
+        );
+        let behaviour = crate::formal::behaviour::read(&output).expect("a behaviour");
+        let scenario = |children: &[ChildModel]| {
+            crate::formal::behaviour::scenario(
+                &behaviour,
+                &[],
+                &document_model::ModelTables::default(),
+                children,
+            )
+        };
+        let run = scenario(&children).expect("a scenario");
+        assert_eq!(run.steps.len(), 1, "{run:?}");
+        let data = serde_json::json!({
+            "by": "2", "wallTime": "10", "counter": 0,
+            "ops": [{"kind": 0, "id": 1, "field": 1, "value": "9", "text": "",
+                     "wallTime": "0", "counter": 0, "nodeId": "0"}]
+        });
+        let came: Vec<_> = run
+            .inputs
+            .iter()
+            .map(|input| (input.invoke.as_deref(), input.after, input.event.as_str()))
+            .collect();
+        assert_eq!(
+            came,
+            [
+                (Some("list"), 1, "record_list.change"),
+                (Some("list/log"), 1, "record_list.change"),
+            ]
+        );
+        assert!(
+            run.inputs
+                .iter()
+                .all(|input| input.data.as_ref() == Some(&data)),
+            "{:#?}",
+            run.inputs
+        );
+        assert_eq!(
+            crate::run_trace::RunTrace::from_json(&run.to_json()).expect("the scenario reads"),
+            run
+        );
+        let why = scenario(&children[..1]).expect_err("no second child is composed");
+        assert!(why.contains("composes no such child"), "{why}");
     }
 
     /// docs/adr/0214, S21, amended 2027-01-02, and docs/adr/0098: the hall

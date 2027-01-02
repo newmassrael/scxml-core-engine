@@ -576,6 +576,8 @@ if [[ "$MODE" == whole || "$MODE" == fixtures ]]; then
     # copy from outside, and the placard is told it.
     judge_properties placard_peer_properties.scxml placard_peer_exploration.scxml 0 \
         "every property holds as judged"
+    judge_properties placard_peer_broken_properties.scxml placard_peer_exploration.scxml 1 \
+        "BROKEN-PEER-1 (<sce:always>): violated"
     # docs/adr/0086, section 15: a list of a lower count is filled from outside, and
     # the send of one holds the count that what it sends does not prove.
     judge_properties tray_properties.scxml tray_exploration.scxml 0 \
