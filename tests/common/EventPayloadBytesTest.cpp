@@ -36,16 +36,16 @@ std::vector<uint8_t> everyByte() {
 // what these cases measure is the spelling and not the length.
 std::string readFrame(const std::string &wire, std::vector<uint8_t> &out) {
     EventPayloadFields fields;
-    const std::string refusal = EventPayloadFields::decode(wire, fields);
+    const std::string refusal = EventPayloadFields::decode(wire, fields).reason();
     if (!refusal.empty()) {
         return refusal;
     }
     SCE::Common::EventPayloadValue value;
     const SCE::Common::EventPayloadRefusal absent = fields.value("frame", value);
     if (!absent.empty()) {
-        return absent;
+        return absent.reason();
     }
-    return value.readBytes(std::numeric_limits<size_t>::max(), out);
+    return value.readBytes(std::numeric_limits<size_t>::max(), out).reason();
 }
 
 // What a generated lift of a schema of entries reads a text or byte-string field by

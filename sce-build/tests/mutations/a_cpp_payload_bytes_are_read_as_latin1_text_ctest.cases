@@ -62,20 +62,20 @@ PY
 
 mutation_case "a pair of surrogate escapes is not the one character it names" <<'PY'
 edit("sce/include/common/EventPayloadLift.h",
-     "                        code = 0x10000u + ((code - 0xD800u) << 10) + (low - 0xDC00u);",
-     "                        code = low;")
+     "            code = 0x10000U + ((code - 0xD800U) << 10U) + (low - 0xDC00U);",
+     "            code = low;")
 PY
 
 mutation_case "the second half of a pair is not checked to be one" <<'PY'
 edit("sce/include/common/EventPayloadLift.h",
-     "!readHex4(p + 3, low) || low < 0xDC00u || low > 0xDFFFu) {\n                            return nullptr;",
-     "!readHex4(p + 3, low)) {\n                            return nullptr;")
+     "!readHex4(p + 3, low) || (low < 0xDC00U) || (low > 0xDFFFU)) {",
+     "!readHex4(p + 3, low)) {")
 PY
 
 mutation_case "the second half of a character stands alone" <<'PY'
 edit("sce/include/common/EventPayloadLift.h",
-     "                    } else if (code >= 0xDC00u && code <= 0xDFFFu) {\n                        return nullptr;",
-     "                    } else if (false && code >= 0xDC00u && code <= 0xDFFFu) {\n                        return nullptr;")
+     "        if ((code >= 0xDC00U) && (code <= 0xDFFFU)) {",
+     "        if (false && (code >= 0xDC00U) && (code <= 0xDFFFU)) {")
 PY
 
 mutation_case "the field an inject seam writes is the bytes as they are" <<'PY'

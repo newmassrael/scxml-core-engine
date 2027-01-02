@@ -9355,7 +9355,7 @@ fn cpp_bounded_lift(f: &EntryField, into: &str) -> String {
         "            {{\n                ::SCE::Common::EventPayloadValue sceValue;\n                \
 refusal = fields.value(\"{id}\", sceValue);\n                \
 if (refusal.empty()) {{\n                    refusal = sceValue.{reader}({bound}u, {into});\n                }}\n                \
-if (!refusal.empty()) {{\n                    return refusal;\n                }}\n            }}\n",
+if (!refusal.empty()) {{\n                    return refusal.reason();\n                }}\n            }}\n",
         id = f.id
     )
 }
@@ -9381,7 +9381,7 @@ fn cpp_payload_field_lift(
         SceType::String | SceType::Bytes => cpp_bounded_lift(f, into),
         _ => format!(
             "            refusal = {};\n            \
-if (!refusal.empty()) {{\n                return refusal;\n            }}\n",
+if (!refusal.empty()) {{\n                return refusal.reason();\n            }}\n",
             cpp_payload_reader(f, into)
         ),
     };
@@ -9392,7 +9392,7 @@ if (!refusal.empty()) {{\n                return refusal;\n            }}\n",
             "            {{\n            \
 bool absent = false;\n            \
 refusal = fields.readAbsent(\"{id}\", absent);\n            \
-if (!refusal.empty()) {{\n                return refusal;\n            }}\n            \
+if (!refusal.empty()) {{\n                return refusal.reason();\n            }}\n            \
 {payload}.{id}.reset();\n            \
 if (!absent) {{\n            \
 auto &held = {payload}.{id}.emplace();\n{read}            \
@@ -9426,7 +9426,7 @@ fn cpp_enum_lift(
     format!(
         "            {{\n                ::std::string name;\n                \
 refusal = fields.readString(\"{id}\", name);\n                \
-if (!refusal.empty()) {{\n                    return refusal;\n                }}\n{arms}\
+if (!refusal.empty()) {{\n                    return refusal.reason();\n                }}\n{arms}\
 {{\n                    return ::std::string(\"'{id}' (\") + name + \") is not a variant of {alias}\";\n                }}\n            }}\n"
     )
 }
@@ -9664,8 +9664,8 @@ fn cpp_composed_payload(
             format!(
                 "            {{\n                ::SCE::Common::EventPayloadValue {binding};\n                \
 refusal = fields.value(\"{}\", {binding});\n                if (!refusal.empty()) {{\n                    \
-return refusal;\n                }}\n                refusal = {read}({binding}, {payload}.{id});\n                \
-if (!refusal.empty()) {{\n                    return refusal;\n                }}\n            }}\n",
+return refusal.reason();\n                }}\n                refusal = {read}({binding}, {payload}.{id});\n                \
+if (!refusal.empty()) {{\n                    return refusal.reason();\n                }}\n            }}\n",
                 filters::escape_cpp(id.clone())
             )
         })
@@ -9903,8 +9903,8 @@ meta.data, {}, {}, {},\n                {});\n            ",
             lift_cases.push_str(&format!(
                 "        case Event::{event_enum}: {{\n            \
     {opened}::SCE::Common::EventPayloadFields fields;\n            \
-    ::std::string refusal = ::SCE::Common::EventPayloadFields::decode({decode_args});\n            \
-    if (!refusal.empty()) {{\n                return refusal;\n            }}\n{field_reads}            \
+    ::SCE::Common::EventPayloadRefusal refusal = ::SCE::Common::EventPayloadFields::decode({decode_args});\n            \
+    if (!refusal.empty()) {{\n                return refusal.reason();\n            }}\n{field_reads}            \
     pendingPayloadTag_ = {tag_type}::{variant};\n            \
     break;\n        }}\n"
             ));

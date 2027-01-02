@@ -28,6 +28,6 @@ PY
 
 mutation_case "a JSON number past 2^53 - 1 is read as a 64-bit field" <<'PY'
 edit("sce/include/common/EventPayloadLift.h",
-     "if (refusal.empty() && magnitude > (uint64_t{1} << 53) - 1u) {",
+     "if (refusal.empty() && (magnitude > ((uint64_t{1} << 53U) - 1U))) {",
      "if (false) {")
 PY

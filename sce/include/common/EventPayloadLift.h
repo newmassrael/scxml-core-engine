@@ -78,8 +78,8 @@ enum class RefusalCode : uint8_t {
  * `~1`, empty for the whole text), and the bound the value broke, for a text, a byte
  * string or a list past it. A default-constructed refusal is none: `empty()`.
  *
- * It reads as its sentence wherever a sentence is asked for, so a generated lift that
- * reports a refusal as the text of `error.execution` takes it as one.
+ * It compares with a sentence as `reason()` does, and a generated lift that reports a
+ * refusal as the text of `error.execution` hands on `reason()`.
  */
 class EventPayloadRefusal {
 public:
@@ -95,7 +95,7 @@ public:
     }
 
     /** @brief The sentence the delivery's `error.execution` carries */
-    const std::string &reason() const {
+    const std::string &reason() const & {
         return reason_;
     }
 
@@ -105,18 +105,13 @@ public:
     }
 
     /** @brief The place refused, as a strict RFC 6901 pointer: empty for the whole text */
-    const std::string &pointer() const {
+    const std::string &pointer() const & {
         return pointer_;
     }
 
     /** @brief The bound the value broke; empty for a refusal that names none */
     std::optional<uint32_t> bound() const {
         return bound_;
-    }
-
-    /** @brief The refusal as its sentence, which is what `error.execution` carries */
-    operator const std::string &() const {
-        return reason_;
     }
 
     /** @brief Whether the refusal says `sentence` */
@@ -223,8 +218,37 @@ public:
                " its type declares";
     }
 
+    /**
+     * The byte `c` is, as a number. Every comparison of a range and every sum takes this,
+     * so no character is read as a number where it stands.
+     */
+    static constexpr uint32_t byteValue(char c) {
+        return static_cast<uint32_t>(static_cast<uint8_t>(c));
+    }
+
+    /** The character whose byte is `byte`, which is below 256. */
+    static char charOf(uint32_t byte) {
+        return std::char_traits<char>::to_char_type(static_cast<std::char_traits<char>::int_type>(byte));
+    }
+
+    /** Whether the byte of `c` stands from that of `first` to that of `last`. */
+    static constexpr bool within(char c, char first, char last) {
+        return (byteValue(c) >= byteValue(first)) && (byteValue(c) <= byteValue(last));
+    }
+
+    static constexpr bool isDigit(char c) {
+        return within(c, '0', '9');
+    }
+
+    static const char *skipDigits(const char *p) {
+        while (isDigit(*p)) {
+            p++;
+        }
+        return p;
+    }
+
     static const char *skipSpace(const char *p) {
-        while (*p == ' ' || *p == '\t' || *p == '\r' || *p == '\n') {
+        while ((*p == ' ') || (*p == '\t') || (*p == '\r') || (*p == '\n')) {
             p++;
         }
         return p;
@@ -260,7 +284,7 @@ public:
     static const char *skipContainer(const char *p) {
         const char open = *p;
         const char close = (open == '{') ? '}' : ']';
-        int depth = 0;
+        size_t depth = 0U;
         while (*p != '\0') {
             if (*p == '"') {
                 const char *after = skipString(p);
@@ -271,10 +295,11 @@ public:
                 continue;
             }
             if (*p == open) {
-                depth++;
-            } else if (*p == close) {
-                depth--;
-                if (depth == 0) {
+                ++depth;
+            }
+            if (*p == close) {
+                --depth;
+                if (depth == 0U) {
                     return p + 1;
                 }
             }
@@ -288,12 +313,12 @@ public:
         if (*p == '"') {
             return skipString(p);
         }
-        if (*p == '{' || *p == '[') {
+        if ((*p == '{') || (*p == '[')) {
             return skipContainer(p);
         }
         // A number, or one of the three keywords. Either way it ends where the next
         // member does.
-        while (*p != '\0' && *p != ',' && *p != '}' && *p != ']') {
+        while ((*p != '\0') && (*p != ',') && (*p != '}') && (*p != ']')) {
             p++;
         }
         return p;
@@ -301,7 +326,7 @@ public:
 
     static const char *valueEnd(const char *p) {
         const char *after = skipValue(p);
-        return after == nullptr ? p : after;
+        return (after == nullptr) ? p : after;
     }
 
     /** Whether the JSON string at `p` spells exactly `name`. */
@@ -310,7 +335,7 @@ public:
         // as an escape, and every runtime reads the name the escapes spell
         // (tests/json_text/payload_refusal.json).
         std::string spelled;
-        return walkText(p, spelled).empty() && spelled == name;
+        return walkText(p, spelled).empty() && (spelled == name);
     }
 
     /** The value `name` carries in the object at `object`, or nullptr when it names none. */
@@ -319,7 +344,7 @@ public:
             return nullptr;
         }
         const char *p = skipSpace(object + 1);  // past '{'
-        while (*p != '\0' && *p != '}') {
+        while ((*p != '\0') && (*p != '}')) {
             if (*p != '"') {
                 return nullptr;
             }
@@ -348,101 +373,99 @@ public:
     }
 
     /** Four hex digits at `digits`, as the number they spell; false at the first that is not one. */
-    static bool readHex4(const char *digits, unsigned &code) {
-        code = 0;
-        for (int i = 0; i < 4; i++) {
+    static bool readHex4(const char *digits, uint32_t &code) {
+        code = 0U;
+        for (size_t i = 0U; i < 4U; ++i) {
             const char c = digits[i];
-            unsigned digit;
-            if (c >= '0' && c <= '9') {
-                digit = static_cast<unsigned>(c - '0');
-            } else if (c >= 'a' && c <= 'f') {
-                digit = static_cast<unsigned>(c - 'a' + 10);
-            } else if (c >= 'A' && c <= 'F') {
-                digit = static_cast<unsigned>(c - 'A' + 10);
+            uint32_t digit = 0U;
+            if (isDigit(c)) {
+                digit = byteValue(c) - byteValue('0');
+            } else if (within(c, 'a', 'f')) {
+                digit = (byteValue(c) - byteValue('a')) + 10U;
+            } else if (within(c, 'A', 'F')) {
+                digit = (byteValue(c) - byteValue('A')) + 10U;
             } else {
                 return false;
             }
-            code = (code << 4) | digit;
+            code = (code << 4U) | digit;
         }
         return true;
     }
 
     /** The UTF-8 of the character at code point `code`, appended to `out`. */
-    static void appendUtf8(std::string &out, unsigned code) {
-        if (code < 0x80u) {
-            out += static_cast<char>(code);
-        } else if (code < 0x800u) {
-            out += static_cast<char>(0xC0u | (code >> 6));
-            out += static_cast<char>(0x80u | (code & 0x3Fu));
-        } else if (code < 0x10000u) {
-            out += static_cast<char>(0xE0u | (code >> 12));
-            out += static_cast<char>(0x80u | ((code >> 6) & 0x3Fu));
-            out += static_cast<char>(0x80u | (code & 0x3Fu));
+    static void appendUtf8(std::string &out, uint32_t code) {
+        if (code < 0x80U) {
+            out += charOf(code);
+        } else if (code < 0x800U) {
+            out += charOf(0xC0U | (code >> 6U));
+            out += charOf(0x80U | (code & 0x3FU));
+        } else if (code < 0x10000U) {
+            out += charOf(0xE0U | (code >> 12U));
+            out += charOf(0x80U | ((code >> 6U) & 0x3FU));
+            out += charOf(0x80U | (code & 0x3FU));
         } else {
-            out += static_cast<char>(0xF0u | (code >> 18));
-            out += static_cast<char>(0x80u | ((code >> 12) & 0x3Fu));
-            out += static_cast<char>(0x80u | ((code >> 6) & 0x3Fu));
-            out += static_cast<char>(0x80u | (code & 0x3Fu));
+            out += charOf(0xF0U | (code >> 18U));
+            out += charOf(0x80U | ((code >> 12U) & 0x3FU));
+            out += charOf(0x80U | ((code >> 6U) & 0x3FU));
+            out += charOf(0x80U | (code & 0x3FU));
         }
     }
 
-    /** One JSON string's characters, unescaped, as UTF-8. */
-    static std::string walkText(const char *p, std::string &out) {
+    /**
+     * The eight short escapes of a JSON string (RFC 8259, section 7): each character as it
+     * is written after a backslash, and at the same place the character it names.
+     */
+    static constexpr std::string_view SHORT_ESCAPES = "\"\\/bfnrt";
+    static constexpr std::string_view SHORT_ESCAPED = "\"\\/\b\f\n\r\t";
+
+    /**
+     * The character the escape at `p`, its `u`, spells into `code`, the two escapes of a
+     * UTF-16 pair taken together, with `p` moved to the last digit read. Empty, or why it
+     * spells none.
+     */
+    static std::string_view readEscapedCharacter(const char *&p, uint32_t &code) {
+        if (!readHex4(p + 1, code)) {
+            return "is not a text (a \\u escape is not hex)";
+        }
+        p += 4;
+        if ((code >= 0xDC00U) && (code <= 0xDFFFU)) {
+            return "is not a text (a \\u escape is half of a character)";
+        }
+        if ((code >= 0xD800U) && (code <= 0xDBFFU)) {
+            // The first half of a character past U+FFFF, whose second
+            // half is the escape that follows.
+            uint32_t low = 0U;
+            if ((p[1] != '\\') || (p[2] != 'u') || !readHex4(p + 3, low) || (low < 0xDC00U) || (low > 0xDFFFU)) {
+                return "is not a text (a \\u escape is half of a character)";
+            }
+            code = 0x10000U + ((code - 0xD800U) << 10U) + (low - 0xDC00U);
+            p += 6;
+        }
+        return {};
+    }
+
+    /** One JSON string's characters, unescaped, as UTF-8. Empty, or why it is no text. */
+    static std::string_view walkText(const char *p, std::string &out) {
         if (*p != '"') {
             return "is not a text";
         }
         p++;
-        while (*p != '\0' && *p != '"') {
+        while ((*p != '\0') && (*p != '"')) {
             if (*p == '\\') {
                 p++;
-                switch (*p) {
-                case '"':
-                    out += '"';
-                    break;
-                case '\\':
-                    out += '\\';
-                    break;
-                case '/':
-                    out += '/';
-                    break;
-                case 'b':
-                    out += '\b';
-                    break;
-                case 'f':
-                    out += '\f';
-                    break;
-                case 'n':
-                    out += '\n';
-                    break;
-                case 'r':
-                    out += '\r';
-                    break;
-                case 't':
-                    out += '\t';
-                    break;
-                case 'u': {
-                    unsigned code = 0;
-                    if (!readHex4(p + 1, code)) {
-                        return "is not a text (a \\u escape is not hex)";
-                    }
-                    p += 4;
-                    if (code >= 0xD800u && code <= 0xDBFFu) {
-                        // The first half of a character past U+FFFF, whose second
-                        // half is the escape that follows.
-                        unsigned low = 0;
-                        if (p[1] != '\\' || p[2] != 'u' || !readHex4(p + 3, low) || low < 0xDC00u || low > 0xDFFFu) {
-                            return "is not a text (a \\u escape is half of a character)";
-                        }
-                        code = 0x10000u + ((code - 0xD800u) << 10) + (low - 0xDC00u);
-                        p += 6;
-                    } else if (code >= 0xDC00u && code <= 0xDFFFu) {
-                        return "is not a text (a \\u escape is half of a character)";
+                if (*p == 'u') {
+                    uint32_t code = 0U;
+                    const std::string_view why = readEscapedCharacter(p, code);
+                    if (!why.empty()) {
+                        return why;
                     }
                     appendUtf8(out, code);
-                    break;
-                }
-                default:
-                    return "is not a text (unknown escape)";
+                } else {
+                    const size_t at = SHORT_ESCAPES.find(*p);
+                    if (at == std::string_view::npos) {
+                        return "is not a text (unknown escape)";
+                    }
+                    out += SHORT_ESCAPED[at];
                 }
                 p++;
                 continue;
@@ -456,31 +479,43 @@ public:
         return {};
     }
 
+    /**
+     * The digits at `d`, moved past them, as the number they spell into `value`; false
+     * when it passes 64 bits.
+     */
+    static bool readDigits(const char *&d, uint64_t &value) {
+        value = 0U;
+        while (isDigit(*d)) {
+            const auto digit = static_cast<uint64_t>(byteValue(*d) - byteValue('0'));
+            if (value > ((std::numeric_limits<uint64_t>::max() - digit) / 10U)) {
+                return false;
+            }
+            value = (value * 10U) + digit;
+            d++;
+        }
+        return true;
+    }
+
     /** A whole number's sign and magnitude, or why it is neither, its class in `code`. */
-    static std::string readWhole(const char *p, bool &negative, uint64_t &magnitude, RefusalCode &code) {
-        if (*p != '-' && (*p < '0' || *p > '9')) {
+    static std::string_view readWhole(const char *p, bool &negative, uint64_t &magnitude, RefusalCode &code) {
+        if ((*p != '-') && !isDigit(*p)) {
             code = RefusalCode::WrongKind;
             return "is not a number";
         }
         negative = (*p == '-');
-        const char *digits = negative ? p + 1 : p;
-        if (*digits < '0' || *digits > '9') {
+        const char *d = negative ? (p + 1) : p;
+        if (!isDigit(*d)) {
             code = RefusalCode::BadNumber;
             return "is not a number";
         }
-        uint64_t value = 0;
-        const char *d = digits;
-        for (; *d >= '0' && *d <= '9'; d++) {
-            const uint64_t digit = static_cast<uint64_t>(*d - '0');
-            if (value > (std::numeric_limits<uint64_t>::max() - digit) / 10u) {
-                code = RefusalCode::OutOfRange;
-                return "does not fit the width its schema declares";
-            }
-            value = value * 10u + digit;
+        uint64_t value = 0U;
+        if (!readDigits(d, value)) {
+            code = RefusalCode::OutOfRange;
+            return "does not fit the width its schema declares";
         }
         // A fraction or an exponent is a different value, and rounding it would
         // answer a guard for something nobody sent.
-        if (*d == '.' || *d == 'e' || *d == 'E') {
+        if ((*d == '.') || (*d == 'e') || (*d == 'E')) {
             code = RefusalCode::BadNumber;
             return "is not a whole number";
         }
@@ -492,26 +527,22 @@ public:
      * The digits of a 64-bit field written as a text, from just past its opening quote: whole, canonical,
      * closed; or why not, its class in `code`.
      */
-    static std::string readWholeText(const char *p, bool isSigned, bool &negative, uint64_t &magnitude,
-                                     RefusalCode &code) {
+    static std::string_view readWholeText(const char *p, bool isSigned, bool &negative, uint64_t &magnitude,
+                                          RefusalCode &code) {
         negative = (*p == '-');
-        const char *digits = negative ? p + 1 : p;
+        const char *digits = negative ? (p + 1) : p;
         if (negative && !isSigned) {
             code = RefusalCode::BadNumber;
             return "is not a whole number written as digits";
         }
         const char *d = digits;
-        uint64_t value = 0;
-        for (; *d >= '0' && *d <= '9'; d++) {
-            const uint64_t digit = static_cast<uint64_t>(*d - '0');
-            if (value > (std::numeric_limits<uint64_t>::max() - digit) / 10u) {
-                code = RefusalCode::OutOfRange;
-                return "does not fit the width its schema declares";
-            }
-            value = value * 10u + digit;
+        uint64_t value = 0U;
+        if (!readDigits(d, value)) {
+            code = RefusalCode::OutOfRange;
+            return "does not fit the width its schema declares";
         }
         const bool canonical =
-            d != digits && *d == '"' && (*digits != '0' || d == digits + 1) && !(negative && value == 0);
+            (d != digits) && (*d == '"') && ((*digits != '0') || (d == (digits + 1))) && !(negative && (value == 0U));
         if (!canonical) {
             code = RefusalCode::BadNumber;
             return "is not a whole number written as digits";
@@ -524,13 +555,13 @@ public:
      * Whether a magnitude and sign fit `T`, writing it to `out` when they do; the clause why not, its class
      * in `code`: below zero is no spelling of an unsigned number, and anything else outside is past the width.
      */
-    template <typename T> static std::string fit(bool negative, uint64_t magnitude, T &out, RefusalCode &code) {
+    template <typename T> static std::string_view fit(bool negative, uint64_t magnitude, T &out, RefusalCode &code) {
         if (negative) {
             if constexpr (std::is_signed_v<T>) {
                 // -(min) does not fit T when min is its floor, so the check is
                 // made on the magnitude instead.
-                const uint64_t floorMagnitude =
-                    static_cast<uint64_t>(-(static_cast<int64_t>(std::numeric_limits<T>::min()) + 1)) + 1u;
+                constexpr uint64_t floorMagnitude =
+                    static_cast<uint64_t>(-(static_cast<int64_t>(std::numeric_limits<T>::min()) + 1)) + 1U;
                 if (magnitude > floorMagnitude) {
                     code = RefusalCode::OutOfRange;
                     return "does not fit the width its schema declares";
@@ -543,7 +574,9 @@ public:
                 return "does not fit the width its schema declares";
             }
         }
-        if (magnitude > static_cast<uint64_t>(std::numeric_limits<T>::max())) {
+        // The largest `T` holds is no less than zero, so it is taken as unsigned before it is widened.
+        constexpr uint64_t ceiling = static_cast<std::make_unsigned_t<T>>(std::numeric_limits<T>::max());
+        if (magnitude > ceiling) {
             code = RefusalCode::OutOfRange;
             return "does not fit the width its schema declares";
         }
@@ -565,35 +598,26 @@ public:
         if (*p == '-') {
             p++;
         }
-        if (*p == '0') {
-            p++;
-        } else if (*p >= '1' && *p <= '9') {
-            while (*p >= '0' && *p <= '9') {
-                p++;
-            }
-        } else {
+        if (!isDigit(*p)) {
             return nullptr;
         }
+        p = (*p == '0') ? (p + 1) : skipDigits(p);
         if (*p == '.') {
             p++;
-            if (*p < '0' || *p > '9') {
+            if (!isDigit(*p)) {
                 return nullptr;
             }
-            while (*p >= '0' && *p <= '9') {
-                p++;
-            }
+            p = skipDigits(p);
         }
-        if (*p == 'e' || *p == 'E') {
+        if ((*p == 'e') || (*p == 'E')) {
             p++;
-            if (*p == '+' || *p == '-') {
+            if ((*p == '+') || (*p == '-')) {
                 p++;
             }
-            if (*p < '0' || *p > '9') {
+            if (!isDigit(*p)) {
                 return nullptr;
             }
-            while (*p >= '0' && *p <= '9') {
-                p++;
-            }
+            p = skipDigits(p);
         }
         return p;
     }
@@ -604,30 +628,33 @@ public:
      * terminated, and a terminator is no continuation, so nothing past it is read.
      */
     static const char *skipUtf8Character(const char *p) {
-        const auto lead = static_cast<unsigned char>(*p);
-        size_t more = 0;
-        uint32_t code = lead;
-        if (lead >= 0xF0u && lead <= 0xF4u) {
-            more = 3;
-            code = lead & 0x07u;
-        } else if (lead >= 0xE0u && lead <= 0xEFu) {
-            more = 2;
-            code = lead & 0x0Fu;
-        } else if (lead >= 0xC2u && lead <= 0xDFu) {
-            more = 1;
-            code = lead & 0x1Fu;
-        } else if (lead >= 0x80u) {
+        const uint32_t lead = byteValue(*p);
+        if (lead < 0x80U) {
+            return p + 1;
+        }
+        size_t more = 0U;
+        uint32_t code = 0U;
+        if ((lead >= 0xF0U) && (lead <= 0xF4U)) {
+            more = 3U;
+            code = lead & 0x07U;
+        } else if ((lead >= 0xE0U) && (lead <= 0xEFU)) {
+            more = 2U;
+            code = lead & 0x0FU;
+        } else if ((lead >= 0xC2U) && (lead <= 0xDFU)) {
+            more = 1U;
+            code = lead & 0x1FU;
+        } else {
             return nullptr;
         }
-        for (size_t i = 1; i <= more; ++i) {
-            const auto next = static_cast<unsigned char>(p[i]);
-            if ((next & 0xC0u) != 0x80u) {
+        for (size_t i = 1U; i <= more; ++i) {
+            const uint32_t next = byteValue(p[i]);
+            if ((next & 0xC0U) != 0x80U) {
                 return nullptr;
             }
-            code = (code << 6) | (next & 0x3Fu);
+            code = (code << 6U) | (next & 0x3FU);
         }
-        if ((more == 2 && (code < 0x800u || (code >= 0xD800u && code <= 0xDFFFu))) ||
-            (more == 3 && (code < 0x10000u || code > 0x10FFFFu))) {
+        if (((more == 2U) && ((code < 0x800U) || ((code >= 0xD800U) && (code <= 0xDFFFU)))) ||
+            ((more == 3U) && ((code < 0x10000U) || (code > 0x10FFFFU)))) {
             return nullptr;
         }
         return p + more + 1;
@@ -647,10 +674,11 @@ public:
         }
         p++;
         while (*p != '"') {
-            if (*p == '\0' || static_cast<unsigned char>(*p) < 0x20u) {
+            // The terminator is among them, so an unclosed string ends here.
+            if (byteValue(*p) < 0x20U) {
                 return nullptr;
             }
-            if (static_cast<unsigned char>(*p) >= 0x80u) {
+            if (byteValue(*p) >= 0x80U) {
                 p = skipUtf8Character(p);
                 if (p == nullptr) {
                     return nullptr;
@@ -659,23 +687,15 @@ public:
             }
             if (*p == '\\') {
                 p++;
-                unsigned code = 0;
                 if (*p == 'u') {
-                    if (!readHex4(p + 1, code)) {
+                    uint32_t code = 0U;
+                    if (!readEscapedCharacter(p, code).empty()) {
                         return nullptr;
                     }
-                    p += 4;
-                    if (code >= 0xD800u && code <= 0xDBFFu) {
-                        unsigned low = 0;
-                        if (p[1] != '\\' || p[2] != 'u' || !readHex4(p + 3, low) || low < 0xDC00u || low > 0xDFFFu) {
-                            return nullptr;
-                        }
-                        p += 6;
-                    } else if (code >= 0xDC00u && code <= 0xDFFFu) {
+                } else {
+                    if (SHORT_ESCAPES.find(*p) == std::string_view::npos) {
                         return nullptr;
                     }
-                } else if (std::string_view("\"\\/bfnrt").find(*p) == std::string_view::npos || *p == '\0') {
-                    return nullptr;
                 }
             }
             p++;
@@ -687,13 +707,13 @@ public:
      * The name at `p`, a JSON string, unescaped into `name`, and `p` moved past the `:` that follows it; or
      * why it is not one. A name holding half of a character is compared as it is spelled.
      */
-    static std::string readMemberName(const char *&p, std::string &name) {
+    static std::string_view readMemberName(const char *&p, std::string &name) {
         const char *after = skipWellFormedString(p);
         if (after == nullptr) {
             return "a field name was expected";
         }
         if (!walkText(p, name).empty()) {
-            name.assign(p + 1, after - 1);
+            name = std::string(p + 1, after - 1);
         }
         p = skipSpace(after);
         if (*p != ':') {
@@ -718,23 +738,23 @@ public:
         std::vector<char> open;
         std::vector<std::vector<std::string>> names;
         const char *p = skipSpace(text);
-        for (;;) {
+        while (true) {
             // A value is expected at `p`.
-            if (*p == '{' || *p == '[') {
+            if ((*p == '{') || (*p == '[')) {
                 const char kind = *p;
                 p = skipSpace(p + 1);
-                if (*p == (kind == '{' ? '}' : ']')) {
+                if (*p == ((kind == '{') ? '}' : ']')) {
                     p++;
                 } else {
                     open.push_back(kind);
                     if (kind == '{') {
-                        names.emplace_back();
+                        names.push_back({});
                         std::string name;
-                        const std::string refusal = readMemberName(p, name);
+                        const std::string_view refusal = readMemberName(p, name);
                         if (!refusal.empty()) {
-                            return refusal;
+                            return std::string(refusal);
                         }
-                        names.back().push_back(std::move(name));
+                        names.back().emplace_back().swap(name);
                     }
                     continue;
                 }
@@ -744,22 +764,23 @@ public:
                     return "a text is not closed, or holds an escape JSON does not have";
                 }
                 p = after;
-            } else if (std::string_view(p).substr(0, 4) == "true" || std::string_view(p).substr(0, 4) == "null") {
+            } else if ((std::string_view(p).substr(0U, 4U) == "true") ||
+                       (std::string_view(p).substr(0U, 4U) == "null")) {
                 p += 4;
-            } else if (std::string_view(p).substr(0, 5) == "false") {
+            } else if (std::string_view(p).substr(0U, 5U) == "false") {
                 p += 5;
             } else {
                 const char *after = skipNumber(p);
                 if (after == nullptr) {
-                    return *p == '\0' ? "it ends where a value was expected" : "a value was expected";
+                    return (*p == '\0') ? "it ends where a value was expected" : "a value was expected";
                 }
                 p = after;
             }
             // A value ended at `p`: close what it ends, or go on to the next member.
-            for (;;) {
+            while (true) {
                 p = skipSpace(p);
                 if (open.empty()) {
-                    trailing = *p != '\0';
+                    trailing = (*p != '\0');
                     return trailing ? "it carries more than one JSON value" : std::string{};
                 }
                 const char kind = open.back();
@@ -767,19 +788,19 @@ public:
                     p = skipSpace(p + 1);
                     if (kind == '{') {
                         std::string name;
-                        const std::string refusal = readMemberName(p, name);
+                        const std::string_view refusal = readMemberName(p, name);
                         if (!refusal.empty()) {
-                            return refusal;
+                            return std::string(refusal);
                         }
                         std::vector<std::string> &seen = names.back();
                         if (std::find(seen.begin(), seen.end(), name) != seen.end()) {
                             return "the field \"" + name + "\" appears twice";
                         }
-                        seen.push_back(std::move(name));
+                        seen.emplace_back().swap(name);
                     }
                     break;
                 }
-                if (*p == (kind == '{' ? '}' : ']')) {
+                if (*p == ((kind == '{') ? '}' : ']')) {
                     p++;
                     if (kind == '{') {
                         names.pop_back();
@@ -787,7 +808,7 @@ public:
                     open.pop_back();
                     continue;
                 }
-                return kind == '{' ? "a ',' or '}' was expected" : "a ',' or ']' was expected";
+                return (kind == '{') ? "a ',' or '}' was expected" : "a ',' or ']' was expected";
             }
         }
     }
@@ -815,24 +836,24 @@ public:
         : at_(at), path_(std::move(path)), pointer_(std::move(pointer)) {}
 
     /** @brief The path that names this value */
-    const std::string &path() const {
+    const std::string &path() const & {
         return path_;
     }
 
     /** @brief The strict RFC 6901 pointer to this value (`/items/2`) */
-    const std::string &pointer() const {
+    const std::string &pointer() const & {
         return pointer_;
     }
 
     /** @brief Whether the value is `null`, the one spelling of an absent value */
     bool isNull() const {
-        return at_ != nullptr && std::string_view(at_).substr(0, 4) == "null" && !isWordCharacter(at_[4]);
+        return (at_ != nullptr) && (std::string_view(at_).substr(0U, 4U) == "null") && !isWordCharacter(at_[4]);
     }
 
     /** @brief A refusal of this value, of class `code`, saying `what` of it after its path */
-    EventPayloadRefusal refuse(RefusalCode code, const std::string &what,
+    EventPayloadRefusal refuse(RefusalCode code, std::string_view what,
                                std::optional<uint32_t> bound = std::nullopt) const {
-        return EventPayloadRefusal(code, pointer_, "'" + path_ + "' " + what, bound);
+        return EventPayloadRefusal(code, pointer_, std::string("'" + path_ + "' ").append(what), bound);
     }
 
     /** @brief The refusal of the text `name` this value carries, which the enum `alias` does not declare */
@@ -841,11 +862,11 @@ public:
     }
 
     EventPayloadRefusal readBool(bool &out) const {
-        if (std::string_view(at_).substr(0, 4) == "true" && !isWordCharacter(at_[4])) {
+        if ((std::string_view(at_).substr(0U, 4U) == "true") && !isWordCharacter(at_[4])) {
             out = true;
             return {};
         }
-        if (std::string_view(at_).substr(0, 5) == "false" && !isWordCharacter(at_[5])) {
+        if ((std::string_view(at_).substr(0U, 5U) == "false") && !isWordCharacter(at_[5])) {
             out = false;
             return {};
         }
@@ -869,7 +890,7 @@ public:
         if (text.find('\0') != std::string::npos) {
             return refuse(RefusalCode::NulInText, "carries U+0000, which no text holds");
         }
-        out = std::move(text);
+        out.swap(text);
         return {};
     }
 
@@ -886,7 +907,7 @@ public:
         if (text.size() > bound) {
             return pastBytes(text.size(), bound);
         }
-        out = std::move(text);
+        out.swap(text);
         return {};
     }
 
@@ -920,7 +941,7 @@ public:
         if (bytes.size() > bound) {
             return pastBytes(bytes.size(), bound);
         }
-        out = std::move(bytes);
+        out.swap(bytes);
         return {};
     }
 
@@ -941,7 +962,7 @@ public:
             return verdict.valid ? refuse(RefusalCode::RegexpTooLarge, why, states)
                                  : refuse(RefusalCode::InvalidRegexp, why);
         }
-        out = std::move(text);
+        out.swap(text);
         return {};
     }
 
@@ -959,7 +980,7 @@ public:
     template <typename L, std::size_t Max, std::size_t Min>
     EventPayloadRefusal readRegexp(size_t bound, uint32_t states, ::SCE::Forge::Bounded<L, Max, Min> &out) const {
         std::string text;
-        EventPayloadRefusal refusal = readRegexp(bound < Max ? bound : Max, states, text);
+        EventPayloadRefusal refusal = readRegexp(std::min(bound, Max), states, text);
         if (!refusal.empty()) {
             return refusal;
         }
@@ -973,7 +994,7 @@ public:
     template <typename L, std::size_t Max, std::size_t Min>
     EventPayloadRefusal readText(size_t bound, ::SCE::Forge::Bounded<L, Max, Min> &out) const {
         std::string text;
-        EventPayloadRefusal refusal = readText(bound < Max ? bound : Max, text);
+        EventPayloadRefusal refusal = readText(std::min(bound, Max), text);
         if (!refusal.empty()) {
             return refusal;
         }
@@ -987,7 +1008,7 @@ public:
     template <typename L, std::size_t Max, std::size_t Min>
     EventPayloadRefusal readBytes(size_t bound, ::SCE::Forge::Bounded<L, Max, Min> &out) const {
         std::vector<uint8_t> bytes;
-        EventPayloadRefusal refusal = readBytes(bound < Max ? bound : Max, bytes);
+        EventPayloadRefusal refusal = readBytes(std::min(bound, Max), bytes);
         if (!refusal.empty()) {
             return refusal;
         }
@@ -1011,8 +1032,8 @@ public:
         bool negative = false;
         uint64_t magnitude = 0;
         RefusalCode code = RefusalCode::BadNumber;
-        std::string refusal = detail::EventPayloadScan::readWhole(at_, negative, magnitude, code);
-        if (refusal.empty() && negative && magnitude == 0u) {
+        std::string_view refusal = detail::EventPayloadScan::readWhole(at_, negative, magnitude, code);
+        if (refusal.empty() && negative && (magnitude == 0U)) {
             // `-0` is a JSON number and no spelling of a whole number: every runtime refuses it, as it
             // refuses `"-0"` for a 64-bit integer.
             code = RefusalCode::BadNumber;
@@ -1041,16 +1062,16 @@ public:
         bool negative = false;
         uint64_t magnitude = 0;
         RefusalCode code = RefusalCode::BadNumber;
-        std::string refusal;
+        std::string_view refusal;
         if (*at_ == '"') {
             refusal = detail::EventPayloadScan::readWholeText(at_ + 1, std::is_signed_v<T>, negative, magnitude, code);
         } else {
             refusal = detail::EventPayloadScan::readWhole(at_, negative, magnitude, code);
-            if (refusal.empty() && negative && magnitude == 0u) {
+            if (refusal.empty() && negative && (magnitude == 0U)) {
                 // `-0` is no whole number, as `"-0"` is not.
                 code = RefusalCode::BadNumber;
                 refusal = "is not a whole number (-0)";
-            } else if (refusal.empty() && magnitude > (uint64_t{1} << 53) - 1u) {
+            } else if (refusal.empty() && (magnitude > ((uint64_t{1} << 53U) - 1U))) {
                 code = RefusalCode::BadNumber;
                 refusal = "is a number past 2^53 - 1, which is not exact everywhere; a 64-bit integer that large is "
                           "written as a text of its digits";
@@ -1069,12 +1090,12 @@ public:
     /** @brief A fractional value, at the width its type declares */
     template <typename T> EventPayloadRefusal readFloating(T &out) const {
         static_assert(std::is_floating_point_v<T>, "readFloating is for fractional values");
-        if (*at_ != '-' && (*at_ < '0' || *at_ > '9')) {
+        if ((*at_ != '-') && !detail::EventPayloadScan::isDigit(*at_)) {
             return wrongKind("is not a number");
         }
         double wide = 0.0;
         try {
-            wide = std::stod(std::string(at_, detail::EventPayloadScan::valueEnd(at_) - at_));
+            wide = std::stod(std::string(at_, detail::EventPayloadScan::valueEnd(at_)));
         } catch (const std::out_of_range &) {
             // A number past every double's range is past every real width.
             return refuse(RefusalCode::OutOfRange, "is not a number this width can hold");
@@ -1118,7 +1139,7 @@ public:
      */
     template <typename T, typename Read>
     EventPayloadRefusal readList(size_t bound, std::vector<T> &out, Read read) const {
-        return readListWithin(0, bound, out, read);
+        return readListWithin(0U, bound, out, read);
     }
 
     /**
@@ -1157,7 +1178,7 @@ public:
      */
     template <typename L, std::size_t Max, typename Read>
     EventPayloadRefusal readList(size_t bound, ::SCE::Forge::Bounded<L, Max> &out, Read read) const {
-        return readListWithin(0, bound, out, read);
+        return readListWithin(0U, bound, out, read);
     }
 
     /**
@@ -1171,15 +1192,18 @@ public:
     EventPayloadRefusal readListWithin(size_t least, size_t bound, ::SCE::Forge::Bounded<L, Max> &out,
                                        Read read) const {
         std::vector<const char *> elements;
-        EventPayloadRefusal refusal = elementsWithin(least, bound < Max ? bound : Max, elements);
+        EventPayloadRefusal refusal = elementsWithin(least, std::min(bound, Max), elements);
         if (!refusal.empty()) {
             return refusal;
         }
         out.clear();
-        for (size_t index = 0; index < elements.size() && refusal.empty(); ++index) {
+        for (size_t index = 0U; index < elements.size(); ++index) {
             const EventPayloadValue element = elementAt(elements[index], index);
-            if (!out.pushWritten([&](auto &into) { refusal = read(element, into); })) {
+            if (!out.pushWritten([&refusal, &read, &element](auto &into) { refusal = read(element, into); })) {
                 refusal = pastCount(elements.size(), Max);
+            }
+            if (!refusal.empty()) {
+                break;
             }
         }
         if (!refusal.empty()) {
@@ -1217,13 +1241,14 @@ public:
 private:
     /** Whether `c` continues a keyword, so that `nullx` is no `null`. */
     static bool isWordCharacter(char c) {
-        return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_';
+        return detail::EventPayloadScan::within(c, 'a', 'z') || detail::EventPayloadScan::within(c, 'A', 'Z') ||
+               detail::EventPayloadScan::isDigit(c) || (c == '_');
     }
 
     /** A bound as a refusal names it: one no `uint32` holds is held at the largest. */
     static uint32_t boundOf(size_t bound) {
-        return bound > std::numeric_limits<uint32_t>::max() ? std::numeric_limits<uint32_t>::max()
-                                                            : static_cast<uint32_t>(bound);
+        constexpr size_t largest = std::numeric_limits<uint32_t>::max();
+        return static_cast<uint32_t>(std::min(bound, largest));
     }
 
     /** The characters of the JSON string at the value, unescaped, or why it is no text. */
@@ -1231,7 +1256,7 @@ private:
         if (*at_ != '"') {
             return wrongKind("is not a text");
         }
-        const std::string refusal = detail::EventPayloadScan::walkText(at_, out);
+        const std::string_view refusal = detail::EventPayloadScan::walkText(at_, out);
         // A text the escapes of which name no character is no JSON text.
         return refusal.empty() ? EventPayloadRefusal{} : refuse(RefusalCode::NotJson, refusal);
     }
@@ -1259,7 +1284,7 @@ private:
         }
         const char *p = detail::EventPayloadScan::skipSpace(at_ + 1);
         if (*p != ']') {
-            for (;;) {
+            while (true) {
                 elements.push_back(p);
                 const char *after = detail::EventPayloadScan::skipValue(p);
                 if (after == nullptr) {
@@ -1470,7 +1495,7 @@ public:
         if (refusal.empty()) {
             refusal = decode(text, out);
         }
-        if (refusal.empty() && defaults != nullptr) {
+        if (refusal.empty() && (defaults != nullptr)) {
             refusal = out.takeDefaults(defaults);
         }
         return refusal;
@@ -1501,7 +1526,7 @@ public:
         if (!pointer.has_value()) {
             return {};
         }
-        return EventPayloadRefusal(RefusalCode::TooDeep, *std::move(pointer),
+        return EventPayloadRefusal(RefusalCode::TooDeep, *pointer,
                                    "the text opens a container deeper than the " + std::to_string(depth) +
                                        " levels a value of its schema holds",
                                    depth);
@@ -1526,34 +1551,47 @@ private:
      * nothing when it opens none: the walk `liftTooDeep` describes. */
     static std::optional<std::string> scanTooDeep(const std::string &text, uint32_t depth, uint32_t pathBound) {
         std::vector<LiftScanLevel> open;
-        for (size_t at = 0; at < text.size(); ++at) {
+        size_t at = 0U;
+        while (at < text.size()) {
+            const size_t start = at;
             const char c = text[at];
+            ++at;
             LiftScanLevel *top = open.empty() ? nullptr : &open.back();
             if (c == '"') {
-                const size_t start = at;
-                ++at;
-                while (at < text.size() && text[at] != '"') {
-                    at += text[at] == '\\' ? 2 : 1;
+                while ((at < text.size()) && (text[at] != '"')) {
+                    at += (text[at] == '\\') ? 2U : 1U;
                 }
                 if (at >= text.size()) {
                     return std::nullopt;
                 }
+                ++at;
                 if (top != nullptr) {
-                    top->lastText = std::string_view(text).substr(start, at + 1 - start);
+                    top->lastText = std::string_view(text).substr(start, at - start);
                 }
-            } else if (c == ':' && top != nullptr) {
+                continue;
+            }
+            if ((c == '{') || (c == '[')) {
+                if (open.size() >= static_cast<size_t>(depth)) {
+                    return liftScanPointer(open, pathBound);
+                }
+                open.push_back(LiftScanLevel{c == '[', 0U, {}, {}});
+                continue;
+            }
+            if (top == nullptr) {
+                continue;
+            }
+            if (c == ':') {
                 top->member = top->lastText;
                 top->lastText = {};
-            } else if (c == ',' && top != nullptr) {
+                continue;
+            }
+            if (c == ',') {
                 top->member = {};
                 top->lastText = {};
                 ++top->index;
-            } else if (c == '{' || c == '[') {
-                if (open.size() >= depth) {
-                    return liftScanPointer(open, pathBound);
-                }
-                open.push_back(LiftScanLevel{c == '[', 0, {}, {}});
-            } else if ((c == '}' || c == ']') && top != nullptr) {
+                continue;
+            }
+            if ((c == '}') || (c == ']')) {
                 open.pop_back();
             }
         }
@@ -1570,17 +1608,18 @@ private:
             } else {
                 const std::string member(level.member);
                 if (member.empty() ||
-                    detail::EventPayloadScan::skipWellFormedString(member.c_str()) != member.c_str() + member.size() ||
+                    (detail::EventPayloadScan::skipWellFormedString(member.c_str()) !=
+                     (member.c_str() + member.size())) ||
                     !detail::EventPayloadScan::walkText(member.c_str(), token).empty() ||
-                    token.find('\0') != std::string::npos) {
+                    (token.find('\0') != std::string::npos)) {
                     break;
                 }
             }
             std::string below = EventPayloadRefusal::pointerBelow(pointer, token);
-            if (below.size() > pathBound) {
+            if (below.size() > static_cast<size_t>(pathBound)) {
                 break;
             }
-            pointer = std::move(below);
+            pointer.swap(below);
         }
         return pointer;
     }
@@ -1666,13 +1705,12 @@ public:
      */
     EventPayloadRefusal value(const char *name, EventPayloadValue &out) const {
         const std::string path = detail::EventPayloadScan::join(prefix_, name);
-        std::string pointer = EventPayloadRefusal::pointerBelow(pointerPrefix_, name);
         const char *p = find(name);
         if (p == nullptr) {
-            return EventPayloadRefusal(RefusalCode::Missing, std::move(pointer),
+            return EventPayloadRefusal(RefusalCode::Missing, EventPayloadRefusal::pointerBelow(pointerPrefix_, name),
                                        "the event's data has no '" + path + "'");
         }
-        out = EventPayloadValue(p, path, std::move(pointer));
+        out = EventPayloadValue(p, path, EventPayloadRefusal::pointerBelow(pointerPrefix_, name));
         return {};
     }
 
@@ -1764,9 +1802,9 @@ public:
             const auto number = static_cast<double>(value);
             return std::isfinite(number) ? JsonText::numberText(number) : "null";
         } else if constexpr (std::is_signed_v<T>) {
-            return std::to_string(static_cast<long long>(value));
+            return std::to_string(static_cast<int64_t>(value));
         } else {
-            return std::to_string(static_cast<unsigned long long>(value));
+            return std::to_string(static_cast<uint64_t>(value));
         }
     }
 
@@ -1836,11 +1874,13 @@ public:
         std::sort(members.begin(), members.end(),
                   [](const auto &left, const auto &right) { return left.first < right.first; });
         std::string out = "{";
-        for (size_t i = 0; i < members.size(); ++i) {
-            if (i > 0) {
+        bool first = true;
+        for (const auto &member : members) {
+            if (!first) {
                 out += ',';
             }
-            out += quote(members[i].first) + ":" + members[i].second;
+            first = false;
+            out += quote(member.first) + ":" + member.second;
         }
         out += '}';
         return out;
@@ -1854,7 +1894,7 @@ public:
      */
     static std::string unionCase(const std::string &tag, const std::string &variant,
                                  std::vector<std::pair<std::string, std::string>> members) {
-        members.emplace_back(tag, quote(variant));
+        members.push_back({tag, quote(variant)});
         return record(std::move(members));
     }
 
@@ -1880,7 +1920,7 @@ private:
      */
     const char *find(const char *name) const {
         const char *delivered = detail::EventPayloadScan::findIn(object_, name);
-        return delivered != nullptr ? delivered : detail::EventPayloadScan::findIn(defaults_, name);
+        return (delivered != nullptr) ? delivered : detail::EventPayloadScan::findIn(defaults_, name);
     }
 
     static std::string quote(std::string_view text) {
@@ -1952,56 +1992,66 @@ EventPayloadRefusal EventPayloadValue::readUnion(const char *tag, ReadTag readTa
  * fills that answers the refusal of a value outside the type (docs/adr/0086, section 4): what
  * a generated machine hands the reader of the value that holds a part, so a list of a list is
  * read by one object made of another and no reader is written inside another's. A record and a
- * union are read by a function the machine declares beside its types.
+ * union are read by a function the machine declares beside its types. Each is a class of its
+ * own, made by the function named for it.
  */
 
-/** The reader of a whole number of at most 32 bits (`readInteger`). */
-inline auto payloadInteger() {
-    return [](const EventPayloadValue &value, auto &into) -> EventPayloadRefusal { return value.readInteger(into); };
-}
+namespace detail {
 
-/** The reader of a 64-bit whole number (`readWide`). */
-inline auto payloadWide() {
-    return [](const EventPayloadValue &value, auto &into) -> EventPayloadRefusal { return value.readWide(into); };
-}
+struct PayloadIntegerReader {
+    template <typename T> EventPayloadRefusal operator()(const EventPayloadValue &value, T &into) const {
+        return value.readInteger(into);
+    }
+};
 
-/** The reader of a fractional value (`readFloating`). */
-inline auto payloadFloating() {
-    return [](const EventPayloadValue &value, auto &into) -> EventPayloadRefusal { return value.readFloating(into); };
-}
+struct PayloadWideReader {
+    template <typename T> EventPayloadRefusal operator()(const EventPayloadValue &value, T &into) const {
+        return value.readWide(into);
+    }
+};
 
-/** The reader of a truth value (`readBool`). */
-inline auto payloadBool() {
-    return [](const EventPayloadValue &value, auto &into) -> EventPayloadRefusal { return value.readBool(into); };
-}
+struct PayloadFloatingReader {
+    template <typename T> EventPayloadRefusal operator()(const EventPayloadValue &value, T &into) const {
+        return value.readFloating(into);
+    }
+};
 
-/** The reader of a text of at most `bound` bytes (`readText`). */
-inline auto payloadText(size_t bound) {
-    return [bound](const EventPayloadValue &value, auto &into) -> EventPayloadRefusal {
+struct PayloadBoolReader {
+    EventPayloadRefusal operator()(const EventPayloadValue &value, bool &into) const {
+        return value.readBool(into);
+    }
+};
+
+struct PayloadTextReader {
+    size_t bound;
+
+    template <typename T> EventPayloadRefusal operator()(const EventPayloadValue &value, T &into) const {
         return value.readText(bound, into);
-    };
-}
+    }
+};
 
-/** The reader of a regular expression of at most `bound` bytes and `states` states (`readRegexp`). */
-inline auto payloadRegexp(size_t bound, uint32_t states) {
-    return [bound, states](const EventPayloadValue &value, auto &into) -> EventPayloadRefusal {
-        return value.readRegexp(bound, states, into);
-    };
-}
+struct PayloadBytesReader {
+    size_t bound;
 
-/** The reader of a byte string of at most `bound` bytes (`readBytes`). */
-inline auto payloadBytes(size_t bound) {
-    return [bound](const EventPayloadValue &value, auto &into) -> EventPayloadRefusal {
+    template <typename T> EventPayloadRefusal operator()(const EventPayloadValue &value, T &into) const {
         return value.readBytes(bound, into);
-    };
-}
+    }
+};
 
-/**
- * The reader of a value of the enum the document names `alias`: the variant `named` answers for
- * the name the wire carries, which is none for a name the enum does not declare
- */
-template <typename Named> auto payloadVariant(Named named, const char *alias) {
-    return [named, alias](const EventPayloadValue &value, auto &into) -> EventPayloadRefusal {
+struct PayloadRegexpReader {
+    size_t bound;
+    uint32_t states;
+
+    template <typename T> EventPayloadRefusal operator()(const EventPayloadValue &value, T &into) const {
+        return value.readRegexp(bound, states, into);
+    }
+};
+
+template <typename Named> struct PayloadVariantReader {
+    Named named;
+    const char *alias;
+
+    template <typename T> EventPayloadRefusal operator()(const EventPayloadValue &value, T &into) const {
         std::string name;
         EventPayloadRefusal refusal = value.readName(name);
         if (!refusal.empty()) {
@@ -2013,26 +2063,113 @@ template <typename Named> auto payloadVariant(Named named, const char *alias) {
         }
         into = *variant;
         return refusal;
-    };
+    }
+};
+
+template <typename Read> struct PayloadOptionalReader {
+    Read read;
+
+    template <typename T> EventPayloadRefusal operator()(const EventPayloadValue &value, T &into) const {
+        return value.readOptional(into, read);
+    }
+};
+
+template <typename Read> struct PayloadListReader {
+    size_t least;
+    size_t bound;
+    Read read;
+
+    template <typename T> EventPayloadRefusal operator()(const EventPayloadValue &value, T &into) const {
+        return value.readListWithin(least, bound, into, read);
+    }
+};
+
+struct PayloadJsonWriter {
+    template <typename T> std::string operator()(const T &value) const {
+        if constexpr (std::is_enum_v<T>) {
+            return EventPayloadFields::json(std::string(sceLogName(value)));
+        } else if constexpr (std::is_integral_v<T> && (sizeof(T) == sizeof(uint64_t))) {
+            return EventPayloadFields::json(std::to_string(value));
+        } else {
+            return EventPayloadFields::json(value);
+        }
+    }
+};
+
+template <typename Write> struct PayloadOptionalJsonWriter {
+    Write write;
+
+    template <typename T> std::string operator()(const T &value) const {
+        return EventPayloadFields::optional(value, write);
+    }
+};
+
+template <typename Write> struct PayloadListJsonWriter {
+    Write write;
+
+    template <typename T> std::string operator()(const T &value) const {
+        return EventPayloadFields::list(value, write);
+    }
+};
+
+}  // namespace detail
+
+/** The reader of a whole number of at most 32 bits (`readInteger`). */
+inline auto payloadInteger() {
+    return detail::PayloadIntegerReader{};
+}
+
+/** The reader of a 64-bit whole number (`readWide`). */
+inline auto payloadWide() {
+    return detail::PayloadWideReader{};
+}
+
+/** The reader of a fractional value (`readFloating`). */
+inline auto payloadFloating() {
+    return detail::PayloadFloatingReader{};
+}
+
+/** The reader of a truth value (`readBool`). */
+inline auto payloadBool() {
+    return detail::PayloadBoolReader{};
+}
+
+/** The reader of a text of at most `bound` bytes (`readText`). */
+inline auto payloadText(size_t bound) {
+    return detail::PayloadTextReader{bound};
+}
+
+/** The reader of a regular expression of at most `bound` bytes and `states` states (`readRegexp`). */
+inline auto payloadRegexp(size_t bound, uint32_t states) {
+    return detail::PayloadRegexpReader{bound, states};
+}
+
+/** The reader of a byte string of at most `bound` bytes (`readBytes`). */
+inline auto payloadBytes(size_t bound) {
+    return detail::PayloadBytesReader{bound};
+}
+
+/**
+ * The reader of a value of the enum the document names `alias`: the variant `named` answers for
+ * the name the wire carries, which is none for a name the enum does not declare
+ */
+template <typename Named> auto payloadVariant(Named named, const char *alias) {
+    return detail::PayloadVariantReader<Named>{named, alias};
 }
 
 /** The reader of a value that may be absent, a present one read by `read` (`readOptional`). */
 template <typename Read> auto payloadOptional(Read read) {
-    return [read](const EventPayloadValue &value, auto &into) -> EventPayloadRefusal {
-        return value.readOptional(into, read);
-    };
+    return detail::PayloadOptionalReader<Read>{read};
 }
 
 /** The reader of a list of `least` to `bound` elements, each read by `read` (`readListWithin`). */
 template <typename Read> auto payloadListWithin(size_t least, size_t bound, Read read) {
-    return [least, bound, read](const EventPayloadValue &value, auto &into) -> EventPayloadRefusal {
-        return value.readListWithin(least, bound, into, read);
-    };
+    return detail::PayloadListReader<Read>{least, bound, read};
 }
 
 /** The reader of a list of at most `bound` elements, each read by `read` (`readList`). */
 template <typename Read> auto payloadList(size_t bound, Read read) {
-    return payloadListWithin(0, bound, read);
+    return payloadListWithin(0U, bound, read);
 }
 
 /*
@@ -2046,26 +2183,17 @@ template <typename Read> auto payloadList(size_t bound, Read read) {
  * its document declares, which the `sceLogName` declared beside its type answers
  */
 inline auto payloadJson() {
-    return [](const auto &value) -> std::string {
-        using T = std::decay_t<decltype(value)>;
-        if constexpr (std::is_enum_v<T>) {
-            return EventPayloadFields::json(std::string(sceLogName(value)));
-        } else if constexpr (std::is_integral_v<T> && sizeof(T) == sizeof(uint64_t)) {
-            return EventPayloadFields::json(std::to_string(value));
-        } else {
-            return EventPayloadFields::json(value);
-        }
-    };
+    return detail::PayloadJsonWriter{};
 }
 
 /** The writer of a value that may be absent, a present one written by `write`. */
 template <typename Write> auto payloadOptionalJson(Write write) {
-    return [write](const auto &value) -> std::string { return EventPayloadFields::optional(value, write); };
+    return detail::PayloadOptionalJsonWriter<Write>{write};
 }
 
 /** The writer of a list, each element written by `write`. */
 template <typename Write> auto payloadListJson(Write write) {
-    return [write](const auto &value) -> std::string { return EventPayloadFields::list(value, write); };
+    return detail::PayloadListJsonWriter<Write>{write};
 }
 
 /**
@@ -2115,7 +2243,7 @@ public:
      * lent it in, which the payload views (docs/adr/0111, D7).
      */
     static std::string length(const std::string &path, size_t held, size_t bound) {
-        return held > bound ? past(path, held, bound) : std::string{};
+        return (held > bound) ? past(path, held, bound) : std::string{};
     }
 
     /** `each(path, element)` holds each element to its own type, at the path of its index. */

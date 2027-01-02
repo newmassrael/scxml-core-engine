@@ -199,11 +199,11 @@ fn the_lift_reads_each_field_by_its_type_at_every_depth() {
     holds(
         &code,
         &[
-            r#"::std::string refusal = ::SCE::Common::EventPayloadFields::decode(meta.data, "{\"late\":[]}", fields);"#,
+            r#"::SCE::Common::EventPayloadRefusal refusal = ::SCE::Common::EventPayloadFields::decode(meta.data, "{\"late\":[]}", fields);"#,
             &format!(
                 "            {{\n                ::SCE::Common::EventPayloadValue sceValue;\n                \
                  refusal = fields.value(\"items\", sceValue);\n                if \
-                 (!refusal.empty()) {{\n                    return refusal;\n                }}\n                \
+                 (!refusal.empty()) {{\n                    return refusal.reason();\n                }}\n                \
                  refusal = {read}List(3u, BatchReaderItemRecordFromPayload)(sceValue, {held}.items);"
             ),
             "inline ::SCE::Common::EventPayloadRefusal BatchReaderItemRecordFromPayload(const \
