@@ -253,21 +253,88 @@ fn expr_error_variants(src: &str) -> usize {
 
 /// The `DiagnosticCode`s the variants of `ExprError` are given, each once, of
 /// whichever family: a refusal of one lane has a `codegen/` code
-/// (`SCE_ERROR_CONTRACT.md` §10.3.1). A count of nothing would read as a claim
-/// that failed, so a function this does not find is said to be missing.
+/// (`SCE_ERROR_CONTRACT.md` §10.3.1).
 fn codes_of_expression_errors(src: &str) -> usize {
-    let opener = "fn expression_fields(";
+    codes_written_by(src, "expression_fields").len()
+}
+
+/// The `DiagnosticCode`s the records `function` of `src` writes are given: those
+/// its own text names, and those of each function an arm of its match hands the
+/// record to, as a refusal two errors share is written once. A count of nothing
+/// would read as a claim that failed, so a function this does not find is said
+/// to be missing.
+fn codes_written_by<'a>(src: &'a str, function: &str) -> BTreeSet<&'a str> {
+    let opener = format!("fn {function}(");
     let lines: Vec<&str> = src.lines().collect();
     let start = lines
         .iter()
-        .position(|l| l.strip_prefix("pub ").unwrap_or(l).starts_with(opener))
+        .position(|l| l.strip_prefix("pub ").unwrap_or(l).starts_with(&opener))
         .unwrap_or_else(|| panic!("no line of the source declares `{opener}`"));
-    lines[start..]
-        .iter()
-        .take_while(|l| **l != "}")
-        .filter_map(|l| l.trim().strip_prefix("code: DiagnosticCode::"))
-        .collect::<BTreeSet<_>>()
-        .len()
+    let mut codes = BTreeSet::new();
+    for line in lines[start..].iter().take_while(|l| **l != "}") {
+        if let Some(code) = line.trim().strip_prefix("code: DiagnosticCode::") {
+            codes.insert(code.trim_end_matches(','));
+        } else if let Some(called) = arm_handed_to(line) {
+            codes.extend(codes_written_by(src, called));
+        }
+    }
+    codes
+}
+
+/// The function an arm of a function's outermost match hands its record to, or
+/// none where `line` ends no such arm: `Error::Variant(held) => named(held),`.
+fn arm_handed_to(line: &str) -> Option<&str> {
+    let arm = line
+        .strip_prefix("        ")
+        .filter(|l| !l.starts_with(' '))?;
+    let (_, value) = arm.split_once(" => ")?;
+    let (name, _) = value.strip_suffix("),")?.split_once('(')?;
+    let is_function = name.starts_with(|c: char| c.is_ascii_lowercase())
+        && name
+            .chars()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_');
+    is_function.then_some(name)
+}
+
+/// A variant whose record another function writes has its code all the same:
+/// `ExprError::TextFacilityNotServed` shares its record with a refusal of a whole
+/// document. Turns red if such an arm is read as giving no code, if one code is
+/// counted twice, or if a call inside a record is followed as an arm is.
+#[test]
+fn a_code_another_function_writes_is_counted_for_the_variant() {
+    let src = "\
+pub fn expression_fields(e: &ExprError) -> DiagnosticPayload {
+    match e {
+        ExprError::Empty => DiagnosticPayload {
+            code: DiagnosticCode::ExpressionEmpty,
+            actual: match e {
+                _ => unread(e),
+            },
+        },
+        ExprError::Facility(refused) => facility_fields(refused),
+        ExprError::Spread {
+            refused,
+        } => facility_fields(refused),
+    }
+}
+
+fn facility_fields(refused: &Refused) -> DiagnosticPayload {
+    DiagnosticPayload {
+        code: DiagnosticCode::CodegenFacility,
+    }
+}
+
+fn unread(e: &ExprError) -> DiagnosticPayload {
+    DiagnosticPayload {
+        code: DiagnosticCode::NoneOfThese,
+    }
+}
+";
+    assert_eq!(
+        codes_written_by(src, "expression_fields"),
+        BTreeSet::from(["CodegenFacility", "ExpressionEmpty"])
+    );
+    assert_eq!(codes_of_expression_errors(src), 2);
 }
 
 /// The variant names of a fieldless enum, in declaration order.
