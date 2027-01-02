@@ -45,7 +45,7 @@ PY
 mutation_case "an infinity is no longer spelled" <<'PY'
 edit("sce/include/common/JsonText.h",
      """    if (std::isinf(value)) {
-        return value > 0 ? "Infinity" : "-Infinity";
+        return (value > 0.0) ? "Infinity" : "-Infinity";
     }
 """,
      "")
@@ -63,22 +63,22 @@ PY
 
 mutation_case "negative zero keeps its sign" <<'PY'
 edit("sce/include/common/JsonText.h",
-     """    if (value == 0.0) {
+     """    if (std::fpclassify(value) == FP_ZERO) {
         return "0";
     }""",
-     """    if (value == 0.0) {
+     """    if (std::fpclassify(value) == FP_ZERO) {
         return std::signbit(value) ? "-0" : "0";
     }""")
 PY
 
 mutation_case "decimal notation ends at 1e20" <<'PY'
 edit("sce/include/common/JsonText.h",
-     "    if (k <= point && point <= 21) {",
-     "    if (k <= point && point <= 20) {")
+     "    if ((k <= point) && (point <= 21)) {",
+     "    if ((k <= point) && (point <= 20)) {")
 PY
 
 mutation_case "decimal notation of a small value reaches 1e-7" <<'PY'
 edit("sce/include/common/JsonText.h",
-     "    } else if (-6 < point && point <= 0) {",
-     "    } else if (-7 < point && point <= 0) {")
+     "    } else if ((-6 < point) && (point <= 0)) {",
+     "    } else if ((-7 < point) && (point <= 0)) {")
 PY

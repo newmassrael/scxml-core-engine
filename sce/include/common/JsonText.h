@@ -24,6 +24,7 @@
 #ifndef SCE_CPP_COMMON_JSON_TEXT_H
 #define SCE_CPP_COMMON_JSON_TEXT_H
 
+#include <array>
 #include <charconv>
 #include <cmath>
 #include <cstddef>
@@ -51,30 +52,25 @@ inline constexpr std::uint32_t MAX_DEPTH = 64;
 /// and holds one number, so it is what a reader that descends by recursion is asked before
 /// the text is handed to it (docs/adr/0087, "Amendment (2026-12-25)").
 [[nodiscard]] inline bool nestsTooDeep(std::string_view text) {
-    std::uint32_t open = 0;
-    for (std::size_t at = 0; at < text.size(); ++at) {
-        switch (text[at]) {
-        case '"':
-            ++at;
-            while (at < text.size() && text[at] != '"') {
-                at += text[at] == '\\' ? 2 : 1;
+    std::uint32_t open = 0U;
+    std::size_t at = 0U;
+    while (at < text.size()) {
+        const char c = text[at];
+        ++at;
+        if (c == '"') {
+            while ((at < text.size()) && (text[at] != '"')) {
+                at += (text[at] == '\\') ? 2U : 1U;
             }
-            break;
-        case '{':
-        case '[':
+            ++at;  // past the closing quote
+        } else if ((c == '{') || (c == '[')) {
             if (open >= MAX_DEPTH) {
                 return true;
             }
             ++open;
-            break;
-        case '}':
-        case ']':
-            if (open > 0) {
+        } else {
+            if (((c == '}') || (c == ']')) && (open > 0U)) {
                 --open;
             }
-            break;
-        default:
-            break;
         }
     }
     return false;
@@ -91,6 +87,38 @@ inline std::string valueNestsTooDeep() {
 
 namespace detail {
 
+/// The digits of a number written in decimal, each at its value.
+inline constexpr std::string_view DECIMAL_DIGITS = "0123456789";
+
+/// The digits of a number written in lowercase hexadecimal, each at its value.
+inline constexpr std::string_view HEX_DIGITS = "0123456789abcdef";
+
+/// The byte `c` is, as a number. Every comparison of a range and every sum takes this, so
+/// no character is read as a number where it stands.
+inline constexpr std::uint32_t byteValue(char c) {
+    return static_cast<std::uint32_t>(static_cast<std::uint8_t>(c));
+}
+
+inline constexpr bool isDigit(char c) {
+    return (byteValue(c) >= byteValue('0')) && (byteValue(c) <= byteValue('9'));
+}
+
+/// The exponent written after the `e` of a scientific text: a sign and its digits.
+inline std::int32_t exponentValue(std::string_view written) {
+    std::int32_t magnitude = 0;
+    for (const char c : written) {
+        if (isDigit(c)) {
+            magnitude = (magnitude * 10) + static_cast<std::int32_t>(byteValue(c) - byteValue('0'));
+        }
+    }
+    return (!written.empty() && (written.front() == '-')) ? -magnitude : magnitude;
+}
+
+/// Whether two doubles, neither of them a NaN, are one value.
+inline bool sameValue(double left, double right) {
+    return !(left < right) && !(left > right);
+}
+
 /// The scientific text in `buffer[0, length)` (`d[.ddd]e[+-]XX`) moved one unit in its
 /// last place, up when `up` and down otherwise, and written back over `buffer` in the
 /// same form: its length, or 0 when it does not fit. Going up from `9.99e+04` gives
@@ -100,47 +128,57 @@ inline std::size_t stepScientific(char *buffer, std::size_t size, std::size_t le
     const std::string_view text(buffer, length);
     const std::size_t marker = text.find('e');
     // The decimal point is the locale's, and the text it is read back from is `printf`'s.
-    const char point = marker > 1 ? text[1] : '.';
+    const char point = (marker > 1U) ? text[1] : '.';
     std::string digits;
-    for (const char c : text.substr(0, marker)) {
-        if (c >= '0' && c <= '9') {
+    const std::string_view mantissa = text.substr(0U, marker);
+    for (const char c : mantissa) {
+        if (isDigit(c)) {
             digits += c;
         }
     }
-    int exponent = std::atoi(std::string(text.substr(marker + 1)).c_str());
+    std::int32_t exponent = exponentValue(text.substr(marker + 1U));
     if (up) {
         std::size_t place = digits.size();
-        while (place > 0 && digits[place - 1] == '9') {
-            digits[--place] = '0';
+        while ((place > 0U) && (digits[place - 1U] == '9')) {
+            --place;
+            digits[place] = '0';
         }
-        if (place == 0) {
+        if (place == 0U) {
             digits[0] = '1';
             ++exponent;
         } else {
-            ++digits[place - 1];
+            digits[place - 1U] = DECIMAL_DIGITS[(byteValue(digits[place - 1U]) - byteValue('0')) + 1U];
         }
-    } else if (digits.find_first_not_of('0', 1) == std::string::npos && digits[0] == '1') {
-        digits.assign(digits.size(), '9');
+    } else if ((digits.find_first_not_of('0', 1U) == std::string::npos) && (digits[0] == '1')) {
+        static_cast<void>(digits.assign(digits.size(), '9'));  // assign returns digits itself
         --exponent;
     } else {
         std::size_t place = digits.size();
-        while (digits[place - 1] == '0') {
-            digits[--place] = '9';
+        while (digits[place - 1U] == '0') {
+            --place;
+            digits[place] = '9';
         }
-        --digits[place - 1];
+        digits[place - 1U] = DECIMAL_DIGITS[(byteValue(digits[place - 1U]) - byteValue('0')) - 1U];
     }
-    std::string out(1, digits[0]);
-    if (digits.size() > 1) {
+    std::string out(1U, digits[0]);
+    if (digits.size() > 1U) {
         out += point;
-        out.append(digits, 1, std::string::npos);
+        static_cast<void>(out.append(digits, 1U, std::string::npos));  // append returns out itself
     }
-    char tail[16];
-    std::snprintf(tail, sizeof tail, "e%+03d", exponent);
-    out += tail;
+    // A sign and two digits at least, as `printf` writes an exponent.
+    const std::int32_t magnitude = std::abs(exponent);
+    out += 'e';
+    out += (exponent < 0) ? '-' : '+';
+    if (magnitude < 10) {
+        out += '0';
+    }
+    out += std::to_string(magnitude);
     if (out.size() >= size) {
-        return 0;
+        return 0U;
     }
-    std::snprintf(buffer, size, "%s", out.c_str());
+    // The terminator too, since the text is read back from `buffer` as a C string. The copy
+    // returns `buffer`.
+    static_cast<void>(std::char_traits<char>::copy(buffer, out.c_str(), out.size() + 1U));
     return out.size();
 }
 
@@ -165,24 +203,25 @@ inline std::size_t stepScientific(char *buffer, std::size_t size, std::size_t le
 /// before the precision is widened. `tests/common/JsonTextTest.cpp` holds the fallback to
 /// the table, and to `to_chars` on a compiler that has both.
 inline std::size_t scientificByPrintf(char *buffer, std::size_t size, double value) {
-    for (int precision = 0; precision <= 17; ++precision) {
-        const int written = std::snprintf(buffer, size, "%.*e", precision, value);
+    for (std::int32_t precision = 0; precision <= 17; ++precision) {
+        const std::int32_t written = std::snprintf(buffer, size, "%.*e", precision, value);
         if (written <= 0) {
             continue;
         }
         const double nearest = std::strtod(buffer, nullptr);
-        if (nearest == value) {
+        if (sameValue(nearest, value)) {
             return static_cast<std::size_t>(written);
         }
-        const std::size_t across = stepScientific(buffer, size, static_cast<std::size_t>(written), nearest < value);
-        if (across != 0 && std::strtod(buffer, nullptr) == value) {
+        const bool below = (nearest < value);
+        const std::size_t across = stepScientific(buffer, size, static_cast<std::size_t>(written), below);
+        if ((across != 0U) && sameValue(std::strtod(buffer, nullptr), value)) {
             return across;
         }
     }
-    return 0;  // not reached: 17 significant digits read back every double
+    return 0U;  // not reached: 17 significant digits read back every double
 }
 
-#if defined(__cpp_lib_to_chars) && __cpp_lib_to_chars >= 201611L
+#if defined(__cpp_lib_to_chars) && (__cpp_lib_to_chars >= 201611L)
 #define SCE_JSON_TEXT_HAS_FLOAT_TO_CHARS 1
 
 inline std::size_t scientificByToChars(char *buffer, std::size_t size, double value) {
@@ -200,53 +239,55 @@ inline std::size_t scientific(char *buffer, std::size_t size, double value) {
 #endif
 
 /// `numberText` over a chosen way of getting the shortest scientific digits.
-template <typename Scientific> inline std::string numberTextWith(double value, Scientific scientific) {
+template <typename Scientific> inline std::string numberTextWith(double value, Scientific shortestDigits) {
     if (std::isnan(value)) {
         return "NaN";
     }
     if (std::isinf(value)) {
-        return value > 0 ? "Infinity" : "-Infinity";
+        return (value > 0.0) ? "Infinity" : "-Infinity";
     }
-    if (value == 0.0) {
+    if (std::fpclassify(value) == FP_ZERO) {
         return "0";
     }
-    char buffer[40];
-    const std::size_t length = scientific(buffer, sizeof buffer, std::fabs(value));
-    const std::string_view text(buffer, length);
+    std::array<char, 40> buffer{};
+    const std::size_t length = shortestDigits(buffer.data(), buffer.size(), std::fabs(value));
+    const std::string_view text(buffer.data(), length);
     const std::size_t marker = text.find('e');
     std::string digits;
-    for (const char c : text.substr(0, marker)) {
+    const std::string_view mantissa = text.substr(0U, marker);
+    for (const char c : mantissa) {
         // Digits only: the decimal point a locale writes is not one of them.
-        if (c >= '0' && c <= '9') {
+        if (isDigit(c)) {
             digits += c;
         }
     }
     // The exponent is a sign and at least two digits.
-    const int exponent = std::atoi(std::string(text.substr(marker + 1)).c_str());
+    const std::int32_t exponent = exponentValue(text.substr(marker + 1U));
     // The value is `0.<digits> * 10^point`; the specification's `k` and `n`.
-    const int k = static_cast<int>(digits.size());
-    const int point = exponent + 1;
-    std::string out = value < 0 ? "-" : "";
-    if (k <= point && point <= 21) {
+    const std::int32_t k = static_cast<std::int32_t>(digits.size());
+    const std::int32_t point = exponent + 1;
+    std::string out = (value < 0.0) ? "-" : "";
+    // Each `append` returns `out` itself, which is cast away.
+    if ((k <= point) && (point <= 21)) {
         out += digits;
-        out.append(static_cast<std::size_t>(point - k), '0');
-    } else if (0 < point && point <= 21) {
-        out.append(digits, 0, static_cast<std::size_t>(point));
+        static_cast<void>(out.append(static_cast<std::size_t>(point - k), '0'));
+    } else if ((0 < point) && (point <= 21)) {
+        static_cast<void>(out.append(digits, 0U, static_cast<std::size_t>(point)));
         out += '.';
-        out.append(digits, static_cast<std::size_t>(point), std::string::npos);
-    } else if (-6 < point && point <= 0) {
+        static_cast<void>(out.append(digits, static_cast<std::size_t>(point), std::string::npos));
+    } else if ((-6 < point) && (point <= 0)) {
         out += "0.";
-        out.append(static_cast<std::size_t>(-point), '0');
+        static_cast<void>(out.append(static_cast<std::size_t>(-point), '0'));
         out += digits;
     } else {
-        const int power = point - 1;
+        const std::int32_t power = point - 1;
         out += digits[0];
         if (k > 1) {
             out += '.';
-            out.append(digits, 1, std::string::npos);
+            static_cast<void>(out.append(digits, 1U, std::string::npos));
         }
         out += 'e';
-        out += power < 0 ? '-' : '+';
+        out += (power < 0) ? '-' : '+';
         out += std::to_string(std::abs(power));
     }
     return out;
@@ -273,43 +314,30 @@ inline std::string numberText(double value) {
 
 /// Append `text` to `out` as the body of a JSON string: escaped, unquoted.
 inline void appendEscaped(std::string &out, std::string_view text) {
-    static constexpr char kHex[] = "0123456789abcdef";
     for (const char c : text) {
-        switch (c) {
-        case '"':
+        // The byte and not the `char`, which is signed on the common ABIs: a signed
+        // comparison reads every UTF-8 byte above 0x7F as a control character.
+        const std::uint32_t byte = detail::byteValue(c);
+        if (c == '"') {
             out += "\\\"";
-            break;
-        case '\\':
+        } else if (c == '\\') {
             out += "\\\\";
-            break;
-        case '\b':
+        } else if (c == '\b') {
             out += "\\b";
-            break;
-        case '\f':
+        } else if (c == '\f') {
             out += "\\f";
-            break;
-        case '\n':
+        } else if (c == '\n') {
             out += "\\n";
-            break;
-        case '\r':
+        } else if (c == '\r') {
             out += "\\r";
-            break;
-        case '\t':
+        } else if (c == '\t') {
             out += "\\t";
-            break;
-        default: {
-            // Compared as a byte: `char` is signed on the common ABIs, and a
-            // signed comparison reads every UTF-8 byte above 0x7F as a
-            // control character.
-            const auto byte = static_cast<unsigned char>(c);
-            if (byte < 0x20u) {
-                out += "\\u00";
-                out += kHex[byte >> 4];
-                out += kHex[byte & 0x0Fu];
-            } else {
-                out += c;
-            }
-        }
+        } else if (byte < 0x20U) {
+            out += "\\u00";
+            out += detail::HEX_DIGITS[byte >> 4U];
+            out += detail::HEX_DIGITS[byte & 0x0FU];
+        } else {
+            out += c;
         }
     }
 }
@@ -325,7 +353,7 @@ inline std::string escaped(std::string_view text) {
 /// `text` as a JSON string: escaped and quoted.
 inline std::string quoted(std::string_view text) {
     std::string out;
-    out.reserve(text.size() + 2);
+    out.reserve(text.size() + 2U);
     out += '"';
     appendEscaped(out, text);
     out += '"';
