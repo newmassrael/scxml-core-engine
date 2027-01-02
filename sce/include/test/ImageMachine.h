@@ -158,7 +158,7 @@ private:
 
         bool parallel = false;
         for (const State &row : component_.states) {
-            parallel = parallel || (row.kindInitial >> 14) == SCE_STATE_KIND_PARALLEL;
+            parallel = parallel || (row.kindInitial >> 14) == ::SCE::Engine::SCE_STATE_KIND_PARALLEL;
         }
         tables_.states = stateRows_.data();
         tables_.histories = historyRows_.empty() ? nullptr : historyRows_.data();
