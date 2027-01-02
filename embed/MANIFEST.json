@@ -1,9 +1,9 @@
 {
   "clang_version": "Ubuntu clang version 19.1.1 (1ubuntu1~24.04.2)",
-  "embed_version": "b498766",
+  "embed_version": "617d25b",
   "non_self_contained_headers": [],
   "schema": "sce-embed-manifest.v1",
-  "symbol_count": 988,
+  "symbol_count": 1001,
   "symbols": [
     {
       "header": "GuardUtils.h",
@@ -258,31 +258,31 @@
       "header": "common/EventPayloadLift.h",
       "kind": "function",
       "name": "SCE::Common::payloadBool",
-      "signature": " SCE::Common::payloadBool(lambda at common/EventPayloadLift.h:1975:12) ()"
+      "signature": "detail::PayloadBoolReader SCE::Common::payloadBool()"
     },
     {
       "header": "common/EventPayloadLift.h",
       "kind": "function",
       "name": "SCE::Common::payloadBytes",
-      "signature": " SCE::Common::payloadBytes(lambda at common/EventPayloadLift.h:1994:12) (size_t)"
+      "signature": "detail::PayloadBytesReader SCE::Common::payloadBytes(size_t)"
     },
     {
       "header": "common/EventPayloadLift.h",
       "kind": "function",
       "name": "SCE::Common::payloadFloating",
-      "signature": " SCE::Common::payloadFloating(lambda at common/EventPayloadLift.h:1970:12) ()"
+      "signature": "detail::PayloadFloatingReader SCE::Common::payloadFloating()"
     },
     {
       "header": "common/EventPayloadLift.h",
       "kind": "function",
       "name": "SCE::Common::payloadInteger",
-      "signature": " SCE::Common::payloadInteger(lambda at common/EventPayloadLift.h:1960:12) ()"
+      "signature": "detail::PayloadIntegerReader SCE::Common::payloadInteger()"
     },
     {
       "header": "common/EventPayloadLift.h",
       "kind": "function",
       "name": "SCE::Common::payloadJson",
-      "signature": " SCE::Common::payloadJson(lambda at common/EventPayloadLift.h:2049:12) ()"
+      "signature": "detail::PayloadJsonWriter SCE::Common::payloadJson()"
     },
     {
       "header": "common/EventPayloadLift.h",
@@ -318,13 +318,13 @@
       "header": "common/EventPayloadLift.h",
       "kind": "function",
       "name": "SCE::Common::payloadRegexp",
-      "signature": " SCE::Common::payloadRegexp(lambda at common/EventPayloadLift.h:1987:12) (size_t, uint32_t)"
+      "signature": "detail::PayloadRegexpReader SCE::Common::payloadRegexp(size_t, uint32_t)"
     },
     {
       "header": "common/EventPayloadLift.h",
       "kind": "function",
       "name": "SCE::Common::payloadText",
-      "signature": " SCE::Common::payloadText(lambda at common/EventPayloadLift.h:1980:12) (size_t)"
+      "signature": "detail::PayloadTextReader SCE::Common::payloadText(size_t)"
     },
     {
       "header": "common/EventPayloadLift.h",
@@ -336,7 +336,123 @@
       "header": "common/EventPayloadLift.h",
       "kind": "function",
       "name": "SCE::Common::payloadWide",
-      "signature": " SCE::Common::payloadWide(lambda at common/EventPayloadLift.h:1965:12) ()"
+      "signature": "detail::PayloadWideReader SCE::Common::payloadWide()"
+    },
+    {
+      "header": "common/EventPayloadLift.h",
+      "kind": "struct",
+      "members": [
+        "field Named named",
+        "field const char * alias",
+        "template FunctionTemplateDecl operator()"
+      ],
+      "name": "SCE::Common::detail::PayloadVariantReader<T>"
+    },
+    {
+      "header": "common/EventPayloadLift.h",
+      "kind": "struct",
+      "members": [
+        "field Read read",
+        "field size_t bound",
+        "field size_t least",
+        "template FunctionTemplateDecl operator()"
+      ],
+      "name": "SCE::Common::detail::PayloadListReader<T>"
+    },
+    {
+      "header": "common/EventPayloadLift.h",
+      "kind": "struct",
+      "members": [
+        "field Read read",
+        "template FunctionTemplateDecl operator()"
+      ],
+      "name": "SCE::Common::detail::PayloadOptionalReader<T>"
+    },
+    {
+      "header": "common/EventPayloadLift.h",
+      "kind": "struct",
+      "members": [
+        "field Write write",
+        "template FunctionTemplateDecl operator()"
+      ],
+      "name": "SCE::Common::detail::PayloadListJsonWriter<T>"
+    },
+    {
+      "header": "common/EventPayloadLift.h",
+      "kind": "struct",
+      "members": [
+        "field Write write",
+        "template FunctionTemplateDecl operator()"
+      ],
+      "name": "SCE::Common::detail::PayloadOptionalJsonWriter<T>"
+    },
+    {
+      "header": "common/EventPayloadLift.h",
+      "kind": "struct",
+      "members": [
+        "field size_t bound",
+        "field uint32_t states",
+        "template FunctionTemplateDecl operator()"
+      ],
+      "name": "SCE::Common::detail::PayloadRegexpReader"
+    },
+    {
+      "header": "common/EventPayloadLift.h",
+      "kind": "struct",
+      "members": [
+        "field size_t bound",
+        "template FunctionTemplateDecl operator()"
+      ],
+      "name": "SCE::Common::detail::PayloadBytesReader"
+    },
+    {
+      "header": "common/EventPayloadLift.h",
+      "kind": "struct",
+      "members": [
+        "field size_t bound",
+        "template FunctionTemplateDecl operator()"
+      ],
+      "name": "SCE::Common::detail::PayloadTextReader"
+    },
+    {
+      "header": "common/EventPayloadLift.h",
+      "kind": "struct",
+      "members": [
+        "method EventPayloadRefusal (const EventPayloadValue &, bool &) const operator()"
+      ],
+      "name": "SCE::Common::detail::PayloadBoolReader"
+    },
+    {
+      "header": "common/EventPayloadLift.h",
+      "kind": "struct",
+      "members": [
+        "template FunctionTemplateDecl operator()"
+      ],
+      "name": "SCE::Common::detail::PayloadFloatingReader"
+    },
+    {
+      "header": "common/EventPayloadLift.h",
+      "kind": "struct",
+      "members": [
+        "template FunctionTemplateDecl operator()"
+      ],
+      "name": "SCE::Common::detail::PayloadIntegerReader"
+    },
+    {
+      "header": "common/EventPayloadLift.h",
+      "kind": "struct",
+      "members": [
+        "template FunctionTemplateDecl operator()"
+      ],
+      "name": "SCE::Common::detail::PayloadJsonWriter"
+    },
+    {
+      "header": "common/EventPayloadLift.h",
+      "kind": "struct",
+      "members": [
+        "template FunctionTemplateDecl operator()"
+      ],
+      "name": "SCE::Common::detail::PayloadWideReader"
     },
     {
       "header": "common/EventTypeHelper.h",
