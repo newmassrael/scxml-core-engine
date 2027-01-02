@@ -671,7 +671,7 @@ impl<'m> Writer<'m> {
                 typed,
                 "Set(Str)",
                 &format!("{prefix}Invokers"),
-                &self.invokers_set(&[]),
+                &self.invokers_set(),
             ));
             text.push_str(&definition(
                 typed,
@@ -896,11 +896,12 @@ impl<'m> Writer<'m> {
             &format!("{prefix}InvokeAfter(state, acc, data, event, conf)"),
             &case_text(&arms),
         ));
+        self.values.invokers = invokers;
         text.push_str(&definition(
             typed,
             "Set(Str)",
             &format!("{prefix}Invokers"),
-            &self.invokers_set(&invokers),
+            &self.invokers_set(),
         ));
         let start = if starts.is_empty() {
             "{[v \\in {} |-> 0]}".to_string()
@@ -934,22 +935,18 @@ impl<'m> Writer<'m> {
             &format!("{prefix}Invoke(state, data, event, conf, sv)"),
             &format!("{prefix}InvokeAfter(state, {{NoAnswer(sv)}}, data, event, conf)"),
         ));
-        self.values.invokers = invokers;
         self.values.awaiting = awaiting;
         text
     }
 
-    /// The set `Invokers` holds: each state of `seams`, which call a seam,
-    /// and each state that starts a child the model composes (docs/adr/0214,
-    /// the amendment of 2026-12-09, S20), in the tables' order.
-    fn invokers_set(&self, seams: &[String]) -> String {
+    /// The set `Invokers` holds: each state that invokes
+    /// ([`super::ModelTables::invokes`]), in the tables' order.
+    fn invokers_set(&self) -> String {
         let quoted: Vec<String> = self
             .values
             .order
             .iter()
-            .filter(|state| {
-                seams.contains(state) || self.children.iter().any(|child| child.state == **state)
-            })
+            .filter(|state| self.values.invokes(state))
             .map(|state| tla_string(state))
             .collect();
         format!("{{{}}}", quoted.join(", "))

@@ -9845,8 +9845,10 @@ mod tests {
     /// docs/adr/0214, the amendment of 2026-12-09, S21: the desk
     /// teller_desk.scxml is told what its child answers by a target the child
     /// computes: the answer is an event of the desk's own table, and the
-    /// child's step puts it on the desk's queue. Turns red if a declared
-    /// `#_parent` is refused, or its event is no event of the parent.
+    /// child's step puts it on the desk's queue. The child starts as the desk
+    /// enters its first state, which leaves that state to invoke. Turns red if
+    /// a declared `#_parent` is refused, its event is no event of the parent,
+    /// or the flat module's entry leaves no child to start.
     #[test]
     fn a_desk_is_told_what_its_child_answers_by_a_target_it_computes() {
         let desk = written_of(
@@ -9859,6 +9861,13 @@ mod tests {
             desk.text.contains("QueueCat(externalQueue, Up1(c1_told')"),
             "{}",
             desk.text
+        );
+        assert!(
+            desk.machine
+                .flat
+                .contains("!.conf.s_open = TRUE, !.inv = @ \\cup {\"open\"}"),
+            "{}",
+            desk.machine.flat
         );
     }
 

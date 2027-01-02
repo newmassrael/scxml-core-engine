@@ -249,8 +249,13 @@ fn longest(tables: &ModelTables) -> u64 {
         )
         .max()
         .unwrap_or(0);
+    let invoking = tables
+        .order
+        .iter()
+        .filter(|state| tables.invokes(state))
+        .count();
     u64::from(sequence)
-        .max(u64::try_from(tables.invokers.len()).unwrap_or(u64::MAX))
+        .max(u64::try_from(invoking).unwrap_or(u64::MAX))
         .max(1)
 }
 
@@ -915,9 +920,9 @@ impl<'a> Flat<'a> {
         Cond::atom(format!("{hist}.{}.{}", self.field(h), self.field(s)))
     }
 
-    /// Whether `s` invokes a seam (the table `Invokers`).
+    /// Whether `s` invokes, a seam or a child (the table `Invokers`).
     fn invokes(&self, s: usize) -> bool {
-        self.doc.tables.invokers.contains(&self.doc.ids[s])
+        self.doc.tables.invokes(&self.doc.ids[s])
     }
 
     /// The done event of `s` (the table `Done`).

@@ -4,6 +4,7 @@
   structure, by the textbook, cost ignored, decided without asking, the reasons and the alternatives recorded here).
 - Date: 2026-12-08
 - Amended 2026-12-09: D2, a target that names a session by its id is read by one function in every lane.
+- Amended 2027-01-02: S20, a child a state starts is started: the flat module left it unstarted.
 - Amended 2027-01-02: S21, what a child sends `#_parent` by a `targetexpr` is composed as what it sends there by name.
 - Amended by: ADR 0240, in S15: a `sce-static` document reads `_event.invokeid` beside the origin, which the model of a
   document refuses by name.
@@ -933,6 +934,14 @@ of its own (Lamport, *Specifying Systems*, chapter 10), with the order the runti
   on the path from the machine to a copy invokes itself, and its tree of sessions is infinite: it is refused by
   name, `a document that invokes itself, whose sessions are no finite family`. The machine's own session is the
   one it was, of which a property, an observation and a scenario say what they said; a copy is said by none.
+
+  *Amended 2027-01-02.* No copy started. The states that invoke were written twice: the table `Invokers` held those
+  that call a seam and those that start a child, and the flat module's entries, which put a state among the ones left
+  to invoke, asked for the first alone. So the machine's `Call` was never enabled for a child, every send to it raised
+  `error.communication`, and a verdict was of a machine whose children were never there. One function answers both now
+  (`ModelTables::invokes`). The fixture's `teller_desk.scxml` showed it: its `TELLER-2`, which holds only where the
+  child starts and answers, was found violated. A property that holds whether or not a child starts shows nothing of
+  one, so a pair that judges a composition states one that does not.
 - **S21. What is composed.** An `<invoke>` of the SCXML processor that names a document beside the invoking one by
   its `src` and writes its `id`. Each other part of one is refused by name: `srcexpr` and `typeexpr`, a child
   written in `<content>` or taken from the standard library, `<param>` and `namelist` (values handed to the

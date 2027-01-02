@@ -2462,8 +2462,9 @@ pub struct ModelTables {
     /// it whole (docs/adr/0156, D17).
     pub past_tlc: Vec<i128>,
     /// Each state that calls a seam, in document order (docs/adr/0170, the
-    /// amendment in order step 8): `DocInvokers` holds them, and the states
-    /// of the children the model composes ([`Self::children`]).
+    /// amendment in order step 8). The states of the children the model
+    /// composes ([`Self::children`]) are none of them: `DocInvokers` holds
+    /// both ([`Self::invokes`]).
     pub invokers: Vec<String>,
     /// The id of each `<invoke>` whose call waits (docs/adr/0243, D1), in
     /// document order: its completion is held until a step of the
@@ -2570,6 +2571,18 @@ pub struct ModelTables {
     /// them has (docs/adr/0163, "Amendment (2026-12-27)", V5).
     pub json_reads: BTreeSet<MemberRead>,
     pub json_objects: Vec<ExploredObject>,
+}
+
+impl ModelTables {
+    /// Whether `state` is one `DocInvokers` holds: it calls a seam, or starts
+    /// a child the model composes (docs/adr/0214, the amendment of 2026-12-09,
+    /// S20). Once it is entered, the end of the macrostep owes it what it
+    /// invokes. The table and the flat module's entries and exits ask it here,
+    /// so that neither can hold a state the other does not.
+    pub fn invokes(&self, state: &str) -> bool {
+        self.invokers.iter().any(|invoker| invoker == state)
+            || self.children.iter().any(|child| child.state == state)
+    }
 }
 
 /// An `<invoke>` of a child session a model composes (docs/adr/0214, the
@@ -22514,7 +22527,9 @@ DocSeamLedgerBytes4Optional == {Absent} \cup {Present(v) : v \in DocSeamLedgerBy
     /// where it runs and fails where it does not; and the child's end is an
     /// event the document takes. Turns red if the child is not held, its field
     /// is not declared or not cleared as `busy` exits, `busy` is not among
-    /// the invokers or its call answers something, the send is written
+    /// the invokers or its call answers something, the flat module's step
+    /// into `busy` leaves it no child to start or its exit keeps one (a child
+    /// so composed never starts), the send is written
     /// without its test of the field, or `done.invoke.kid` is not the
     /// child's end.
     #[test]
@@ -22554,6 +22569,8 @@ DocSeamLedgerBytes4Optional == {Absent} \cup {Present(v) : v \in DocSeamLedgerBy
             "._x_invoked_1 THEN ",
             " ELSE Failed(",
             "[to |-> \"#_kid\"",
+            "!.inv = @ \\cup {\"busy\"}",
+            "!.inv = @ \\ (",
         ] {
             assert!(text.contains(expected), "missing {expected:?} in\n{text}");
         }
