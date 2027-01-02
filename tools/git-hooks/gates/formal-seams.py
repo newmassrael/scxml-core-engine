@@ -65,7 +65,7 @@
               # What the runtime takes in turn, by a dependency or by a path
               # in a source, and the text tables its packages' tests hold.
               "backends/rust/decimal/**", "backends/rust/regexp/**",
-              "backends/rust/formal-spec/**",
+              "backends/rust/text/**", "backends/rust/formal-spec/**",
               "tests/forge/expected/views/**", "tests/json_text/**",
               "unicode/NormalizationTest.txt",
               # The workspace the crates are members of, its lock, and cargo's
