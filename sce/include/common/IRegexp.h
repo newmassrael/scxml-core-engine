@@ -4,6 +4,7 @@
 #ifndef SCE_CPP_COMMON_I_REGEXP_H
 #define SCE_CPP_COMMON_I_REGEXP_H
 
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <string>
@@ -36,13 +37,13 @@ public:
         /** @brief Whether the text is an I-Regexp */
         bool valid = false;
         /** @brief Its automaton's states, the accepting state among them, held at `kCeiling` past it */
-        uint64_t states = 0;
+        uint64_t states = 0U;
         /** @brief The byte of the text where RFC 9485's grammar stops, for a text that is none */
-        size_t stop = 0;
+        size_t stop = 0U;
     };
 
     /** @brief Where a count stops: past every bound a build names */
-    static constexpr uint64_t kCeiling = uint64_t{1} << 62;
+    static constexpr uint64_t kCeiling = uint64_t{1U} << 62U;
 
     /**
      * @brief Why `verdict` is no value of a type whose automaton has at most `states` states,
@@ -84,21 +85,21 @@ public:
         std::vector<Group> frames;
         Group group;
         while (!reader.end()) {
-            const uint32_t c = reader.peek();
+            const char32_t c = reader.peek();
             const size_t at = reader.at;
-            uint64_t atom = 1;
-            if (c == '|') {
+            uint64_t atom = 1U;
+            if (c == U'|') {
                 reader.bump();
                 group.alternative();
                 continue;
             }
-            if (c == '(') {
+            if (c == U'(') {
                 reader.bump();
                 frames.push_back(group);
                 group = Group{};
                 continue;
             }
-            if (c == ')') {
+            if (c == U')') {
                 if (frames.empty()) {
                     return stopped(reader.offset(at));
                 }
@@ -106,13 +107,13 @@ public:
                 atom = group.close();
                 group = frames.back();
                 frames.pop_back();
-            } else if (c == '*' || c == '+' || c == '?' || c == '{' || c == ']' || c == '}') {
+            } else if ((c == U'*') || (c == U'+') || (c == U'?') || (c == U'{') || (c == U']') || (c == U'}')) {
                 return stopped(reader.offset(at));
-            } else if (c == '[') {
+            } else if (c == U'[') {
                 if (!reader.classExpr()) {
                     return stopped(reader.stop);
                 }
-            } else if (c == '\\') {
+            } else if (c == U'\\') {
                 if (!reader.escape()) {
                     return stopped(reader.stop);
                 }
@@ -129,21 +130,21 @@ public:
         }
         Verdict verdict;
         verdict.valid = true;
-        verdict.states = add(group.close(), 1);
+        verdict.states = add(group.close(), uint64_t{1U});
         return verdict;
     }
 
 private:
     static uint64_t add(uint64_t a, uint64_t b) {
         const uint64_t sum = a + b;
-        return sum < kCeiling ? sum : kCeiling;
+        return (sum < kCeiling) ? sum : kCeiling;
     }
 
     static uint64_t times(uint64_t a, uint64_t b) {
-        if (a == 0 || b == 0) {
-            return 0;
+        if ((a == 0U) || (b == 0U)) {
+            return uint64_t{0U};
         }
-        return a > kCeiling / b ? kCeiling : add(a * b, 0);
+        return (a > (kCeiling / b)) ? kCeiling : add(a * b, uint64_t{0U});
     }
 
     static Verdict stopped(size_t at) {
@@ -155,44 +156,53 @@ private:
     /** One group while it is open: the states of its alternatives read so far, and of its branch */
     struct Group {
         bool hasAlternatives = false;
-        uint64_t alternatives = 0;
-        uint64_t branch = 0;
+        uint64_t alternatives = 0U;
+        uint64_t branch = 0U;
 
         void alternative() {
             alternatives = close();
             hasAlternatives = true;
-            branch = 0;
+            branch = 0U;
         }
 
         uint64_t close() const {
-            return hasAlternatives ? add(add(alternatives, branch), 1) : branch;
+            return hasAlternatives ? add(add(alternatives, branch), uint64_t{1U}) : branch;
         }
     };
 
     /** The text's code points, each with the byte it starts at, and where the reading stands */
     struct Reader {
-        std::vector<uint32_t> points;
+        std::vector<char32_t> points;
         std::vector<size_t> starts;
-        size_t at = 0;
-        size_t stop = 0;
+        size_t at = 0U;
+        size_t stop = 0U;
 
         explicit Reader(std::string_view text) {
-            size_t byte = 0;
+            size_t byte = 0U;
             while (byte < text.size()) {
-                const auto lead = static_cast<unsigned char>(text[byte]);
-                const size_t width = lead < 0x80 ? 1 : lead < 0xE0 ? 2 : lead < 0xF0 ? 3 : 4;
-                uint32_t point = width == 1   ? lead
-                                 : width == 2 ? (lead & 0x1Fu)
-                                 : width == 3 ? (lead & 0x0Fu)
-                                              : (lead & 0x07u);
-                for (size_t i = 1; i < width && byte + i < text.size(); ++i) {
-                    point = (point << 6) | (static_cast<unsigned char>(text[byte + i]) & 0x3Fu);
+                const uint32_t lead = byteAt(text, byte);
+                const size_t width = (lead < 0x80U)   ? size_t{1U}
+                                     : (lead < 0xE0U) ? size_t{2U}
+                                     : (lead < 0xF0U) ? size_t{3U}
+                                                      : size_t{4U};
+                uint32_t point = (width == 1U)   ? lead
+                                 : (width == 2U) ? (lead & 0x1FU)
+                                 : (width == 3U) ? (lead & 0x0FU)
+                                                 : (lead & 0x07U);
+                const size_t past = std::min(byte + width, text.size());
+                for (size_t i = byte + 1U; i < past; ++i) {
+                    point = (point << 6U) | (byteAt(text, i) & 0x3FU);
                 }
-                points.push_back(point);
+                points.push_back(static_cast<char32_t>(point));
                 starts.push_back(byte);
                 byte += width;
             }
             starts.push_back(text.size());
+        }
+
+        /** The byte of `text` at `index`, as the number it holds */
+        static uint32_t byteAt(std::string_view text, size_t index) {
+            return static_cast<uint32_t>(std::char_traits<char>::to_int_type(text[index]));
         }
 
         bool end() const {
@@ -200,12 +210,12 @@ private:
         }
 
         /** The code point `ahead` past the one the reading stands at; 0 past the end, which no text holds */
-        uint32_t peek(size_t ahead = 0) const {
-            return at + ahead < points.size() ? points[at + ahead] : 0;
+        char32_t peek(size_t ahead = 0U) const {
+            return ((at + ahead) < points.size()) ? points[at + ahead] : U'\0';
         }
 
-        bool has(size_t ahead = 0) const {
-            return at + ahead < points.size();
+        bool has(size_t ahead = 0U) const {
+            return (at + ahead) < points.size();
         }
 
         void bump() {
@@ -215,7 +225,7 @@ private:
         }
 
         size_t offset(size_t point) const {
-            return starts[point < starts.size() ? point : starts.size() - 1];
+            return starts[(point < starts.size()) ? point : (starts.size() - 1U)];
         }
 
         bool fail(size_t point) {
@@ -223,8 +233,8 @@ private:
             return false;
         }
 
-        bool expect(uint32_t want) {
-            if (has() && peek() == want) {
+        bool expect(char32_t want) {
+            if (has() && (peek() == want)) {
                 bump();
                 return true;
             }
@@ -232,37 +242,37 @@ private:
         }
 
         /** A SingleCharEsc, from the character after its backslash, into `out` */
-        bool single(uint32_t &out) {
+        bool single(char32_t &out) {
             const size_t from = at;
             if (!has()) {
                 return fail(from);
             }
-            const uint32_t c = peek();
+            const char32_t c = peek();
             switch (c) {
-            case '(':
-            case ')':
-            case '*':
-            case '+':
-            case '-':
-            case '.':
-            case '?':
-            case '[':
-            case '\\':
-            case ']':
-            case '^':
-            case '{':
-            case '|':
-            case '}':
+            case U'(':
+            case U')':
+            case U'*':
+            case U'+':
+            case U'-':
+            case U'.':
+            case U'?':
+            case U'[':
+            case U'\\':
+            case U']':
+            case U'^':
+            case U'{':
+            case U'|':
+            case U'}':
                 out = c;
                 break;
-            case 'n':
-                out = 0x0A;
+            case U'n':
+                out = U'\n';
                 break;
-            case 'r':
-                out = 0x0D;
+            case U'r':
+                out = U'\r';
                 break;
-            case 't':
-                out = 0x09;
+            case U't':
+                out = U'\t';
                 break;
             default:
                 return fail(from);
@@ -272,22 +282,22 @@ private:
         }
 
         /** The second letters of the General Category values the group `major` holds; null for no group */
-        static const char *minors(uint32_t major) {
+        static const char32_t *minors(char32_t major) {
             switch (major) {
-            case 'L':
-                return "lmotu";
-            case 'M':
-                return "cen";
-            case 'N':
-                return "dlo";
-            case 'P':
-                return "cdefios";
-            case 'Z':
-                return "lps";
-            case 'S':
-                return "ckmo";
-            case 'C':
-                return "cfno";
+            case U'L':
+                return U"lmotu";
+            case U'M':
+                return U"cen";
+            case U'N':
+                return U"dlo";
+            case U'P':
+                return U"cdefios";
+            case U'Z':
+                return U"lps";
+            case U'S':
+                return U"ckmo";
+            case U'C':
+                return U"cfno";
             default:
                 return nullptr;
             }
@@ -296,46 +306,45 @@ private:
         /** A catEsc or complEsc, from its `p` or `P` */
         bool category() {
             bump();
-            if (!expect('{')) {
+            if (!expect(U'{')) {
                 return false;
             }
-            const char *named = has() ? minors(peek()) : nullptr;
+            const char32_t *named = has() ? minors(peek()) : nullptr;
             if (named == nullptr) {
                 return fail(at);
             }
             bump();
-            if (!has() || peek() != '}') {
-                if (!has() || peek() > 0x7F ||
-                    std::string_view(named).find(static_cast<char>(peek())) == std::string_view::npos) {
+            if (!has() || (peek() != U'}')) {
+                if (!has() || (std::u32string_view(named).find(peek()) == std::u32string_view::npos)) {
                     return fail(at);
                 }
                 bump();
             }
-            return expect('}');
+            return expect(U'}');
         }
 
         /** An escape outside a class, from its backslash */
         bool escape() {
             bump();
-            if (has() && (peek() == 'p' || peek() == 'P')) {
+            if (has() && ((peek() == U'p') || (peek() == U'P'))) {
                 return category();
             }
-            uint32_t ignored = 0;
+            char32_t ignored = U'\0';
             return single(ignored);
         }
 
         /** A CCchar into `out`: any character but `[`, `]`, `-` and the backslash, or a SingleCharEsc */
-        bool classChar(uint32_t &out) {
+        bool classChar(char32_t &out) {
             const size_t from = at;
             if (!has()) {
                 return fail(from);
             }
-            const uint32_t c = peek();
-            if (c == '[' || c == ']' || c == '-') {
+            const char32_t c = peek();
+            if ((c == U'[') || (c == U']') || (c == U'-')) {
                 return fail(from);
             }
             bump();
-            if (c == '\\') {
+            if (c == U'\\') {
                 return single(out);
             }
             out = c;
@@ -345,47 +354,47 @@ private:
         /** A charClassExpr, from its `[` to its `]` */
         bool classExpr() {
             bump();
-            if (has() && peek() == '^') {
+            if (has() && (peek() == U'^')) {
                 bump();
             }
-            size_t items = 0;
-            if (has() && peek() == '-') {
+            size_t items = 0U;
+            if (has() && (peek() == U'-')) {
                 bump();
                 ++items;
             }
-            for (;;) {
+            while (true) {
                 const size_t from = at;
-                if (has() && peek() == ']') {
-                    if (items == 0) {
+                if (has() && (peek() == U']')) {
+                    if (items == 0U) {
                         return fail(from);
                     }
                     bump();
                     return true;
                 }
-                if (has() && peek() == '-') {
+                if (has() && (peek() == U'-')) {
                     // A hyphen that ends no range stands last.
                     bump();
-                    if (!has() || peek() != ']') {
+                    if (!has() || (peek() != U']')) {
                         return fail(at);
                     }
-                } else if (has() && peek() == '\\' && has(1) && (peek(1) == 'p' || peek(1) == 'P')) {
+                } else if (has() && (peek() == U'\\') && has(1U) && ((peek(1U) == U'p') || (peek(1U) == U'P'))) {
                     bump();
                     if (!category()) {
                         return false;
                     }
                     ++items;
                 } else {
-                    uint32_t first = 0;
+                    char32_t first = U'\0';
                     if (!classChar(first)) {
                         return false;
                     }
-                    if (has() && peek() == '-' && has(1) && peek(1) != ']') {
+                    if (has() && (peek() == U'-') && has(1U) && (peek(1U) != U']')) {
                         bump();
-                        uint32_t last = 0;
+                        char32_t last = U'\0';
                         if (!classChar(last)) {
                             return false;
                         }
-                        if (last < first) {
+                        if (static_cast<uint32_t>(last) < static_cast<uint32_t>(first)) {
                             return fail(from);
                         }
                     }
@@ -395,23 +404,23 @@ private:
         }
 
         /** A QuantExact: its value, held at `kCeiling` past it, and its digits past any leading zero */
-        bool count(uint64_t &value, std::string &digits) {
+        bool count(uint64_t &value, std::u32string &digits) {
             const size_t from = at;
-            value = 0;
+            value = 0U;
             digits.clear();
-            while (has() && peek() >= '0' && peek() <= '9') {
-                const auto digit = static_cast<char>(peek());
-                value = add(times(value, 10), static_cast<uint64_t>(digit - '0'));
-                if (!digits.empty() || digit != '0') {
+            while (has() && (peek() >= U'0') && (peek() <= U'9')) {
+                const char32_t digit = peek();
+                value = add(times(value, uint64_t{10U}), static_cast<uint64_t>(digit) - static_cast<uint64_t>(U'0'));
+                if (!digits.empty() || (digit != U'0')) {
                     digits += digit;
                 }
                 bump();
             }
-            return at == from ? fail(at) : true;
+            return (at == from) ? fail(at) : true;
         }
 
-        static bool less(const std::string &a, const std::string &b) {
-            return a.size() < b.size() || (a.size() == b.size() && a < b);
+        static bool less(const std::u32string &a, const std::u32string &b) {
+            return (a.size() < b.size()) || ((a.size() == b.size()) && (a < b));
         }
 
         /** The atom of `atom` states read, with the quantifier after it; `atom` becomes the piece's */
@@ -420,49 +429,49 @@ private:
             if (!has()) {
                 return true;
             }
-            const uint32_t c = peek();
-            if (c == '*' || c == '+' || c == '?') {
+            const char32_t c = peek();
+            if ((c == U'*') || (c == U'+') || (c == U'?')) {
                 bump();
-                atom = atom == 0 ? 0 : add(atom, 1);
+                atom = (atom == 0U) ? uint64_t{0U} : add(atom, uint64_t{1U});
                 return true;
             }
-            if (c != '{') {
+            if (c != U'{') {
                 return true;
             }
             bump();
-            uint64_t low = 0;
-            std::string lowDigits;
+            uint64_t low = 0U;
+            std::u32string lowDigits;
             if (!count(low, lowDigits)) {
                 return false;
             }
             uint64_t high = low;
-            std::string highDigits = lowDigits;
+            std::u32string highDigits = lowDigits;
             bool bounded = true;
-            if (has() && peek() == ',') {
+            if (has() && (peek() == U',')) {
                 bump();
-                if (has() && peek() == '}') {
-                    bounded = false;
-                } else if (!count(high, highDigits)) {
+                // A comma with no number after it states no most.
+                bounded = !(has() && (peek() == U'}'));
+                if (bounded && !count(high, highDigits)) {
                     return false;
                 }
             }
-            if (!expect('}')) {
+            if (!expect(U'}')) {
                 return false;
             }
             if (bounded && less(highDigits, lowDigits)) {
                 return fail(from);
             }
-            if (atom == 0) {
+            if (atom == 0U) {
                 return true;
             }
             // Expanded: the least count of copies, then one optional copy for each more up to
             // the most, or one split that repeats the last copy where there is no most.
-            const uint64_t copies = bounded ? high : (low > 1 ? low : 1);
-            if (copies == 0) {
-                atom = 0;
+            const uint64_t copies = bounded ? high : ((low > 1U) ? low : uint64_t{1U});
+            if (copies == 0U) {
+                atom = 0U;
                 return true;
             }
-            atom = add(times(copies, atom), bounded ? high - low : 1);
+            atom = add(times(copies, atom), bounded ? (high - low) : uint64_t{1U});
             return true;
         }
     };
