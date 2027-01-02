@@ -1,0 +1,47 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/adr/0214, the amendment of 2026-12-09, S21, amended 2027-01-02: a hall
+     that starts one clerk, hall_clerk.scxml, in the morning and another in the
+     evening, day after day, and hands each what it starts with: how many
+     askings it grants, and, in the evening, that it says it opened. What it
+     counts is of one day. Its properties are hall_properties.scxml. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" datamodel="sce-static" name="hall" initial="morning">
+  <datamodel>
+    <data id="granted" sce:type="uint8" expr="0" sce:direction="out"/>
+    <data id="opened" sce:type="bool" expr="false" sce:direction="out"/>
+  </datamodel>
+  <state id="morning">
+    <invoke id="early" type="scxml" src="hall_clerk.scxml">
+      <param name="limit" expr="1"/>
+    </invoke>
+    <transition event="ask">
+      <send target="#_early" event="ask"/>
+    </transition>
+    <transition event="granted">
+      <assign location="granted" expr="granted + 1"/>
+    </transition>
+    <transition event="opened">
+      <assign location="opened" expr="true"/>
+    </transition>
+    <transition event="close" target="evening"/>
+  </state>
+  <state id="evening">
+    <invoke id="late" type="scxml" src="hall_clerk.scxml">
+      <param name="limit" expr="2"/>
+      <param name="announce" expr="true"/>
+    </invoke>
+    <transition event="ask">
+      <send target="#_late" event="ask"/>
+    </transition>
+    <transition event="granted">
+      <assign location="granted" expr="granted + 1"/>
+    </transition>
+    <transition event="opened">
+      <assign location="opened" expr="true"/>
+    </transition>
+    <transition event="close" target="morning">
+      <assign location="granted" expr="0"/>
+      <assign location="opened" expr="false"/>
+    </transition>
+  </state>
+</scxml>

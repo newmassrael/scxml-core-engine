@@ -6,6 +6,7 @@
 - Amended 2026-12-09: D2, a target that names a session by its id is read by one function in every lane.
 - Amended 2027-01-02: S20, a child a state starts is started: the flat module left it unstarted.
 - Amended 2027-01-02: S21, what a child sends `#_parent` by a `targetexpr` is composed as what it sends there by name.
+- Amended 2027-01-02: S21, a literal an `<invoke>` hands its child by a `<param>` is where the child's `<data>` starts.
 - Amended by: ADR 0240, in S15: a `sce-static` document reads `_event.invokeid` beside the origin, which the model of a
   document refuses by name.
 - Amended by: ADR 0241 (2026-12-21, accepted, not yet built), in D6: a world a seam declares shareable, which the
@@ -961,6 +962,16 @@ of its own (Lamport, *Specifying Systems*, chapter 10), with the order the runti
   (`routes_of`, `document_model.rs`), so the two readings cannot part again. An event to `#_parent` whose name an
   `eventexpr` computes stays refused by name, as one to a child is: the parent's table of names holds the events its
   children name. The fixture's `teller_desk.scxml` and its child `teller_kid.scxml` are judged under TLC to hold.
+
+  *Amended 2027-01-02.* A `<param>` whose `expr` is a literal (a number, after its sign or not, a text, a boolean,
+  `null`) is composed. What an `<invoke>` hands its child is the initial value of the child's top-level `<data>` of
+  that name (ADR 0098), and a literal is the same value in both documents and at every start, so the copy is of the
+  child's document with that `<data>` starting at it (`start_with`, `properties/children.rs`): a `<data>` after it
+  that reads it reads the value handed, and two `<invoke>`s of one document are two copies that start apart. A value
+  the parent computes stays refused by name (`CHILD_HANDED`): one of its places, by `expr`, `location` or
+  `namelist`, is read as the child starts, which the hand-off of a start would have to carry and the copy's start to
+  read, and no document asks it yet. The fixture's `hall.scxml` starts `hall_clerk.scxml` twice, handing each its
+  own values, and is judged under TLC to hold.
 - **S22. Whether a child runs is its parent's to hold.** The runtime's `#_<invokeid>` reaches a child that started
   and has not reached its final state (`is_invocation_running`). The model holds that under a field of the model's
   own for each `<invoke>` the document composes, `_x_invoked_<k>`, `k` its place among them from 1, a boolean no

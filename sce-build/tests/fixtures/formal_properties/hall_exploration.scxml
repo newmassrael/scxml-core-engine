@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/adr/0115, D15: the hall hall.scxml asked and closed from outside, in
+     any order, and no count of them: its properties assume the environment
+     waits for it to settle. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="exploration" name="hall_exploration">
+  <sce:machine src="hall.scxml"/>
+  <sce:outside>
+    <sce:event name="ask"/>
+    <sce:event name="close"/>
+  </sce:outside>
+</scxml>

@@ -558,7 +558,8 @@ still, and that it stays possible that the post stands or the gate is closed hol
 machine whose document invokes another holds each `<invoke>` of a SCXML document beside it as a copy of that document's
 flat module, `C<n> == INSTANCE ... WITH` over the variables `c<n>_...`, numbered in pre-order over the tree of
 invocations (`sce-build/crates/formal/src/formal/properties/children.rs`). Whether a child runs is a field of its parent's model,
-`_x_invoked_<k>`, set as its start is handed to it, cleared as its session ends and as its state exits; a send to
+`_x_invoked_<k>`, set as its start is handed to it (the copy starting at each literal its `<invoke>` hands it by a
+`<param>`), cleared as its session ends and as its state exits; a send to
 `#_<id>` with no delay is the output where the child runs and `error.communication` where it does not. A step that
 starts a child or sends one an event puts the hand-off on `handing`, a hand-off is made only where no session below
 its maker works, and a session steps only where nothing below it works or waits for a hand-off, so a child runs until
@@ -572,7 +573,8 @@ which a verdict names as `hand-off-withheld`. Every run holds the copies' queues
 In a product a member's steps inside it are one action, `Inside<k>`. A scenario says the machine's steps and leaves
 the children's to the lane; a behaviour in which a child's delayed send came due is refused as a scenario. Refused by
 name: a document that invokes itself at any depth, each part of an `<invoke>` the copy does not hold (`srcexpr`, a
-child in `<content>`, `<param>`, `namelist`, `autoforward`, `<finalize>`, `idlocation`, an id written twice), a
+child in `<content>`, a value handed that is no literal, `autoforward`, `<finalize>`, `idlocation`, an id written
+twice), a
 child that chooses a value the environment gives, calls a seam or the host, sends out of its session to any target
 but `#_parent` and its own children (each target a `targetexpr` declares in `sce:targets` read as one written) or to
 `#_parent` an event `eventexpr` computes, or is written against a feature model, an event's origin read by either, a send

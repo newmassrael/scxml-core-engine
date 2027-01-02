@@ -2269,8 +2269,11 @@ const CHILD_NOT_BESIDE: &str =
 /// refused: `#_<id>` and `done.invoke.<id>` name a child by the id written.
 const CHILD_UNNAMED: &str = "of no written `id`, or whose id `idlocation` holds";
 
-/// Why an `<invoke>` that hands its child values is refused.
-const CHILD_HANDED: &str = "that hands its child values (`<param>`, `namelist`)";
+/// Why an `<invoke>` that hands its child a value it computes is refused: the
+/// copy of the child's model starts at what the document writes
+/// ([`child_started_with`]).
+const CHILD_HANDED: &str = "that hands its child a value other than a literal (a `<param>` whose \
+     `expr` computes one, a `location`, a `namelist`)";
 
 /// Why an `<invoke>` that forwards the events its session takes is refused.
 const CHILD_FORWARDED: &str = "that forwards every event its session takes (`autoforward`)";
@@ -2326,6 +2329,41 @@ pub(super) fn child_src(info: &crate::model::ScxmlInvokeInfo) -> Option<String> 
         return None;
     }
     Some(path.to_string())
+}
+
+/// The values the `<invoke>` `info` starts its child with, each by the id of
+/// the child's `<data>` it is the initial value of (docs/adr/0098), where each
+/// is a literal: the same value in every document and at every start, so the
+/// child's model starts at it as at one its own document writes
+/// (docs/adr/0214, S21, amended 2027-01-02). None where the document computes
+/// one, the `location` of a `<param>` and a name of the `namelist` among them.
+pub(super) fn child_started_with(
+    info: &crate::model::ScxmlInvokeInfo,
+) -> Option<Vec<(String, String)>> {
+    info.arguments()
+        .into_iter()
+        .map(|param| is_literal(&param.expr).then_some((param.name, param.expr)))
+        .collect()
+}
+
+/// Whether `written` is a literal, a number after its sign among them: what
+/// reads no place, calls nothing and cannot fail.
+fn is_literal(written: &str) -> bool {
+    use crate::forge::expr::{parse_to_ast, ExprKind, UnaryOp};
+    let Ok(read) = parse_to_ast(written) else {
+        return false;
+    };
+    match &read.kind {
+        ExprKind::NumberLit(_)
+        | ExprKind::StringLit { .. }
+        | ExprKind::BoolLit(_)
+        | ExprKind::NullLit => true,
+        ExprKind::Unary {
+            op: UnaryOp::Neg,
+            operand,
+        } => matches!(operand.kind, ExprKind::NumberLit(_)),
+        _ => false,
+    }
 }
 
 /// Why a `sce-static` document's `<send>` is refused whose `targetexpr` may
@@ -5929,10 +5967,7 @@ impl<'m> Writer<'m> {
                 for (refused, why) in [
                     (src.is_none(), CHILD_NOT_BESIDE),
                     (unnamed, CHILD_UNNAMED),
-                    (
-                        !base.params.is_empty() || !info.namelist.trim().is_empty(),
-                        CHILD_HANDED,
-                    ),
+                    (child_started_with(info).is_none(), CHILD_HANDED),
                     (info.common.autoforward, CHILD_FORWARDED),
                     (info.finalizes(), CHILD_FINALIZED),
                     (
@@ -22635,24 +22670,46 @@ DocSeamLedgerBytes4Optional == {Absent} \cup {Present(v) : v \in DocSeamLedgerBy
                 "{why}: {found:#?}"
             );
         }
-        let mut handed = static_fixture(INVOKER);
-        handed
-            .states
-            .get_mut("busy")
-            .expect("the state busy")
-            .invokes[0]
-            .base_mut()
-            .params
-            .push(crate::model::Param {
-                name: "p".to_string(),
-                expr: "1".to_string(),
-                ..crate::model::Param::default()
-            });
-        let found = refused(&handed, composing());
-        assert!(
-            refuses(&found, Construct::ChildInvoke(CHILD_HANDED)),
-            "{CHILD_HANDED}: {found:#?}"
-        );
+        // A literal is handed, and nothing the document computes is.
+        let handing = |expr: &str, location: &str, namelist: &str| {
+            let mut handed = static_fixture(INVOKER);
+            let Invoke::Scxml(info) = &mut handed
+                .states
+                .get_mut("busy")
+                .expect("the state busy")
+                .invokes[0]
+            else {
+                panic!("a child session");
+            };
+            info.namelist = namelist.to_string();
+            if namelist.is_empty() {
+                info.common.base.params.push(crate::model::Param {
+                    name: "p".to_string(),
+                    expr: expr.to_string(),
+                    location: location.to_string(),
+                    ..crate::model::Param::default()
+                });
+            }
+            handed
+        };
+        for literal in ["1", "-1", "1.25", "true", "'a'", "null"] {
+            let written = write(&handing(literal, "", ""), "doc.scxml", composing());
+            assert!(written.is_ok(), "{literal}: {written:?}");
+        }
+        for (expr, location, namelist) in [
+            ("p", "", ""),
+            ("1 + 1", "", ""),
+            ("-p", "", ""),
+            ("len('a')", "", ""),
+            ("", "p", ""),
+            ("", "", "p"),
+        ] {
+            let found = refused(&handing(expr, location, namelist), composing());
+            assert!(
+                refuses(&found, Construct::ChildInvoke(CHILD_HANDED)),
+                "{CHILD_HANDED}, {expr:?} {location:?} {namelist:?}: {found:#?}"
+            );
+        }
         let mut twice = static_fixture(INVOKER);
         let busy = twice.states.get_mut("busy").expect("the state busy");
         let mut other = busy.invokes[0].clone();

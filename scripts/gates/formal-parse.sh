@@ -181,6 +181,7 @@ parse_properties view_pages_properties.scxml view_pages_exploration.scxml 0
 parse_properties label_desk_properties.scxml label_desk_exploration.scxml 0
 parse_properties price_desk_properties.scxml price_desk_exploration.scxml 0
 parse_properties teller_desk_properties.scxml teller_desk_exploration.scxml 0
+parse_properties hall_properties.scxml hall_exploration.scxml 0
 parse_properties tray_properties.scxml tray_exploration.scxml 0
 parse_properties kind_desk_properties.scxml kind_desk_exploration.scxml 0
 parse_properties listen_properties.scxml listen_exploration.scxml 0

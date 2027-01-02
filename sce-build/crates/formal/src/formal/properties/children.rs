@@ -35,7 +35,7 @@ use crate::model::{Invoke, SCXMLModel};
 
 use super::super::document_flat::{DELAYED_CAPACITY, QUEUE_CAPACITY, STARTS};
 use super::super::document_model::{
-    self, child_src, tla_string, ChildInvoke, DocumentModel, SEND_TAG,
+    self, child_src, child_started_with, tla_string, ChildInvoke, DocumentModel, SEND_TAG,
 };
 use super::super::text_forms::{self, Party, Sender, SentTo};
 use super::super::FormalError;
@@ -93,7 +93,8 @@ pub struct ReadChild {
     pub parent: Option<usize>,
     /// Where its `src` names its document, beside the invoking one.
     pub path: PathBuf,
-    /// Its document; none where the document is on the path from the
+    /// Its document, each `<data>` the `<invoke>` hands a value starting at
+    /// it ([`start_with`]); none where the document is on the path from the
     /// machine to it, so that it invokes itself.
     pub document: Option<Read<SCXMLModel>>,
 }
@@ -130,7 +131,7 @@ fn read_below(
     reader: &mut impl FnMut(&Path) -> Result<Read<SCXMLModel>, Unread>,
     children: &mut Vec<ReadChild>,
 ) -> Result<(), Unread> {
-    for (id, src) in invoked(model) {
+    for Invoked { id, src, handed } in invoked(model) {
         let file = beside(at, &src);
         let key = normal(&file);
         if path.contains(&key) {
@@ -142,7 +143,8 @@ fn read_below(
             });
             continue;
         }
-        let document = reader(&file)?;
+        let mut document = reader(&file)?;
+        start_with(&mut document.model, handed);
         let below = document.model.clone();
         let place = children.len();
         children.push(ReadChild {
@@ -158,11 +160,20 @@ fn read_below(
     Ok(())
 }
 
-/// Each `<invoke>` of `model` whose child the model composes, by its id and
-/// the document its `src` names, in document order: one of the SCXML
-/// processor that names a file beside the document and writes its id. The
-/// model refuses each other part of one by name (S21).
-fn invoked(model: &SCXMLModel) -> Vec<(String, String)> {
+/// An `<invoke>` whose child the model composes, as its document writes it.
+struct Invoked {
+    id: String,
+    /// The document its `src` names.
+    src: String,
+    /// The values it starts the child with ([`child_started_with`]); none
+    /// where it computes one, which the model of its document refuses.
+    handed: Vec<(String, String)>,
+}
+
+/// Each `<invoke>` of `model` whose child the model composes, in document
+/// order: one of the SCXML processor that names a file beside the document
+/// and writes its id. The model refuses each other part of one by name (S21).
+fn invoked(model: &SCXMLModel) -> Vec<Invoked> {
     let mut states: Vec<_> = model.states.values().collect();
     states.sort_by_key(|state| state.document_order);
     let mut found = Vec::new();
@@ -176,11 +187,34 @@ fn invoked(model: &SCXMLModel) -> Vec<(String, String)> {
                 && !base.invoke_id.trim().is_empty()
                 && base.idlocation.trim().is_empty();
             if let Some(src) = child_src(info).filter(|_| named) {
-                found.push((base.invoke_id.clone(), src));
+                found.push(Invoked {
+                    id: base.invoke_id.clone(),
+                    src,
+                    handed: child_started_with(info).unwrap_or_default(),
+                });
             }
         }
     }
     found
+}
+
+/// `model` as the values `handed` start it: each the initial value of the
+/// top-level `<data>` of its name in place of the one the document writes, so
+/// that a `<data>` after it that reads it reads the value handed, as the
+/// runtime's `accept_params` has it (docs/adr/0098). A name no `<data>` has is
+/// left out, as the runtime leaves it; a `sce-static` parent that hands one is
+/// refused as it is read.
+fn start_with(model: &mut SCXMLModel, handed: Vec<(String, String)>) {
+    for (name, value) in handed {
+        for variable in &mut model.variables {
+            if variable.id == name {
+                variable.expr.clone_from(&value);
+                variable.expr_spelling = None;
+                variable.src.clear();
+                variable.content.clear();
+            }
+        }
+    }
 }
 
 /// `path` as one name of its file: its canonical form where it has one,

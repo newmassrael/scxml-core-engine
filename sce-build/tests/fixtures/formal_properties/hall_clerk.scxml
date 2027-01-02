@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/adr/0214, the amendment of 2026-12-09, S21, amended 2027-01-02: the
+     clerk hall.scxml starts twice. Its parent hands it `limit` and may hand it
+     `announce`; `left` starts at the limit handed, and not at the one written
+     here, which grants nothing (docs/adr/0098). -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" datamodel="sce-static" name="hall_clerk" initial="serving">
+  <datamodel>
+    <data id="limit" sce:type="uint8" expr="0"/>
+    <data id="announce" sce:type="bool" expr="false"/>
+    <data id="left" sce:type="uint8" expr="limit"/>
+  </datamodel>
+  <state id="serving">
+    <onentry>
+      <if cond="announce">
+        <send target="#_parent" event="opened"/>
+      </if>
+    </onentry>
+    <transition event="ask" cond="left > 0">
+      <assign location="left" expr="left - 1"/>
+      <send target="#_parent" event="granted"/>
+    </transition>
+  </state>
+</scxml>

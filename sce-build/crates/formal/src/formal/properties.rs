@@ -9892,6 +9892,40 @@ mod tests {
         );
     }
 
+    /// docs/adr/0214, S21, amended 2027-01-02, and docs/adr/0098: the hall
+    /// hall.scxml starts the one document hall_clerk.scxml twice, and each copy
+    /// starts at the values its own `<invoke>` hands it, the `<data>` that reads
+    /// one among them, and at the document's own where none is handed. Turns
+    /// red if a literal is refused, a copy starts at the document's value or
+    /// at the other copy's, or `left` is computed of the limit written in the
+    /// child.
+    #[test]
+    fn each_clerk_of_a_hall_starts_at_the_values_it_is_handed() {
+        let hall = written_of("hall_properties.scxml", "hall_exploration.scxml");
+        let starts: Vec<&str> = hall
+            .children
+            .iter()
+            .map(|clerk| {
+                clerk
+                    .model
+                    .flat
+                    .lines()
+                    .find(|line| line.contains("block = \"datamodel\" ->"))
+                    .expect("the block that binds the data")
+            })
+            .collect();
+        assert_eq!(starts.len(), 2);
+        for (start, limit, announce) in [(starts[0], "1", "FALSE"), (starts[1], "2", "TRUE")] {
+            for bound in [
+                format!("!.limit = {limit}]"),
+                format!("!.announce = {announce}]"),
+                "!.left = DocThen2.limit]".to_string(),
+            ] {
+                assert!(start.contains(&bound), "missing {bound:?} in\n{start}");
+            }
+        }
+    }
+
     /// docs/adr/0214, the amendment of 2026-12-09, S23 and S24: a child and its
     /// parent that hold the data of an event they hand each other by
     /// different schemas are refused by name, each way, as two members of a
