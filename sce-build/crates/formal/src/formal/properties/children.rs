@@ -207,25 +207,10 @@ pub(super) fn sent_up(children: &[ReadChild], parent: Option<usize>) -> Vec<Stri
     names.into_iter().collect()
 }
 
-/// The names of the events `model` sends `#_parent` by the target and the
-/// event it writes.
+/// The names of the events `model` sends `#_parent` by the event it writes,
+/// by that target or by one its `targetexpr` may compute.
 fn sent_to_parent(model: &SCXMLModel) -> BTreeSet<String> {
-    let mut names = BTreeSet::new();
-    for block in model.content_blocks() {
-        for action in block.actions() {
-            action.walk(&mut |made| {
-                if made.action_type == "send"
-                    && made.target.trim() == PARENT_TARGET
-                    && made.targetexpr.trim().is_empty()
-                    && made.eventexpr.trim().is_empty()
-                    && !made.event.trim().is_empty()
-                {
-                    names.insert(made.event.trim().to_string());
-                }
-            });
-        }
-    }
-    names
+    document_model::events_named_to(model, PARENT_TARGET)
 }
 
 /// The place among the parties a machine is judged with of the child at
@@ -522,7 +507,7 @@ fn alone(model: &DocumentModel, up: &BTreeSet<String>) -> Vec<String> {
         } else if sent.to == PARENT_TARGET {
             if !up.contains(&sent.event) {
                 why.push(format!(
-                    "sends `#_parent` the event `{}` by a name or a target it computes",
+                    "sends `#_parent` the event `{}` by a name it computes (`eventexpr`)",
                     sent.event
                 ));
             }
@@ -1566,6 +1551,48 @@ mod tests {
         assert_eq!(composed.gate, "Clear /\\ ");
         assert_eq!(composed.after_step, " /\\ MachineAfter(FALSE)");
         assert_eq!(composed.after_due, " /\\ MachineAfter(TRUE)");
+    }
+
+    /// docs/adr/0214, D2 and the amendment of 2026-12-09, S21: what a child
+    /// sends `#_parent` by a `targetexpr` is its parent's, as what it sends by
+    /// the target written is: each target it declares is the one it would
+    /// write, so another out of its family is refused by name, and so is an
+    /// event whose name it computes. Turns red if the parent's table of names
+    /// lacks the event of a declared target, the copy is refused for it, or
+    /// either refusal is lost.
+    #[test]
+    fn a_child_sends_its_parent_by_a_target_it_declares() {
+        let sending = |sends: &str| {
+            let text = kid(false).replace(
+                r##"<send target="#_parent" event="tick"/>"##,
+                &format!("<send {sends}/>"),
+            );
+            assert!(text.contains(sends), "{text}");
+            let read = [child("kid", None, &text, "kid.scxml")];
+            let mut refusals = Vec::new();
+            let written = write(&machine(), &read, false, None, &mut refusals).expect("written");
+            (sent_up(&read, None), written, refusals)
+        };
+        let (up, written, refusals) =
+            sending(r##"targetexpr="'#_parent'" sce:targets="#_parent" event="tick""##);
+        assert!(refusals.is_empty(), "{refusals:#?}");
+        assert_eq!(up, ["tick"]);
+        assert!(composed(&written, &[]).definitions.contains("Up1(t) =="));
+
+        let (up, _, refusals) =
+            sending(r##"targetexpr="'#_parent'" sce:targets="#_parent #_peer" event="tick""##);
+        assert_eq!(up, ["tick"]);
+        assert!(
+            refusals.len() == 1 && refusals[0].contains("sends to `#_peer`, out of its session"),
+            "{refusals:#?}"
+        );
+
+        let (up, _, refusals) = sending(r##"target="#_parent" eventexpr="'tick'""##);
+        assert!(up.is_empty(), "{up:?}");
+        assert!(
+            refusals.len() == 1 && refusals[0].contains("`tick` by a name it computes"),
+            "{refusals:#?}"
+        );
     }
 
     /// docs/adr/0214, the amendment of 2026-12-09, S20 and S23: a child's

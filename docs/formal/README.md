@@ -574,7 +574,8 @@ the children's to the lane; a behaviour in which a child's delayed send came due
 name: a document that invokes itself at any depth, each part of an `<invoke>` the copy does not hold (`srcexpr`, a
 child in `<content>`, `<param>`, `namelist`, `autoforward`, `<finalize>`, `idlocation`, an id written twice), a
 child that chooses a value the environment gives, calls a seam or the host, sends out of its session to any target
-but `#_parent` and its own children, or is written against a feature model, an event's origin read by either, a send
+but `#_parent` and its own children (each target a `targetexpr` declares in `sce:targets` read as one written) or to
+`#_parent` an event `eventexpr` computes, or is written against a feature model, an event's origin read by either, a send
 with no delay to a child from an `<onexit>`, and a document that sends to a child and, with no delay, to its own
 external queue. Every other model of one document, the one `sce-codegen model` writes among them, holds no child and
 refuses an `<invoke>` as before.

@@ -4,6 +4,7 @@
   structure, by the textbook, cost ignored, decided without asking, the reasons and the alternatives recorded here).
 - Date: 2026-12-08
 - Amended 2026-12-09: D2, a target that names a session by its id is read by one function in every lane.
+- Amended 2027-01-02: S21, what a child sends `#_parent` by a `targetexpr` is composed as what it sends there by name.
 - Amended by: ADR 0240, in S15: a `sce-static` document reads `_event.invokeid` beside the origin, which the model of a
   document refuses by name.
 - Amended by: ADR 0241 (2026-12-21, accepted, not yet built), in D6: a world a seam declares shareable, which the
@@ -941,6 +942,16 @@ of its own (Lamport, *Specifying Systems*, chapter 10), with the order the runti
   a lift reads, a session's id), calls a seam or the host, sends out of its session to any target but `#_parent`
   and a child of its own, says a fact into a journal, or is written against a feature model; and an event's origin
   read by a child, or by a document that invokes one, is refused by name.
+
+  *Amended 2027-01-02.* A `targetexpr` is a choice among its `sce:targets` (D2), and each is the target it would be if
+  written: `targetexpr="'#_parent'" sce:targets="#_parent"` is composed as `target="#_parent"` is, and a set that holds
+  a target out of the family too is refused for that one. It was refused before, though the child's own model already
+  held the output, because the parent's table of names was read from written targets alone. A document has a reason to
+  compute it: one that writes `target="#_parent"` is generated as a machine that is only ever invoked, and one that
+  declares it is also a host's to start. The names are read by the one function that reads where a send may go
+  (`routes_of`, `document_model.rs`), so the two readings cannot part again. An event to `#_parent` whose name an
+  `eventexpr` computes stays refused by name, as one to a child is: the parent's table of names holds the events its
+  children name. The fixture's `teller_desk.scxml` and its child `teller_kid.scxml` are judged under TLC to hold.
 - **S22. Whether a child runs is its parent's to hold.** The runtime's `#_<invokeid>` reaches a child that started
   and has not reached its final state (`is_invocation_running`). The model holds that under a field of the model's
   own for each `<invoke>` the document composes, `_x_invoked_<k>`, `k` its place among them from 1, a boolean no

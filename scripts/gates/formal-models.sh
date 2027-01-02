@@ -564,6 +564,10 @@ if [[ "$MODE" == whole || "$MODE" == fixtures ]]; then
     # decimals, read from any price on.
     judge_properties price_desk_properties.scxml price_desk_exploration.scxml 0 \
         "every property holds as judged"
+    # docs/adr/0214, S21: a child that computes the target it answers by, which
+    # it declares to be its parent, is composed as one that writes it.
+    judge_properties teller_desk_properties.scxml teller_desk_exploration.scxml 0 \
+        "every property holds as judged"
     # docs/adr/0194, A2: what a user or a license reads is the same whatever that
     # kind of principal may not read, though one of the other kind has its identity.
     judge_properties kind_desk_properties.scxml kind_desk_exploration.scxml 0 \

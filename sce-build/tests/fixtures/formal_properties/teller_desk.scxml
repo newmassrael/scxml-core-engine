@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/adr/0214, the amendment of 2026-12-09, S21: a desk that asks the
+     child teller_kid.scxml it starts, and keeps what the child answers. The
+     child answers by a target it computes, which it declares to be its
+     parent. Its properties are teller_desk_properties.scxml. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" datamodel="sce-static" name="teller_desk" initial="open">
+  <sce:import kind="event-schema" src="teller_told.scxml" as="Told"/>
+  <datamodel>
+    <data id="asked" sce:type="bool" expr="false" sce:direction="out"/>
+    <data id="told" sce:type="bool" expr="false" sce:direction="out"/>
+  </datamodel>
+  <state id="open">
+    <invoke id="teller" type="scxml" src="teller_kid.scxml"/>
+    <transition event="ask">
+      <assign location="asked" expr="true"/>
+      <send target="#_teller" event="ask"/>
+    </transition>
+    <transition event="told">
+      <assign location="told" expr="_event.data.served"/>
+    </transition>
+  </state>
+</scxml>

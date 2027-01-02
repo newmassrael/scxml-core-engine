@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/adr/0214, the amendment of 2026-12-09, S21: the child
+     teller_desk.scxml starts. It answers each `ask` with `told`, whose
+     target it computes and declares in `sce:targets`: one that wrote
+     `target="#_parent"` would be a machine only a parent can start. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" datamodel="sce-static" name="teller_kid" initial="serving">
+  <sce:import kind="event-schema" src="teller_told.scxml" as="Told"/>
+  <state id="serving">
+    <transition event="ask">
+      <send targetexpr="'#_parent'" sce:targets="#_parent" event="told">
+        <param name="served" expr="true"/>
+      </send>
+    </transition>
+  </state>
+</scxml>

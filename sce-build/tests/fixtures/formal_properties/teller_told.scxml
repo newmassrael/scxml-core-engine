@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/adr/0214, the amendment of 2026-12-09, S21: what the child
+     teller_kid.scxml answers the desk that starts it. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="event-schema" name="teller_told" sce:event-name="told">
+  <datamodel>
+    <data id="served" sce:type="bool" sce:direction="in"/>
+  </datamodel>
+</scxml>

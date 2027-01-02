@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/adr/0115, D15: the desk teller_desk.scxml asked from outside at
+     most twice in one run; what its child answers comes from the child. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="exploration" name="teller_desk_exploration">
+  <sce:machine src="teller_desk.scxml"/>
+  <sce:outside most="2">
+    <sce:event name="ask"/>
+  </sce:outside>
+</scxml>

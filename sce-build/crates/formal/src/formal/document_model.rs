@@ -3515,17 +3515,8 @@ fn hex_digit(byte: u8) -> Option<u8> {
 fn session_ids(model: &SCXMLModel) -> BTreeSet<String> {
     let mut ids = BTreeSet::new();
     for (_, action) in model.sends() {
-        let routes: Vec<Route<'_>> = if action.targetexpr.trim().is_empty() {
-            vec![Destination::written(action)]
-        } else {
-            action
-                .targets
-                .iter()
-                .map(|target| Destination::computed(action, target))
-                .collect()
-        };
         ids.extend(
-            routes
+            routes_of(action)
                 .into_iter()
                 .filter_map(|route| match route {
                     Route::Session(target) => session_named(target).flatten(),
@@ -3535,6 +3526,33 @@ fn session_ids(model: &SCXMLModel) -> BTreeSet<String> {
         );
     }
     ids
+}
+
+/// Each way the `<send>` `action` may go: where its `target` takes it, or
+/// where each value its `sce:targets` declare its `targetexpr` may compute
+/// does (docs/adr/0214, D2).
+fn routes_of(action: &Action) -> Vec<Route<'_>> {
+    if action.targetexpr.trim().is_empty() {
+        return vec![Destination::written(action)];
+    }
+    let targets = action.targets.iter();
+    targets
+        .map(|target| Destination::computed(action, target))
+        .collect()
+}
+
+/// The events `model` names by their `event` in a `<send>` that may go out
+/// of its session to `target` by the SCXML processor, whether the send writes
+/// the target or declares it among those its `targetexpr` may compute. One
+/// whose name an `eventexpr` computes is not among them.
+pub(super) fn events_named_to(model: &SCXMLModel, target: &str) -> BTreeSet<String> {
+    let to = Route::To(Destination::Out(target));
+    let sends = model.sends().into_iter().map(|(_, action)| action);
+    sends
+        .filter(|action| action.eventexpr.trim().is_empty())
+        .filter(|action| !action.event.trim().is_empty() && routes_of(action).contains(&to))
+        .map(|action| action.event.trim().to_string())
+        .collect()
 }
 
 /// Whether an expression of `model` reads `_event.origin` (docs/adr/0214,

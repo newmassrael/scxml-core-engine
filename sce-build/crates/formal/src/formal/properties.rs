@@ -9842,6 +9842,26 @@ mod tests {
         }
     }
 
+    /// docs/adr/0214, the amendment of 2026-12-09, S21: the desk
+    /// teller_desk.scxml is told what its child answers by a target the child
+    /// computes: the answer is an event of the desk's own table, and the
+    /// child's step puts it on the desk's queue. Turns red if a declared
+    /// `#_parent` is refused, or its event is no event of the parent.
+    #[test]
+    fn a_desk_is_told_what_its_child_answers_by_a_target_it_computes() {
+        let desk = written_of(
+            "teller_desk_properties.scxml",
+            "teller_desk_exploration.scxml",
+        );
+        let events = &desk.machine.tables.events;
+        assert!(events.iter().any(|event| event == "told"), "{events:?}");
+        assert!(
+            desk.text.contains("QueueCat(externalQueue, Up1(c1_told')"),
+            "{}",
+            desk.text
+        );
+    }
+
     /// docs/adr/0214, the amendment of 2026-12-09, S23 and S24: a child and its
     /// parent that hold the data of an event they hand each other by
     /// different schemas are refused by name, each way, as two members of a
