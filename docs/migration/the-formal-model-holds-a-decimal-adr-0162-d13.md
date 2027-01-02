@@ -18,5 +18,7 @@ holds none is judged as it was.
   are: `mean <= 100`.
 - Read `integer-range` in a verdict as you read it of a `uint64`: TLC holds 32-bit integers, and a step that forms a
   coefficient past them, which one of ten digits or more may, is cut and counted. Apalache reads the same model whole.
+- The plan of a view with a viewer may compute with a decimal: a `sce:noninterference` statement of such a view is
+  judged, and a page is read from each decimal its rows tell apart.
 - `toDecimal`, `toFloat64` and `toFloat32` are refused by name, as every binary real is.
 - A run trace of a machine on Rust says the data of an event that holds a decimal, where it said none.

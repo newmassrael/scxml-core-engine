@@ -164,6 +164,14 @@ const REFUSED_BY_EVERY_BACKEND: &[(&str, Refusals, &str)] = &[
          2026-12-31) and no tree generates it",
     ),
     (
+        "sce-build/tests/fixtures/formal_properties/price_desk.scxml",
+        HELD_VIEW_WITH_A_VIEWER,
+        "it holds a view with a viewer, read by pages from a price on, which only the Rust \
+         lane lowers and only under the max_viewers a deployment gives (docs/adr/0151, D8); \
+         it is the subject of the model of a view's decimals (docs/adr/0162, D11) and no \
+         tree generates it",
+    ),
+    (
         "sce-build/tests/fixtures/formal_properties/kind_desk.scxml",
         HELD_VIEW_WITH_A_VIEWER,
         "it holds a view whose viewers are of two kinds, which only the Rust lane lowers and \

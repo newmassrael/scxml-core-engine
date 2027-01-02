@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/adr/0162, D11: the tasks a person may view that cost no less than a read
+     names, the dearest first, a row at a time. A read names a decimal, the order
+     and the key a page is read after compare one, and a row computes another. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0"
+       sce:kind="view"
+       name="price_desk_tasks">
+  <sce:import kind="event-schema" src="price_desk_task.scxml" as="Task"/>
+  <sce:import kind="event-schema" src="price_desk_row.scxml" as="Row"/>
+  <sce:import kind="event-schema" src="price_desk_after.scxml" as="After"/>
+  <sce:import kind="event-schema" src="price_desk_page.scxml" as="Page"/>
+  <sce:import kind="enum" src="sce:std/decimal/rounding.scxml" as="Rounding"/>
+  <sce:import kind="view" src="view_pages_access.scxml" as="Access"/>
+  <sce:viewer of="person"/>
+  <sce:param name="least" type="decimal(4, 2)"/>
+  <sce:table name="tasks" type="map&lt;uint8, record:Task&gt;[price_tasks=3]">
+    <sce:visible relations="Access" relation="viewer" object="row.project"/>
+  </sce:table>
+  <sce:query>
+    <sce:from table="tasks" as="t"/>
+    <sce:where cond="t.row.price &gt;= $least"/>
+    <sce:select>
+      <sce:field name="task" expr="t.key"/>
+      <sce:field name="price" expr="t.row.price"/>
+      <sce:field name="fee" expr="roundingMul(t.row.price, 0.125, 2, Rounding.ties_to_even)"/>
+    </sce:select>
+    <sce:order by="price desc, task"/>
+  </sce:query>
+  <sce:result type="record:Row" key="task" bound="price_rows=1"/>
+  <sce:page type="record:Page" after="record:After"/>
+</scxml>

@@ -7036,6 +7036,7 @@ mod tests {
         for (of, operator) in [
             ("view_pages", "ViewNoninterference_pages"),
             ("label_desk", "ViewNoninterference_labelled"),
+            ("price_desk", "ViewNoninterference_priced"),
         ] {
             let written = written_of(
                 &format!("{of}_properties.scxml"),
@@ -7094,6 +7095,34 @@ mod tests {
             "{}",
             composed.module.text
         );
+    }
+
+    /// docs/adr/0162, D11 and D13: a page of a view of decimals is read from every
+    /// price the rows tell apart, each row holds its price at the scale of its type,
+    /// and a fee is rounded once by the mode the plan names. Turns red if a price is
+    /// drawn or held as an integer, or if the fee is computed in another way.
+    #[test]
+    fn a_view_of_decimals_is_compared_by_every_price_the_rows_make() {
+        let desk = written_of(
+            "price_desk_properties.scxml",
+            "price_desk_exploration.scxml",
+        );
+        let (_, pages) = &desk.machine.tables.views[0];
+        assert!(pages.paged);
+        let price = "VwName(row, << \"t\", \"row\", \"price\" >>)";
+        for written in [
+            format!("VwHolds(VwGe({price}, a[1]))"),
+            format!("IN VwBounds({{{price} : row \\in rows}}, VwDecimal(2, 0))\n"),
+            format!("VwToDecimal(6, 2, VwRoundingMul(4, 2, VwInt(0), {price}, VwDecimal(3, 125)))"),
+            "<<\"price\", VwDecimal(2, d.tasks[i][2].price)>>".to_string(),
+        ] {
+            assert!(
+                pages.text.contains(&written),
+                "missing {written:?} in\n{}",
+                pages.text
+            );
+        }
+        assert!(desk.composed.is_some());
     }
 
     /// docs/adr/0151, D7: a statement of a view names it by the alias the

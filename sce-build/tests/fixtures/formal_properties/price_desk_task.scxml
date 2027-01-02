@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- A task of the desk of docs/adr/0162, D11: the project it is of and what it costs.
+     Its number is the key the desk holds it at. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0"
+       sce:kind="event-schema"
+       name="price_desk_task"
+       sce:event-name="prices.task">
+  <datamodel>
+    <data id="number" sce:type="uint8" sce:direction="in"/>
+    <data id="project" sce:type="uint8" sce:direction="in"/>
+    <data id="price" sce:type="decimal(4, 2)" sce:direction="in"/>
+  </datamodel>
+</scxml>

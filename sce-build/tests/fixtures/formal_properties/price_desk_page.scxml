@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- A page of the desk of docs/adr/0162, D11. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0"
+       sce:kind="event-schema"
+       name="price_desk_page"
+       sce:event-name="prices.page">
+  <sce:import kind="event-schema" src="price_desk_row.scxml" as="Row"/>
+  <sce:import kind="event-schema" src="price_desk_after.scxml" as="After"/>
+  <datamodel>
+    <data id="rows" sce:type="list&lt;record:Row&gt;[price_rows=1]" sce:direction="in"/>
+    <data id="total" sce:type="uint32" sce:direction="in"/>
+    <data id="next" sce:type="optional&lt;record:After&gt;" sce:direction="in"/>
+  </datamodel>
+</scxml>

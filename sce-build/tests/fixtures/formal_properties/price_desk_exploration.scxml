@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/adr/0162, D11: the tasks the desk is given, each price the canonical text
+     of a decimal. Of the first three the second is hidden from person 2, and costs
+     what the third does, so the two are told apart by their keys; the fees 0.275 and
+     0.3125 are a tie and none. Of the others the hidden one is the dearest. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="exploration" name="price_desk_exploration">
+  <sce:machine src="price_desk.scxml"/>
+  <sce:outside most="1">
+    <sce:event name="desk.filled">
+      <sce:value>{"tasks": [{"number": 1, "project": 2, "price": "2.50"}, {"number": 2, "project": 1, "price": "2.20"}, {"number": 3, "project": 2, "price": "2.20"}]}</sce:value>
+      <sce:value>{"tasks": [{"number": 1, "project": 1, "price": "99.99"}, {"number": 2, "project": 2, "price": "0.00"}, {"number": 3, "project": 2, "price": "-0.01"}]}</sce:value>
+    </sce:event>
+  </sce:outside>
+</scxml>

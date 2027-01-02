@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/adr/0162, D11: what the desk read by prices promises of what each person
+     reads. PRICES-1, every page a person reads, from any price on, after any task
+     and of any length, is the same whatever is in the tables that person may not
+     read. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="properties" name="price_desk_properties">
+  <sce:machine src="price_desk.scxml"/>
+  <sce:guarantee>
+    <sce:noninterference req="PRICES-1" view="Priced"/>
+  </sce:guarantee>
+</scxml>

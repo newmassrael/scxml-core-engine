@@ -28,13 +28,13 @@
 //! after each removal that leaves that as it is.
 //!
 //! What has no translation is refused by name, never written in part: a table
-//! that declares `at`, a floating value, a decimal a plan computes with, a
-//! parameter of a type whose values the model names no one of, and a shift, a ring
-//! operation, a floating conversion and a bitwise operation of an expression.
+//! that declares `at`, a floating value, a parameter of a type whose values the
+//! model names no one of, and a shift, a ring operation, a floating conversion and a
+//! bitwise operation of an expression.
 
 use std::collections::BTreeMap;
 
-use sce_view_reference::expr::{BinaryOp, Expr, LatticeOp, UnaryOp};
+use sce_view_reference::expr::{BinaryOp, Expr, LatticeOp, RoundOp, UnaryOp};
 use sce_view_reference::page::seek_terms;
 use sce_view_reference::plan::{
     Aggregate, Body, Operator, OrderKey, Page, Parameter, Plan, Query, Relations, Rewrite, Source,
@@ -54,9 +54,6 @@ pub const MODULE: (&str, &str) = ("View", checkout_file!("docs/formal/View.tla")
 /// The parts of [`MODULE`], each a constant TRUE in the rule a plan is held
 /// to (`sce_view_reference::lifted`): a run gives each.
 pub const PARTS: [&str; 2] = ["FilterFirst", "JoinOnViewers"];
-
-/// Why a plan that computes with a decimal is refused.
-const DECIMALS: &str = "decimals, which View.tla holds no form of";
 
 /// The constant of [`MODULE`] that is the set of the viewers kept.
 pub const VIEWERS: &str = "Viewers";
@@ -963,20 +960,18 @@ impl Writer<'_> {
                 expr: value,
                 of: added,
             } => {
-                match added {
-                    Summed::Integer => {}
+                let sum = match added {
+                    Summed::Integer => format!("VwSum(rows, {of})"),
                     Summed::Floating(_) => {
                         return Err(format!(
                             "the sum `{column}` is of floating numbers, which no checker holds \
                              (docs/adr/0156, D17)"
                         ))
                     }
-                    Summed::Decimal { .. } => {
-                        return Err(format!("the sum `{column}` is of {DECIMALS}"))
-                    }
-                }
+                    Summed::Decimal { scale } => format!("VwDecimalSum({scale}, rows, {of})"),
+                };
                 self.line(&format!("{of}(row) == {}", expr(value, "row")?));
-                (column.clone(), format!("VwSum(rows, {of})"))
+                (column.clone(), sum)
             }
             Aggregate::Min {
                 name: column,
@@ -1404,7 +1399,7 @@ fn least_of(parameter: &Parameter, records: &Records) -> Result<(String, bool), 
             }
             Type::Optional(_) => "VwAbsent".to_string(),
             Type::Float { .. } => return Err("a floating number"),
-            Type::Decimal { .. } => return Err("a decimal"),
+            Type::Decimal { scale, .. } => format!("VwDecimal({scale}, 0)"),
             Type::JsonObject { .. } => return Err("a JSON object of no schema"),
             Type::List(_) | Type::Map(..) | Type::Set(_) => return Err("a collection"),
         })
@@ -1529,8 +1524,32 @@ fn expr(e: &Expr, row: &str) -> Result<String, String> {
         Expr::Shift { .. } => return Err(unheld_operation("a shift")),
         Expr::Ring { .. } => return Err(unheld_operation("a ring operation (docs/adr/0063)")),
         Expr::Float { .. } => return Err(unheld_operation("a floating conversion")),
-        Expr::Decimal { .. } | Expr::Integer { .. } | Expr::Round { .. } => {
-            return Err(unheld_operation("an operation of a decimal"))
+        Expr::Decimal {
+            precision,
+            scale,
+            operand,
+        } => format!("VwToDecimal({precision}, {scale}, {})", expr(operand, row)?),
+        Expr::Integer { operand } => format!("VwToInteger({})", expr(operand, row)?),
+        Expr::Round {
+            op,
+            precision,
+            scale,
+            mode,
+            left,
+            right,
+        } => {
+            let operator = match op {
+                RoundOp::Quantize => "VwQuantize",
+                RoundOp::Product => "VwRoundingMul",
+                RoundOp::Quotient => "VwRoundingDiv",
+                RoundOp::OfFloat => return Err(unheld_operation("a floating conversion")),
+            };
+            let operands = [Some(mode), Some(left), right.as_ref()]
+                .into_iter()
+                .flatten()
+                .map(|operand| expr(operand, row))
+                .collect::<Result<Vec<String>, String>>()?;
+            format!("{operator}({precision}, {scale}, {})", operands.join(", "))
         }
     })
 }
@@ -1544,21 +1563,16 @@ fn value(v: &Value) -> Result<String, String> {
     Ok(match v {
         Value::Absent => "VwAbsent".to_string(),
         Value::Bool(b) => format!("VwBool({})", boolean(*b)),
-        Value::Int(n) => {
-            if *n > i128::from(i32::MAX) || *n < i128::from(i32::MIN) {
-                return Err(format!(
-                    "the integer {n} of the plan, which TLC's integers do not hold"
-                ));
-            }
-            format!("VwInt({n})")
-        }
+        Value::Int(n) => format!("VwInt({})", within_tlc(*n)?),
         Value::F32(_) | Value::F64(_) => {
             return Err(
                 "a floating number of the plan, which no checker holds (docs/adr/0156, D17)"
                     .to_string(),
             )
         }
-        Value::Decimal { .. } => return Err(format!("a literal of {DECIMALS}")),
+        Value::Decimal { coefficient, scale } => {
+            format!("VwDecimal({scale}, {})", within_tlc(*coefficient)?)
+        }
         Value::Text(text) => text_value(text),
         Value::Bytes(bytes) => {
             let bytes: Vec<String> = bytes.iter().map(u8::to_string).collect();
@@ -1581,6 +1595,12 @@ fn value(v: &Value) -> Result<String, String> {
     })
 }
 
+/// The integer `n` a literal of the plan is written with, where TLC holds it.
+fn within_tlc(n: i128) -> Result<i32, String> {
+    i32::try_from(n)
+        .map_err(|_| format!("the integer {n} of the plan, which TLC's integers do not hold"))
+}
+
 /// A text in View.tla's domain: its code points.
 fn text_value(text: &str) -> String {
     let points: Vec<String> = text.chars().map(|c| u32::from(c).to_string()).collect();
@@ -1594,7 +1614,7 @@ fn text_value(text: &str) -> String {
 fn convert(held: &Held, x: &str, depth: usize) -> Result<String, String> {
     Ok(match held {
         Held::Integer(_) => format!("VwInt({x})"),
-        Held::Decimal(_) => return Err(format!("a row of {DECIMALS}")),
+        Held::Decimal(ty) => format!("VwDecimal({}, {x})", ty.scale()),
         Held::Boolean => format!("VwBool({x})"),
         Held::Enum {
             alias, variants, ..
@@ -1681,42 +1701,75 @@ fn dotted(path: &[String], table: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use sce_view_reference::expr::RoundOp;
-
     use super::*;
+    use crate::forge::value_type::DecimalType;
 
-    /// docs/adr/0162, D13: no module of the model holds a decimal yet, so a plan that
-    /// computes with one is refused by name and never written as its coefficient,
-    /// which is another number at every scale but 0.
+    /// docs/adr/0162, D11 and D13: each form of a decimal a plan computes with is the
+    /// operator of View.tla that computes it, at the digits and the scale the plan
+    /// gives. Turns red if a literal, a row or a parameter loses its scale, if an
+    /// operand or a mode is written in another's place, or if a floating number is
+    /// read as a decimal.
     #[test]
-    fn a_plan_that_computes_with_a_decimal_is_refused_by_name() {
+    fn a_plan_computes_with_a_decimal_at_the_scale_it_names() {
         let price = || Box::new(Expr::name("price"));
-        let literal = Value::Decimal {
-            coefficient: 250,
-            scale: 2,
-        };
-        for e in [
-            Expr::Literal { value: literal },
-            Expr::Decimal {
-                precision: 9,
+        let rate = || Box::new(Expr::name("rate"));
+        let literal = |coefficient| Expr::Literal {
+            value: Value::Decimal {
+                coefficient,
                 scale: 2,
-                operand: price(),
             },
-            Expr::Integer { operand: price() },
-            Expr::Round {
-                op: RoundOp::Quantize,
-                precision: 9,
-                scale: 1,
-                mode: Box::new(Expr::Literal {
-                    value: Value::Int(0),
-                }),
-                left: price(),
-                right: None,
-            },
+        };
+        let round = |op, right| Expr::Round {
+            op,
+            precision: 9,
+            scale: 1,
+            mode: Box::new(Expr::Literal {
+                value: Value::Int(4),
+            }),
+            left: price(),
+            right,
+        };
+        let price_term = "VwName(row, << \"price\" >>)";
+        let rate_term = "VwName(row, << \"rate\" >>)";
+        for (e, written) in [
+            (literal(-250), "VwDecimal(2, -250)".to_string()),
+            (
+                Expr::Decimal {
+                    precision: 9,
+                    scale: 2,
+                    operand: price(),
+                },
+                format!("VwToDecimal(9, 2, {price_term})"),
+            ),
+            (
+                Expr::Integer { operand: price() },
+                format!("VwToInteger({price_term})"),
+            ),
+            (
+                round(RoundOp::Quantize, None),
+                format!("VwQuantize(9, 1, VwInt(4), {price_term})"),
+            ),
+            (
+                round(RoundOp::Product, Some(rate())),
+                format!("VwRoundingMul(9, 1, VwInt(4), {price_term}, {rate_term})"),
+            ),
+            (
+                round(RoundOp::Quotient, Some(rate())),
+                format!("VwRoundingDiv(9, 1, VwInt(4), {price_term}, {rate_term})"),
+            ),
         ] {
-            let refused = expr(&e, "row").expect_err("a decimal has no form in the model");
-            assert!(refused.contains("decimal"), "{e:?}: {refused}");
+            assert_eq!(expr(&e, "row").as_deref(), Ok(written.as_str()), "{e:?}");
         }
+        let refused = expr(&round(RoundOp::OfFloat, None), "row").expect_err("a floating number");
+        assert!(refused.contains("a floating conversion"), "{refused}");
+        let refused = expr(&literal(1 << 31), "row").expect_err("past TLC");
+        assert!(refused.contains("2147483648"), "{refused}");
+
+        let held = DecimalType::new(9, 2).expect("a decimal");
+        assert_eq!(
+            convert(&Held::Decimal(held), "r.price", 0).as_deref(),
+            Ok("VwDecimal(2, r.price)")
+        );
         let parameter = Parameter {
             name: "least".to_string(),
             ty: Type::Decimal {
@@ -1729,8 +1782,10 @@ mod tests {
             carried: "_param_least".to_string(),
             visible: None,
         };
-        let refused = least_of(&parameter, &Records::new()).expect_err("no value is named");
-        assert!(refused.contains("a decimal"), "{refused}");
+        assert_eq!(
+            least_of(&parameter, &Records::new()),
+            Ok(("VwDecimal(2, 0)".to_string(), false))
+        );
     }
 
     /// docs/adr/0194, D2 and D9: the values a page is asked with are drawn from the

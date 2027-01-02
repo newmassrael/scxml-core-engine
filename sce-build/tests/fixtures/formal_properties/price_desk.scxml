@@ -1,0 +1,49 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/adr/0162, D11: a desk that holds the view price_desk_tasks for each
+     person, which it reads from a price on, the dearest task first. It is given
+     three tasks, and person 1 views the first project and everyone the second. So
+     a task person 2 may not read has a price too, and no page of that person's own
+     may tell of it: not by a row, a fee or a count, and not by the price the next
+     page is read after. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" initial="empty" datamodel="sce-static" name="price_desk">
+  <sce:import kind="event-schema" src="price_desk_filled.scxml" as="Filled"/>
+  <sce:import kind="event-schema" src="price_desk_task.scxml" as="Task"/>
+  <sce:import kind="event-schema" src="view_desk_tuple.scxml" as="Tuple"/>
+  <sce:import kind="event-schema" src="price_desk_row.scxml" as="Row"/>
+  <sce:import kind="view" src="price_desk_tasks.scxml" as="Priced"/>
+  <datamodel>
+    <data id="tasks" sce:type="map&lt;uint8, record:Task&gt;[price_tasks=3]"/>
+    <data id="tuples" sce:type="set&lt;record:Tuple&gt;[pages_tuples=4]"/>
+    <data id="ours" sce:type="record:Tuple">
+      <sce:set name="object_type" expr="'project'"/>
+      <sce:set name="object_id" expr="1"/>
+      <sce:set name="relation" expr="'viewer'"/>
+      <sce:set name="subject_type" expr="'person'"/>
+      <sce:set name="subject_id" expr="1"/>
+      <sce:set name="subject_relation" expr="''"/>
+    </data>
+    <data id="open" sce:type="record:Tuple">
+      <sce:set name="object_type" expr="'project'"/>
+      <sce:set name="object_id" expr="2"/>
+      <sce:set name="relation" expr="'viewer'"/>
+      <sce:set name="subject_type" expr="'everyone'"/>
+      <sce:set name="subject_id" expr="0"/>
+      <sce:set name="subject_relation" expr="''"/>
+    </data>
+    <data id="priced" sce:view="Priced">
+      <sce:bind table="tasks" expr="tasks"/>
+      <sce:bind view="Access" table="tuples" expr="tuples"/>
+    </data>
+  </datamodel>
+  <state id="empty">
+    <transition event="desk.filled" target="filled">
+      <sce:put target="tuples" key="ours"/>
+      <sce:put target="tuples" key="open"/>
+      <foreach array="_event.data.tasks" item="each">
+        <sce:put target="tasks" key="each.number" expr="each"/>
+      </foreach>
+    </transition>
+  </state>
+  <state id="filled"/>
+</scxml>
