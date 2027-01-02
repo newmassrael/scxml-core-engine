@@ -63,12 +63,21 @@ pub struct TransitionProgram {
     pub content: Block,
 }
 
+/// What a variable of a component starts at.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum VariableStart {
+    /// The value of the instruction.
+    Value(Instr),
+    /// The suite's value of the module parameter of the variable's name, read
+    /// as a value of the type of the number given.
+    Parameter(u32),
+}
+
 /// A component's behaviour.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ImageProgram {
-    /// Each variable, in declaration order, with the value it starts at, `None`
-    /// for a module parameter, which the suite's value starts.
-    pub variables: Vec<(String, Option<Instr>)>,
+    /// Each variable, in declaration order, with what it starts at.
+    pub variables: Vec<(String, VariableStart)>,
     /// One per state, in the order of the component's state rows.
     pub states: Vec<StateProgram>,
     /// One per transition, in the order of its transition rows.
@@ -143,20 +152,29 @@ fn block(actions: &[Action]) -> Result<Block, String> {
 
 impl ImageProgram {
     /// The program of `model`, lowered in place for `ProgramTarget`, whose
-    /// `lowering` holds its variables' starting values. The error names what
-    /// has no instruction.
-    pub fn of(model: &SCXMLModel, lowering: &StaticLowering) -> Result<Self, String> {
+    /// `lowering` holds its variables' starting values; `parameter_type`
+    /// answers the type of the module parameter a variable of the name starts
+    /// at, by its number in the image. The error names what has no instruction.
+    pub fn of(
+        model: &SCXMLModel,
+        lowering: &StaticLowering,
+        parameter_type: &mut dyn FnMut(&str) -> Result<u32, String>,
+    ) -> Result<Self, String> {
         let tables = DocumentTables::of(model).map_err(|e| e.to_string())?;
+        let parameters: &[String] = model
+            .test_component
+            .as_ref()
+            .map_or(&[], |profile| &profile.module_parameters);
         let variables = lowering
             .fields
             .iter()
             .map(|field| {
-                let init = if field.init.is_empty() {
-                    None
+                let start = if parameters.contains(&field.id) {
+                    VariableStart::Parameter(parameter_type(&field.id)?)
                 } else {
-                    Some(instr("the starting value", &field.init)?)
+                    VariableStart::Value(instr("the starting value", &field.init)?)
                 };
-                Ok((field.id.clone(), init))
+                Ok((field.id.clone(), start))
             })
             .collect::<Result<Vec<_>, String>>()?;
 

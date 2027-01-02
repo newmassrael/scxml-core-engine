@@ -11,8 +11,9 @@ use sce_build::document_tables::{DocumentTables, StateKind, TargetRef};
 use sce_build::forge::expr::program_tree::{Class, Instr, Stmt, TimerStart};
 use sce_build::generator::Language;
 use sce_build::model::SCXMLModel;
-use sce_build::suite_image::program::Content;
+use sce_build::suite_image::program::{Content, VariableStart};
 use sce_build::suite_image::template::Matcher;
+use sce_build::suite_image::types::{IntType, TypeDescriptor};
 use sce_build::suite_image::{
     ImageComponent, ImageError, Provenance, SuiteImage, ABSENT, SECOND_BIT, SUITE_IMAGE_STATUS,
     TARGET_NONE, TOP_BIT,
@@ -314,10 +315,20 @@ fn a_component_runs_what_its_document_says() {
         .map(|(id, _)| id.as_str())
         .collect();
     assert_eq!(variables, ["elapsed_limit", "elapsed"]);
-    assert_eq!(program.variables[0].1, None, "a module parameter");
+    let VariableStart::Parameter(ty) = program.variables[0].1 else {
+        panic!("a module parameter: {:?}", program.variables[0].1);
+    };
+    assert_eq!(
+        image.types[ty as usize],
+        TypeDescriptor::Int(IntType {
+            bits: 32,
+            signed: false
+        }),
+        "the type job_tester.scxml declares for elapsed_limit"
+    );
     assert_eq!(
         program.variables[1].1,
-        Some(Instr::Int(
+        VariableStart::Value(Instr::Int(
             Class::Int {
                 signed: false,
                 bits: 32

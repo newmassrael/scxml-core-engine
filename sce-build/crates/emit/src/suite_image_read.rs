@@ -14,6 +14,7 @@ use crate::forge::generator::suite_image::{
     image_configuration, image_suite, image_template, image_test_case,
 };
 use crate::forge::generator::ImportContext;
+use crate::forge::import_context::import_type_scope;
 use crate::forge::model::{ForgeDocument, ForgeImport, ForgeKind, ParsedForge};
 use crate::forge::static_lowering::program::ProgramTarget;
 use crate::generator::Language;
@@ -57,13 +58,55 @@ fn refused(path: &Path, why: impl Into<String>) -> Refused {
 
 /// The behaviour of `model`, a test component as the lowering of §12.3 leaves it:
 /// lowered once more, its expressions and statements as forms of the
-/// instruction set, and read out of the slots the walk wrote.
-fn program(path: &Path, model: &SCXMLModel) -> Result<ImageProgram, Refused> {
+/// instruction set, and read out of the slots the walk wrote. The types of its
+/// module parameters are interned in `types`.
+fn program(
+    path: &Path,
+    options: &ForgeCompileOptions,
+    model: &SCXMLModel,
+    types: &mut TypeTable,
+) -> Result<ImageProgram, Refused> {
     let mut written = model.clone();
     let machine = written.name.clone();
     let lowering = crate::forge::static_lowering::lower(&mut written, &machine, &ProgramTarget)
         .map_err(|e| Located::new(ForgeError::from(e), path.display().to_string(), None, None))?;
-    ImageProgram::of(&written, &lowering).map_err(|why| refused(path, why))
+    let scope = import_type_scope(&component_imports(path, options, model)?);
+    ImageProgram::of(&written, &lowering, &mut |id| {
+        let declared = model
+            .variables
+            .iter()
+            .find(|variable| variable.id == id)
+            .and_then(|variable| variable.value_type.clone())
+            .ok_or_else(|| format!("the module parameter '{id}' declares no type"))?
+            .bounded()
+            .map_err(|_| {
+                format!("the module parameter '{id}' of a type whose bound is not stated")
+            })?;
+        types.intern(&declared, &scope).map_err(|e| e.to_string())
+    })
+    .map_err(|why| refused(path, why))
+}
+
+/// The imports of the component at `path` as generation for C++ resolves them.
+fn component_imports(
+    path: &Path,
+    options: &ForgeCompileOptions,
+    model: &SCXMLModel,
+) -> Result<Vec<ImportContext>, Refused> {
+    let label = path.to_string_lossy();
+    let base_dir = path.parent().unwrap_or_else(|| Path::new("."));
+    let mut imports =
+        crate::forge::generator::resolve_imports(&model.forge_imports, &Language::Cpp, options)
+            .map_err(|e| Located::in_file(e, label.as_ref()))?;
+    crate::validate_and_enrich_imports(
+        &mut imports,
+        &model.forge_imports,
+        base_dir,
+        &Language::Cpp,
+        options,
+        &label,
+    )?;
+    Ok(imports)
 }
 
 /// The rows and program of the test component at `path` as a suite image holds
@@ -73,7 +116,7 @@ pub fn compile_image_component(
     path: &Path,
     options: &ForgeCompileOptions,
 ) -> Result<ImageComponent, Refused> {
-    read_component(path, options).map(|(component, _)| component)
+    read_component(path, options, &mut TypeTable::default()).map(|(component, _)| component)
 }
 
 /// The image form of the component at `path` and the model it was read from,
@@ -81,13 +124,14 @@ pub fn compile_image_component(
 fn read_component(
     path: &Path,
     options: &ForgeCompileOptions,
+    types: &mut TypeTable,
 ) -> Result<(ImageComponent, SCXMLModel), Refused> {
     let mut lowered = None;
     crate::lower_statechart_component(path, options, &mut lowered)?;
     let model = lowered.ok_or_else(|| refused(path, "a configuration's component"))?;
     let mut component =
         ImageComponent::of(&model.name, &model).map_err(|e| refused(path, e.to_string()))?;
-    component.program = program(path, &model)?;
+    component.program = program(path, options, &model, types)?;
     Ok((component, model))
 }
 
@@ -129,7 +173,7 @@ impl Closure<'_> {
         if let Some(&number) = self.component_files.get(path) {
             return Ok(number);
         }
-        let (component, model) = read_component(path, self.options)?;
+        let (component, model) = read_component(path, self.options, &mut self.types)?;
         for import in &model.forge_imports {
             if import.kind == ForgeKind::TestTemplate {
                 self.template(&imported(path, import))?;

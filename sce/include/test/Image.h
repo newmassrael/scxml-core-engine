@@ -218,6 +218,9 @@ struct Variable {
     std::string id;
     /// The value it starts at, none for a module parameter.
     std::vector<Instr> start;
+    /// The number of the type a module parameter is read by, none for a variable
+    /// that starts at a value.
+    std::optional<std::uint32_t> parameter;
 };
 
 struct Program {
@@ -858,7 +861,14 @@ public:
         out.variables = list([](Reader &r) {
             Variable v;
             v.id = r.string();
-            v.start = r.optionalInstr(0);
+            switch (r.number(2, "a variable that starts in no way known")) {
+            case 0:
+                v.start.push_back(r.instr(0));
+                break;
+            default:
+                v.parameter = r.u32();
+                break;
+            }
             return v;
         });
         out.states = list([](Reader &r) {

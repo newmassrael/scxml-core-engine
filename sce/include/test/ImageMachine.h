@@ -240,20 +240,20 @@ private:
     bool declareVariables() {
         bool parameters = false;
         for (const Variable &variable : component_.program.variables) {
-            parameters = parameters || variable.start.empty();
+            parameters = parameters || variable.parameter.has_value();
         }
         if (parameters && !context_->readModuleParameters([this](const ModuleParameters &given) {
                 for (const Variable &variable : component_.program.variables) {
-                    if (variable.start.empty()) {
+                    if (variable.parameter) {
                         scope_.variables[variable.id] =
-                            fromSaved(image_->types, parameterType(variable.id), given.of(variable.id), variable.id);
+                            fromSaved(image_->types, *variable.parameter, given.of(variable.id), variable.id);
                     }
                 }
             })) {
             return false;
         }
         for (const Variable &variable : component_.program.variables) {
-            if (variable.start.empty()) {
+            if (variable.parameter) {
                 continue;
             }
             try {
@@ -264,17 +264,6 @@ private:
             }
         }
         return true;
-    }
-
-    std::uint32_t parameterType(const std::string &id) const {
-        if (image_->suite) {
-            for (const ModuleParameter &parameter : image_->suite->parameters) {
-                if (parameter.id == id) {
-                    return parameter.type;
-                }
-            }
-        }
-        throw std::runtime_error("the module parameter '" + id + "' that no suite declares");
     }
 
     // ── The macrostep ────────────────────────────────────────────────

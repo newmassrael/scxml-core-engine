@@ -10,7 +10,9 @@ use crate::forge::expr::program_tree::{
     Class, Guard, Instr, Loop, Message, Stmt, TimerStart, BINARY_WORDS, CHECKED_OPS, UNARY_WORDS,
 };
 use crate::forge::ring_ops::VOCABULARY;
-use crate::suite_image::program::{Block, Content, ImageProgram, StateProgram, TransitionProgram};
+use crate::suite_image::program::{
+    Block, Content, ImageProgram, StateProgram, TransitionProgram, VariableStart,
+};
 use crate::suite_image::template::{Comparison, ImageTemplate, Matcher};
 use crate::suite_image::{malformed, ImageError};
 use crate::test_component::snapshot::{SnapshotBranch, TemplateRef};
@@ -462,9 +464,19 @@ impl Writer {
 
     /// One component's program, written after its rows.
     pub(super) fn program(&mut self, program: &ImageProgram) -> Result<(), ImageError> {
-        self.list(&program.variables, |w, (name, init)| {
+        self.list(&program.variables, |w, (name, start)| {
             w.string(name)?;
-            w.optional_instr(init.as_ref())
+            match start {
+                VariableStart::Value(value) => {
+                    w.u8(0);
+                    w.instr(value)
+                }
+                VariableStart::Parameter(ty) => {
+                    w.u8(1);
+                    w.u32(*ty);
+                    Ok(())
+                }
+            }
         })?;
         self.list(&program.states, |w, state| {
             w.list(&state.entry, |w, block| w.block(block))?;
@@ -808,7 +820,15 @@ impl Reader<'_> {
     /// One component's program, as [`Writer::program`] writes it.
     pub(super) fn program(&mut self) -> Result<ImageProgram, ImageError> {
         Ok(ImageProgram {
-            variables: self.list(|r| Ok((r.string()?, r.option(|r| r.instr(0))?)))?,
+            variables: self.list(|r| {
+                let name = r.string()?;
+                let start = match r.u8()? {
+                    0 => VariableStart::Value(r.instr(0)?),
+                    1 => VariableStart::Parameter(r.u32()?),
+                    _ => return Err(malformed("a variable that starts in no way known")),
+                };
+                Ok((name, start))
+            })?,
             states: self.list(|r| {
                 Ok(StateProgram {
                     entry: r.list(|r| r.block(0))?,

@@ -134,7 +134,7 @@ executable content, and a **statement list** a list of statements.
 
 | Field | Form |
 |---|---|
-| variables | list of (str id, optional instruction: the value it starts at, absent for a module parameter) |
+| variables | list of (str id, `u8` 0 and an instruction: the value it starts at; or `u8` 1 and `u32` type: the module parameter of the variable's name, read as a value of that type) |
 | states | one per state row, in order: list of blocks run on entry, list of blocks run on exit |
 | transitions | one per transition row, in order: optional instruction (the `cond`), optional list of instructions (the values a receive branch matches its template with), optional branch, statement list run as the branch is taken, block |
 

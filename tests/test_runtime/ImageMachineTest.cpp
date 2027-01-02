@@ -84,7 +84,7 @@ Image::Component waiter() {
     out.firstWritten = {0, 1, 1};
     out.triggers = {0, ABSENT};
     out.triggerEvents = {1, 1};
-    out.program.variables = {{"v", {integer(1)}}};
+    out.program.variables = {{"v", {integer(1)}, std::nullopt}};
     out.program.states.resize(2);
     out.program.transitions.resize(2);
 

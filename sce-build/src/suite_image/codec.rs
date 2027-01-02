@@ -10,6 +10,7 @@ use std::collections::BTreeMap;
 
 use crate::microstep_bounds::MicrostepBounds;
 
+use super::program::VariableStart;
 use super::tables::{
     ImageComponentType, ImageConfiguration, ImageEndpoint, ImageExecute, ImageFeature, ImageGiven,
     ImageMapParameter, ImageMessage, ImageModuleParameter, ImageSelection, ImageSuiteTable,
@@ -932,6 +933,19 @@ impl SuiteImage {
             check(ok, "a type that names what is not there")?;
         }
 
+        for component in &self.components {
+            check(
+                component
+                    .program
+                    .variables
+                    .iter()
+                    .all(|(_, start)| match start {
+                        VariableStart::Value(_) => true,
+                        VariableStart::Parameter(ty) => typed(*ty),
+                    }),
+                "a variable of a module parameter of a type that is not there",
+            )?;
+        }
         for configuration in &self.configurations {
             let component_type =
                 |number: u32| (number as usize) < configuration.component_types.len();
