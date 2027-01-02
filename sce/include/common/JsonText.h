@@ -59,7 +59,7 @@ inline constexpr std::uint32_t MAX_DEPTH = 64;
         ++at;
         if (c == '"') {
             while ((at < text.size()) && (text[at] != '"')) {
-                at += (text[at] == '\\') ? 2U : 1U;
+                at += (text[at] == '\\') ? std::size_t{2U} : std::size_t{1U};
             }
             ++at;  // past the closing quote
         } else if ((c == '{') || (c == '[')) {
@@ -96,7 +96,7 @@ inline constexpr std::string_view HEX_DIGITS = "0123456789abcdef";
 /// The byte `c` is, as a number. Every comparison of a range and every sum takes this, so
 /// no character is read as a number where it stands.
 inline constexpr std::uint32_t byteValue(char c) {
-    return static_cast<std::uint32_t>(static_cast<std::uint8_t>(c));
+    return static_cast<std::uint32_t>(std::char_traits<char>::to_int_type(c));
 }
 
 inline constexpr bool isDigit(char c) {

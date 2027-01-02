@@ -46,7 +46,7 @@ inline constexpr std::string_view UPPER_HEX_DIGITS = "0123456789ABCDEF";
 /// The byte `c` is, as a number. Every comparison of a range and every sum takes this, so
 /// no character is read as a number where it stands.
 inline constexpr std::uint32_t byteValue(char c) {
-    return static_cast<std::uint32_t>(static_cast<std::uint8_t>(c));
+    return static_cast<std::uint32_t>(std::char_traits<char>::to_int_type(c));
 }
 
 /// XML 1.0 `NameStartChar`.
@@ -161,7 +161,7 @@ namespace detail {
 /// 16 bytes of the platform's randomness, the one source an id and an incarnation are
 /// drawn from.
 inline std::array<std::uint8_t, 16> drawnBytes() {
-    static thread_local std::mt19937_64 generator = []() {
+    thread_local std::mt19937_64 generator = []() {
         std::random_device device;
         std::seed_seq seed{device(), device(), device(), device(), device(), device(), device(), device()};
         return std::mt19937_64(seed);
