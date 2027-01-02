@@ -46,17 +46,18 @@ inline const char *writeLogText(std::ostream &out, const char *cursor, bool stop
     while (*cursor != '\0') {
         const char current = cursor[0];
         const char next = cursor[1];
-        if (current == '{' && next == '}') {
+        if ((current == '{') && (next == '}')) {
             if (stopAtField) {
                 return cursor + 2;
             }
             out << "{}";
             cursor += 2;
-        } else if ((current == '{' || current == '}') && next == current) {
-            out.put(current);
+        } else if (((current == '{') || (current == '}')) && (next == current)) {
+            // The stream's state is the caller's to read; `put` answers the stream itself.
+            static_cast<void>(out.put(current));
             cursor += 2;
         } else {
-            out.put(current);
+            static_cast<void>(out.put(current));
             ++cursor;
         }
     }
@@ -70,7 +71,7 @@ template <typename T> void writeLogArgument(std::ostream &out, const T &value) {
     } else if constexpr (std::is_same_v<T, signed char> || std::is_same_v<T, unsigned char>) {
         out << static_cast<int>(value);
     } else if constexpr (std::is_same_v<T, const char *> || std::is_same_v<T, char *>) {
-        out << (value != nullptr ? static_cast<const char *>(value) : "(null)");
+        out << ((value != nullptr) ? static_cast<const char *>(value) : "(null)");
     } else if constexpr (std::is_floating_point_v<T>) {
         out << ::SCE::JsonText::numberText(static_cast<double>(value));
     } else {
@@ -91,6 +92,18 @@ template <typename T> const char *writeLogField(std::ostream &out, const char *c
     return after;
 }
 
+/// A pattern being written to `out`: each `<<` writes the text before the next `{}` and the
+/// argument that fills it. `cursor` is what is left of the pattern, null once none is.
+struct LogPattern {
+    std::ostream &out;
+    const char *cursor;
+
+    template <typename T> LogPattern &operator<<(const T &value) & {
+        cursor = writeLogField(out, cursor, value);
+        return *this;
+    }
+};
+
 /**
  * @brief `pattern` with each `{}` replaced by the next of `args`
  *
@@ -98,11 +111,13 @@ template <typename T> const char *writeLogField(std::ostream &out, const char *c
  */
 template <typename... Args> std::string formatLog(const char *pattern, const Args &...args) {
     std::ostringstream out;
-    out.imbue(std::locale::classic());
-    const char *cursor = pattern != nullptr ? pattern : "";
-    ((cursor = writeLogField(out, cursor, args)), ...);
-    if (cursor != nullptr) {
-        writeLogText(out, cursor, false);
+    // `imbue` answers the locale the stream had, which is the global one and of no use here.
+    static_cast<void>(out.imbue(std::locale::classic()));
+    LogPattern fields{out, (pattern != nullptr) ? pattern : ""};
+    static_cast<void>((fields << ... << args));
+    if (fields.cursor != nullptr) {
+        // With no stop asked for, the text is written to its end and the answer is null.
+        static_cast<void>(writeLogText(out, fields.cursor, false));
     }
     return out.str();
 }

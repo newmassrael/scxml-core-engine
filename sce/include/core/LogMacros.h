@@ -49,8 +49,9 @@
 
 #define SCE_DETAIL_LOG(level, ...)                                                                                     \
     do {                                                                                                               \
-        if (::SCE::detail::logWanted(level))                                                                           \
+        if (::SCE::detail::logWanted(level)) {                                                                         \
             ::SCE::detail::logEmit(level, ::SCE::detail::formatLog(__VA_ARGS__), ::SCE::source_location::current());   \
+        }                                                                                                              \
     } while (0)
 
 #define SCE_LOG_TRACE(...) SCE_DETAIL_LOG(::SCE::LogLevel::Trace, __VA_ARGS__)

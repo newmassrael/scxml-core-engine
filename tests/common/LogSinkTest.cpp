@@ -93,7 +93,7 @@ private:
 // Puts back whatever sink was installed when the test began.
 class InstalledSinkRestorer {
 public:
-    InstalledSinkRestorer() : saved_(SCE::detail::g_logSink.load()) {}
+    InstalledSinkRestorer() : saved_(SCE::detail::LogSinkSlot::installed.load()) {}
 
     ~InstalledSinkRestorer() {
         SCE::installLogSink(saved_);
@@ -147,7 +147,7 @@ TEST(LogSink, ConfiguringTheLoggerInstallsItsSinkAndHeaderOnlyCallsReachTheBacke
 
     auto records = std::make_shared<BackendRecords>();
     SCE::Logger::setBackend(std::make_unique<RecordingBackend>(records));
-    EXPECT_EQ(SCE::detail::g_logSink.load(), &SCE::Logger::sink());
+    EXPECT_EQ(SCE::detail::LogSinkSlot::installed.load(), &SCE::Logger::sink());
 
     SCE_LOG_WARN("{} of {}", 3, std::string("five"));
     ASSERT_EQ(records->size(), 1u);
@@ -165,10 +165,10 @@ TEST(LogSink, ConfiguringTheLoggerInstallsItsSinkAndHeaderOnlyCallsReachTheBacke
     // initialize and setLevel install the sink as setBackend does; the backend stays.
     SCE::installLogSink(nullptr);
     SCE::Logger::initialize();
-    EXPECT_EQ(SCE::detail::g_logSink.load(), &SCE::Logger::sink());
+    EXPECT_EQ(SCE::detail::LogSinkSlot::installed.load(), &SCE::Logger::sink());
     SCE::installLogSink(nullptr);
     SCE::Logger::setLevel(SCE::LogLevel::Trace);
-    EXPECT_EQ(SCE::detail::g_logSink.load(), &SCE::Logger::sink());
+    EXPECT_EQ(SCE::detail::LogSinkSlot::installed.load(), &SCE::Logger::sink());
     SCE_LOG_ERROR("after {}", "initialize");
     ASSERT_EQ(records->size(), 2u);
     EXPECT_TRUE(endsWith((*records)[1].message, "() - after initialize")) << (*records)[1].message;
@@ -179,11 +179,11 @@ TEST(LogSink, ALoggerSinkInitKeepsASinkTheProgramInstalled) {
 
     SCE::installLogSink(&kRecordingSink);
     const SCE::Logger::SinkInit keeps;
-    EXPECT_EQ(SCE::detail::g_logSink.load(), &kRecordingSink);
+    EXPECT_EQ(SCE::detail::LogSinkSlot::installed.load(), &kRecordingSink);
 
     SCE::installLogSink(nullptr);
     const SCE::Logger::SinkInit installs;
-    EXPECT_EQ(SCE::detail::g_logSink.load(), &SCE::Logger::sink());
+    EXPECT_EQ(SCE::detail::LogSinkSlot::installed.load(), &SCE::Logger::sink());
 }
 
 TEST(LogFormat, EachFieldTakesTheNextArgument) {

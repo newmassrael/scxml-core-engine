@@ -48,12 +48,14 @@ namespace detail {
 /**
  * @brief The program's one installed sink, or null
  *
- * An inline variable with external linkage is the same object in every translation
+ * An inline static data member with external linkage is the same object in every translation
  * unit of a program ([basic.def.odr]), and its constexpr constructor makes it
  * constant-initialized, so it is null before any code runs and a sink installed by
  * one translation unit is the one every other translation unit reads.
  */
-inline std::atomic<const LogSink *> g_logSink{nullptr};
+struct LogSinkSlot {
+    static inline std::atomic<const LogSink *> installed{nullptr};
+};
 
 }  // namespace detail
 
@@ -66,7 +68,7 @@ inline std::atomic<const LogSink *> g_logSink{nullptr};
  * any thread can read it.
  */
 inline void installLogSink(const LogSink *sink) noexcept {
-    detail::g_logSink.store(sink, std::memory_order_relaxed);
+    detail::LogSinkSlot::installed.store(sink, std::memory_order_relaxed);
 }
 
 namespace detail {
@@ -78,8 +80,8 @@ namespace detail {
  * log call in a program that installed none.
  */
 inline bool logWanted(LogLevel level) noexcept {
-    const LogSink *sink = g_logSink.load(std::memory_order_relaxed);
-    return sink != nullptr && sink->wanted(level);
+    const LogSink *sink = LogSinkSlot::installed.load(std::memory_order_relaxed);
+    return (sink != nullptr) && sink->wanted(level);
 }
 
 /**
@@ -89,7 +91,7 @@ inline bool logWanted(LogLevel level) noexcept {
  * remove it between the two, and then the message has nowhere to go.
  */
 inline void logEmit(LogLevel level, std::string message, const SCE::source_location &where) {
-    const LogSink *sink = g_logSink.load(std::memory_order_relaxed);
+    const LogSink *sink = LogSinkSlot::installed.load(std::memory_order_relaxed);
     if (sink != nullptr) {
         sink->emit(level, std::move(message), where);
     }

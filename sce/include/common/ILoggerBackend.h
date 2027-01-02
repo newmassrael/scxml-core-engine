@@ -17,6 +17,7 @@
 #define SCE_CPP_COMMON_I_LOGGER_BACKEND_H
 
 #include "common/SourceLocation.h"
+#include <cstdint>
 #include <string>
 
 namespace SCE {
@@ -26,7 +27,7 @@ namespace SCE {
  *
  * Matches common logging frameworks (spdlog, glog, etc.)
  */
-enum class LogLevel { Trace = 0, Debug = 1, Info = 2, Warn = 3, Error = 4, Critical = 5, Off = 6 };
+enum class LogLevel : std::int32_t { Trace = 0, Debug = 1, Info = 2, Warn = 3, Error = 4, Critical = 5, Off = 6 };
 
 /**
  * @brief Logger backend interface for dependency injection

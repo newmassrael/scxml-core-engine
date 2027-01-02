@@ -105,7 +105,7 @@ const LogSink &Logger::sink() noexcept {
 // one.
 Logger::SinkInit::SinkInit() noexcept {
     const LogSink *none = nullptr;
-    detail::g_logSink.compare_exchange_strong(none, &Logger::sink(), std::memory_order_relaxed);
+    detail::LogSinkSlot::installed.compare_exchange_strong(none, &Logger::sink(), std::memory_order_relaxed);
 }
 
 bool Logger::sinkWanted(LogLevel level) noexcept {
