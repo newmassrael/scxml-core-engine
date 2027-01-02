@@ -39,7 +39,8 @@ public:
     template <typename It, typename = typename std::iterator_traits<It>::iterator_category>
     FlagList(It first, It last) : flags_(static_cast<std::size_t>(std::distance(first, last))), count_(flags_.size()) {
         if (count_ != 0U) {
-            std::copy(first, last, std::begin(flags_));
+            // Where the copy ends is the room's end, which `count_` names.
+            static_cast<void>(std::copy(first, last, std::begin(flags_)));
         }
     }
 
@@ -77,7 +78,8 @@ public:
     void emplace_back() {
         if (count_ == flags_.size()) {
             std::valarray<bool> larger(count_ + std::max(count_, kLeastRoom));
-            std::copy(begin(), end(), std::begin(larger));
+            // Where the copy ends is `count_` places in, which is kept.
+            static_cast<void>(std::copy(begin(), end(), std::begin(larger)));
             flags_.swap(larger);
         }
         flags_[count_] = false;

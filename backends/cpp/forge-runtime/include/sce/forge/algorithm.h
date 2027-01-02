@@ -133,7 +133,7 @@ public:
     }
 
     static AlgorithmResult success(T &&value) {
-        return AlgorithmResult(std::move(value));
+        return AlgorithmResult(std::forward<T>(value));
     }
 
     static AlgorithmResult failure(AlgorithmError error) {
@@ -175,7 +175,7 @@ private:
 
     explicit AlgorithmResult(const T &value) : value_(value) {}
 
-    explicit AlgorithmResult(T &&value) : value_(std::move(value)) {}
+    explicit AlgorithmResult(T &&value) : value_(std::forward<T>(value)) {}
 
     AlgorithmResult(Failed, AlgorithmError error) : ok_(false), error_(error) {}
 
