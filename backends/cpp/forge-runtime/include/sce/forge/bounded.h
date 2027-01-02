@@ -243,6 +243,9 @@ struct IsContiguous<T,
 /// A list `L` of at least `Min` elements and at most `Max`.
 template <typename L, std::size_t Max, std::size_t Min>
 class Bounded : public Detail::LendsItsList<Bounded<L, Max, Min>, L, Detail::MakesCopies<L>::value> {
+    /// The base that lends the list, which every constructor names.
+    using LendsBase = Detail::LendsItsList<Bounded, L, Detail::MakesCopies<L>::value>;
+
     static_assert(Min <= Max, "the bounds admit no list");
     static_assert(Detail::HasRoomFor<L, Max>::value, "an in-place list has room for the most its bounds admit");
 
@@ -263,7 +266,8 @@ public:
     /// a list that owns its elements. A view holds no list of its own, so it
     /// has no default where it must hold some.
     template <typename M = L, std::enable_if_t<Min == 0 || Detail::MakesCopies<M>::value, int> = 0>
-    constexpr Bounded() noexcept(Min == 0 && std::is_nothrow_default_constructible<L>::value) : list_(fewest()) {}
+    constexpr Bounded() noexcept(Min == 0 && std::is_nothrow_default_constructible<L>::value)
+        : LendsBase(), list_(fewest()) {}
 
     /// `list` held to the bounds, or nothing where it holds fewer than `Min`
     /// elements or more than `Max`, or is a text that is not well-formed
@@ -273,7 +277,7 @@ public:
         if (!holds(list)) {
             return std::nullopt;
         }
-        return Bounded(Checked{}, std::move(list));
+        return Bounded(Checked{}, std::forward<L>(list));
     }
 
     /// A copy of `list` held to the bounds, or nothing where it lies outside
@@ -340,7 +344,7 @@ public:
         typename L2, std::size_t Max2, std::size_t Min2,
         std::enable_if_t<Detail::WithinBounds<Max, Min, Max2, Min2>::value && Detail::Takes<L, L2>::value, int> = 0>
     constexpr Bounded(const Bounded<L2, Max2, Min2> &other) noexcept(Detail::Takes<L, L2>::quietly)
-        : list_(Detail::listOf<L>(other)) {}
+        : LendsBase(), list_(Detail::listOf<L>(other)) {}
 
     /// A copy of the elements a `Bounded` within these bounds holds, made in a
     /// list that owns them: explicit, since it copies.
@@ -348,7 +352,7 @@ public:
               std::enable_if_t<Detail::WithinBounds<Max, Min, Max2, Min2>::value && !Detail::Takes<L, L2>::value &&
                                    Detail::CopiesFrom<L, L2>::value,
                                int> = 0>
-    constexpr explicit Bounded(const Bounded<L2, Max2, Min2> &other) : list_(Detail::listOf<L>(other)) {}
+    constexpr explicit Bounded(const Bounded<L2, Max2, Min2> &other) : LendsBase(), list_(Detail::listOf<L>(other)) {}
 
     /// The list.
     [[nodiscard]] constexpr const L &inner() const noexcept {
@@ -524,10 +528,13 @@ public:
     void hold(const Bounded<L2, Max2, Min2> &other) {
         if constexpr (std::is_same<L, L2>::value) {
             list_ = other.inner();
-        } else if constexpr (Detail::IsInlineList<L>::value) {
-            list_.hold(other);
         } else {
-            list_ = Detail::listOf<L>(other);
+            // A list of another type over the same elements.
+            if constexpr (Detail::IsInlineList<L>::value) {
+                list_.hold(other);
+            } else {
+                list_ = Detail::listOf<L>(other);
+            }
         }
     }
 
@@ -576,7 +583,7 @@ private:
     using Viewed = Bounded<View, Max, Min>;
 
     constexpr Bounded(Checked, L list) noexcept(std::is_nothrow_move_constructible<L>::value)
-        : list_(std::move(list)) {}
+        : LendsBase(), list_(std::move(list)) {}
 
     /// Append an element that `write` writes where it stays, in a list that has
     /// room for one, and answer whether it had.

@@ -84,19 +84,21 @@ public:
 
     /// A copy of the elements `other` holds.
     constexpr InlineList(const InlineList &other) noexcept(kFillsQuietly) : InlineList() {
-        for (std::size_t index = 0U; index < other.count_; ++index) {
+        const std::size_t copied = other.count_;
+        for (std::size_t index = 0U; index < copied; ++index) {
             items_[index] = other.items_[index];
         }
-        count_ = other.count_;
+        count_ = copied;
     }
 
     /// The elements `other` holds, each moved out of it; `other` holds as many
     /// as before, each as a move leaves it.
     constexpr InlineList(InlineList &&other) noexcept(kMovesQuietly) : InlineList() {
-        for (std::size_t index = 0U; index < other.count_; ++index) {
+        const std::size_t moved = other.count_;
+        for (std::size_t index = 0U; index < moved; ++index) {
             items_[index] = std::move(other.items_[index]);
         }
-        count_ = other.count_;
+        count_ = moved;
     }
 
     ~InlineList() = default;
@@ -105,11 +107,12 @@ public:
     constexpr InlineList &operator=(const InlineList &other) & noexcept(kFillsQuietly && kMovesQuietly) {
         if (this != &other) {
             const std::size_t held = count_;
-            for (std::size_t index = 0U; index < other.count_; ++index) {
+            const std::size_t copied = other.count_;
+            for (std::size_t index = 0U; index < copied; ++index) {
                 items_[index] = other.items_[index];
             }
-            count_ = other.count_;
-            release(count_, held);
+            count_ = copied;
+            release(items_, count_, held);
         }
         return *this;
     }
@@ -118,11 +121,12 @@ public:
     constexpr InlineList &operator=(InlineList &&other) & noexcept(kMovesQuietly) {
         if (this != &other) {
             const std::size_t held = count_;
-            for (std::size_t index = 0U; index < other.count_; ++index) {
+            const std::size_t moved = other.count_;
+            for (std::size_t index = 0U; index < moved; ++index) {
                 items_[index] = std::move(other.items_[index]);
             }
-            count_ = other.count_;
-            release(count_, held);
+            count_ = moved;
+            release(items_, count_, held);
         }
         return *this;
     }
@@ -144,7 +148,7 @@ public:
         if (count_ == N) {
             return false;
         }
-        items_[count_] = std::move(value);
+        items_[count_] = std::forward<T>(value);
         ++count_;
         return true;
     }
@@ -175,14 +179,14 @@ public:
             items_[count_] = element;
             ++count_;
         }
-        release(count_, held);
+        release(items_, count_, held);
     }
 
     /// Hold no element.
     constexpr void clear() noexcept(kMovesQuietly) {
         const std::size_t held = count_;
         count_ = 0U;
-        release(count_, held);
+        release(items_, count_, held);
     }
 
     /// How many elements it holds.
@@ -220,11 +224,11 @@ private:
     /// list holds no longer: each is given its default value where an element
     /// keeps something its end gives back, and an element that keeps nothing is
     /// left as it is.
-    constexpr void release([[maybe_unused]] std::size_t first,
-                           [[maybe_unused]] std::size_t last) noexcept(kMovesQuietly) {
+    static constexpr void release([[maybe_unused]] std::array<T, N> &items, [[maybe_unused]] std::size_t first,
+                                  [[maybe_unused]] std::size_t last) noexcept(kMovesQuietly) {
         if constexpr (!std::is_trivially_destructible<T>::value) {
             for (std::size_t index = first; index < last; ++index) {
-                items_[index] = T{};
+                items[index] = T{};
             }
         }
     }
