@@ -142,7 +142,7 @@ pub struct TestPort {
     /// The most messages its queue holds, where the port states it; the
     /// profile's [`DEFAULT_PORT_CAPACITY`] where it does not (docs/adr/0242,
     /// D8).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default)]
     pub capacity: Option<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source_location: Option<SourceLocation>,
