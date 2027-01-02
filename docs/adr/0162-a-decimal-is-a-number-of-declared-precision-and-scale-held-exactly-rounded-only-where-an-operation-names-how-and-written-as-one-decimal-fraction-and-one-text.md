@@ -8,8 +8,8 @@
   hand them to each other), and of step 5 the payload schema and its GBNF form, the payload, `<param>` and
   `<donedata>`, the page surface, a host's completion record and a field's default and retained initial value, which
   are its text whole; what no lowering holds yet is item 6 of "Decided while building step 5"; step 6, the CBOR
-  form of a codec's entry; and step 7, the record codec and the journal. Steps 8 to 11 are not. No model of it has
-  been run.
+  form of a codec's entry; step 7, the record codec and the journal; and step 10, the message. Steps 8, 9 and 11 are
+  not. No model of it has been run.
 - Amended by: ADR 0156 D17 (2026-11-29): D13's model depends on ADR 0156 D17 (its order steps 2a to 2c), which
   translates the `sce-static` data model; `Construct::Decimal` is the arm D17's refusal table names, and step 9 lifts
   it after step 2c. A decimal's coefficient is an integer of D17, so one past TLC's integers is TLC's cut
@@ -1111,6 +1111,15 @@ Each a reading of the record where it left the form open; none changes what a de
 3. **The test of a fact stands in `backends/rust/tests/tests/`**, and not in the mesh crate as "Order of work" says: that
    crate holds no generated machine, and this one compiles the two of
    `sce-build/tests/fixtures/followed_decimals/` and runs a pool of each over one store.
+
+## Decided while building step 10
+
+1. **The formatting step of ADR 0158 built it**, since a catalog's reader, its plans and its formatter take every number
+   type at once. `shop_en` writes the `decimal(10, 2)` 1.50 as `1.50` (`a_message_is_the_text_its_case_writes`).
+2. **A decimal selects by the digits it is written with.** English has `one` for the integer 1 alone and every value of
+   a `decimal(10, 2)` is written with two digits, 1.00 too, so a catalog in English that writes `one` for it is refused,
+   and one that writes `*` alone is whole (`a_plural_selector_has_a_variant_for_each_category_and_no_other`). With
+   `maximumFractionDigits=0` it has both.
 
 ## Sources
 
