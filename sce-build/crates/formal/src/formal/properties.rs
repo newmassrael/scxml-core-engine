@@ -118,8 +118,8 @@ mod refinement;
 
 pub use children::{ChildModel, ReadChild};
 pub(crate) use children::{
-    CALL_ACTION, CHILD_ACTION, CHILD_DUE_ACTION, COPIES_NO_OVERFLOW, HAND_ACTION, HAND_OFF_BOUND,
-    WITHIN_HAND_OFFS,
+    CALL_ACTION, CHILD_ACTION, CHILD_ARRIVE_ACTION, CHILD_DUE_ACTION, COPIES_NO_OVERFLOW,
+    HAND_ACTION, HAND_OFF_BOUND, WITHIN_HAND_OFFS,
 };
 
 pub use refinement::{Clause, ReadPromise, Refinement};
@@ -448,6 +448,26 @@ pub fn read_explored(
     };
     let asked = format!("the model asked is of {}", machine.display());
     match explored {
+        // docs/adr/0261, D4: the model of one document alone composes no
+        // child, so what comes to one would be left out of it unsaid.
+        Some(Named::Machine(_)) if !read.model.children.is_empty() => {
+            Err(Unread::Formal(FormalError::Declaration {
+                manifest: read.path.display().to_string(),
+                problems: read
+                    .model
+                    .children
+                    .iter()
+                    .map(|child| {
+                        format!(
+                            "names what may come from outside to the child `{}`, and {asked}, \
+                             which composes no child: the properties judge reads it \
+                             (`sce-codegen formal properties`)",
+                            child.invoke
+                        )
+                    })
+                    .collect(),
+            }))
+        }
         Some(Named::Machine(explored)) => {
             let machine = read_explored_machine(&read, machine, &explored, &asked, reading)?;
             Ok(Explored {
@@ -1548,6 +1568,21 @@ impl PropertiesModule {
         !self.contract.kept_order.is_empty()
     }
 
+    /// The invariant that fewer than the most events from outside came to
+    /// each child the exploration gives some, where they are counted, with
+    /// the bound a verdict names where a run breaks it (docs/adr/0261, D4).
+    pub fn child_bounds(&self) -> impl Iterator<Item = (&str, String)> {
+        self.children.iter().filter_map(|child| {
+            let outside = child.outside.as_ref()?;
+            let most = outside.most?;
+            let path = children::invoke_path(&self.children, child);
+            Some((
+                outside.within_most.as_str(),
+                format!("the most events from outside to a session of the child `{path}` ({most})"),
+            ))
+        })
+    }
+
     /// The configuration of a run of `spec` checking `check`.
     pub fn config(&self, spec: Spec, check: Check<'_>) -> String {
         let mut text = format!("SPECIFICATION {}\n", spec.name());
@@ -1839,6 +1874,7 @@ fn write_as(
                 machine,
                 module,
                 &documents.children,
+                &exploration.children,
                 0,
             ));
             Some(text_forms::Among {
@@ -1914,8 +1950,24 @@ fn write_as(
         member.originated,
         product,
         member.product.is_none(),
+        children::ToChildren {
+            manifest: &exploration_label,
+            children: &exploration.children,
+        },
         &mut writer.refusals,
     )?;
+    // docs/adr/0261, D4: what the exploration names for the data of an event
+    // that comes to a child bounds the search as what it names for the
+    // machine's own does.
+    for child in &children {
+        let path = children::invoke_path(&children, child);
+        for bound in &child.model.tables.bounds {
+            machine
+                .tables
+                .bounds
+                .push(format!("of the child `{path}`, {bound}"));
+        }
+    }
     for child in children.iter().filter(|child| !child.ungiven.is_empty()) {
         let named: Vec<String> = child
             .ungiven
@@ -1948,13 +2000,15 @@ fn write_as(
         )),
         _ => {}
     }
+    problems.extend(children::misgiven(
+        &machine_label,
+        &documents.children,
+        &children,
+        &exploration.children,
+        properties.arrives_settled,
+    ));
     for event in &exploration.outside {
-        let taken = documents.machine.model.states.values().any(|state| {
-            state.transitions.iter().any(|transition| {
-                crate::event_descriptor::attribute_matches(&transition.event, event)
-            })
-        });
-        if !taken {
+        if !takes(&documents.machine.model, event) {
             problems.push(format!(
                 "the event `{event}` is taken by no transition of {machine_label}, so it is no \
                  event of its alphabet"
@@ -2299,8 +2353,8 @@ fn write_as(
             possible.as_str(),
         ])
         .collect();
-    let arrivals_counted =
-        !properties.arrives_settled && exploration.most.is_some_and(|most| most > 0);
+    let arrivals_counted = !properties.arrives_settled
+        && (exploration.most.is_some_and(|most| most > 0) || !exploration.children.is_empty());
     let mut undeclared = Vec::new();
     let refined = properties.refinement.as_ref().and_then(|declared| {
         refinement::write(
@@ -2481,6 +2535,16 @@ fn ungiven_events(machine: &SCXMLModel, given: &[String]) -> Vec<String> {
         }
     }
     ungiven.into_iter().collect()
+}
+
+/// Whether a transition of `machine` takes the event `event`.
+fn takes(machine: &SCXMLModel, event: &str) -> bool {
+    machine.states.values().any(|state| {
+        state
+            .transitions
+            .iter()
+            .any(|transition| crate::event_descriptor::attribute_matches(&transition.event, event))
+    })
 }
 
 /// Facts of an observer that has no tables: its own refusals name why, and
@@ -3528,10 +3592,9 @@ fn module_text(parts: &ModuleParts<'_>) -> (String, usize) {
             .collect::<Vec<_>>()
             .join(" /\\ ")
     };
-    let inside = if composed.is_some() {
-        format!("\n    \\/ {}", children::INSIDE)
-    } else {
-        String::new()
+    let inside = match &composed {
+        Some(composed) => format!("\n    \\/ {}{}", children::INSIDE, composed.arrivals),
+        None => String::new(),
     };
     text.push_str(&format!(
         "\\* What the assumptions let come from outside.\n\
@@ -3682,11 +3745,21 @@ fn module_text(parts: &ModuleParts<'_>) -> (String, usize) {
         } else {
             ""
         };
+        // docs/adr/0261, D4: the most events that come to a child bound the
+        // search as those that come to the machine do.
+        const MACHINE_REFUSES: &str =
+            "arrived = MaxOutside /\\ phase = \"loop\" /\\ \\E e \\in Outside : Assumed(e)";
+        let refuses = match &composed {
+            Some(composed) if !composed.bound_refuses.is_empty() => {
+                format!("\n    \\/ {MACHINE_REFUSES}{}", composed.bound_refuses)
+            }
+            _ => format!(" {MACHINE_REFUSES}"),
+        };
         text.push_str(&format!(
             "{WITHIN_MOST} == arrived < MaxOutside\n\n\
              \\* The bound refuses a step: the most events have come while the\n\
              \\* interpreter runs and an event the assumptions let come would come.\n\
-             BoundRefuses == arrived = MaxOutside /\\ phase = \"loop\" /\\ \\E e \\in Outside : Assumed(e)\n\n\
+             BoundRefuses =={refuses}\n\n\
              \\* The behaviour ends at the bound: from some step on, the bound refuses\n\
              \\* every arrival (docs/adr/0115, D15).\n\
              {at_the_cut}\
@@ -6244,6 +6317,73 @@ mod tests {
         ] {
             let parsed = crate::forge::parser::parse_forge_with_imports(
                 &text,
+                crate::DocumentLabel::symmetric("turnstile_exploration"),
+            );
+            assert!(parsed.is_err(), "{what} must be refused");
+        }
+    }
+
+    /// docs/adr/0261, D4: an exploration names what may come to each child
+    /// session apart from what comes to the machine, by the path of the ids of
+    /// the `<invoke>`s, with the most that come. Turns red if a child's events
+    /// are read as the machine's or dropped, or if a path with an empty id, a
+    /// child named twice, a child given no event, an origin, or a second
+    /// `<sce:outside>` of the machine is taken.
+    #[test]
+    fn an_exploration_names_what_may_come_to_each_child() {
+        let with =
+            |child: &str| EXPLORATION.replace("</sce:outside>", &format!("</sce:outside>{child}"));
+        let two = r#"<sce:outside invoke="list" most="1"><sce:event name="change">
+                <sce:value>{"by": 2}</sce:value></sce:event></sce:outside>
+            <sce:outside invoke="list/log"><sce:event name="entry"/></sce:outside>"#;
+        let ForgeDocument::Exploration(explored) = forge(&with(two), "turnstile_exploration")
+        else {
+            panic!("an exploration document");
+        };
+        assert_eq!(explored.outside, ["coin", "push"]);
+        assert_eq!(explored.most, Some(3));
+        let children: Vec<(&str, Vec<&str>, Option<u32>, usize)> = explored
+            .children
+            .iter()
+            .map(|child| {
+                (
+                    child.invoke.as_str(),
+                    child.outside.iter().map(String::as_str).collect(),
+                    child.most,
+                    child.payloads.len(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            children,
+            [
+                ("list", vec!["change"], Some(1), 1),
+                ("list/log", vec!["entry"], None, 0),
+            ]
+        );
+        for (child, what) in [
+            (
+                r#"<sce:outside invoke="list/" most="1"><sce:event name="e"/></sce:outside>"#,
+                "a path with an empty id",
+            ),
+            (
+                r#"<sce:outside invoke="list" most="1"><sce:event name="e"/></sce:outside>
+                    <sce:outside invoke="list" most="1"><sce:event name="f"/></sce:outside>"#,
+                "a child named twice",
+            ),
+            (r#"<sce:outside invoke="list"/>"#, "a child given no event"),
+            (
+                r#"<sce:outside invoke="list" most="1"><sce:event name="e">
+                    <sce:origin>mesh://phone/1</sce:origin></sce:event></sce:outside>"#,
+                "an origin of an event that comes to a child",
+            ),
+            (
+                r#"<sce:outside most="1"><sce:event name="e"/></sce:outside>"#,
+                "a second block of the machine",
+            ),
+        ] {
+            let parsed = crate::forge::parser::parse_forge_with_imports(
+                &with(child),
                 crate::DocumentLabel::symmetric("turnstile_exploration"),
             );
             assert!(parsed.is_err(), "{what} must be refused");
@@ -9947,6 +10087,137 @@ mod tests {
             }),
             "{:#?}",
             placard.machine.tables.bounds
+        );
+    }
+
+    /// docs/adr/0261, D4: the change placard_peer_exploration.scxml gives the
+    /// list comes to the copy from outside while it runs, onto its own queue
+    /// and by a step of its own, which is no step inside the machine; the
+    /// most of it bounds the search and is a bound of a verdict, as the data
+    /// named for it is; and the event is no longer one nothing gives. Turns
+    /// red if the copy is given nothing, the arrival is left out of `PNext`,
+    /// is fair, or comes to a copy that does not run, or the bound is not
+    /// asked or not named.
+    #[test]
+    fn what_a_peer_sends_a_child_comes_to_its_copy() {
+        let placard = written_of(
+            "placard_peer_properties.scxml",
+            "placard_peer_exploration.scxml",
+        );
+        for expected in [
+            "OutsideOfChild1 == {Variant(\"Ev_record__list_2echange\", [by |-> 2, wallTime |-> 10,",
+            "Outside <- OutsideOfChild1,\n    MaxOutside <- 1,\n    ArriveSettled <- ArriveSettled,",
+            "PChildArrive1(e) ==\n    /\\ Running1\n    \
+             /\\ (ArriveSettled => Settled /\\ Clear)\n    /\\ C1!Arrive(e)\n    \
+             /\\ UNCHANGED <<",
+            "    \\/ PInside\n    \\/ \\E e \\in OutsideOfChild1 : PChildArrive1(e)\n",
+            "WithinMostOfChild1 == c1_arrived < 1\n",
+            "    \\/ arrived = MaxOutside /\\ phase = \"loop\" /\\ \\E e \\in Outside : Assumed(e)\n    \
+             \\/ BoundRefusesChild1\n",
+        ] {
+            assert!(
+                placard.text.contains(expected),
+                "missing {expected:?} in\n{}",
+                placard.text
+            );
+        }
+        assert_eq!(placard.text.matches("PChildArrive1").count(), 2);
+        assert_eq!(
+            placard.child_bounds().collect::<Vec<_>>(),
+            [(
+                "WithinMostOfChild1",
+                "the most events from outside to a session of the child `list` (1)".to_string()
+            )]
+        );
+        let bounds = &placard.machine.tables.bounds;
+        assert!(
+            bounds.contains(
+                &"of the child `list`, the data of the event `record_list.change` the \
+                  exploration names (1)"
+                    .to_string()
+            ),
+            "{bounds:#?}"
+        );
+        assert!(
+            bounds.iter().any(|bound| bound
+                .starts_with("the events the child `list` takes that nothing gives it (")
+                && !bound.contains("`record_list.change`")),
+            "{bounds:#?}"
+        );
+    }
+
+    /// docs/adr/0261, D4: what an exploration names of a child the machine
+    /// does not start, of one that sends to no peer, of an event the child
+    /// does not take, and a count where the environment waits or none where it
+    /// does not, are problems of the exploration; the model of one document
+    /// alone, which composes no child, refuses such an exploration. Turns red
+    /// if any is taken unsaid.
+    #[test]
+    fn what_no_peer_could_send_a_child_is_a_problem_of_the_exploration() {
+        type Alter<'a> = &'a dyn Fn(&mut crate::forge::model::ExploredChild);
+        let placard = (
+            "placard_peer_properties.scxml",
+            "placard_peer_exploration.scxml",
+        );
+        let read_pair = |(properties, exploration): (&str, &str)| {
+            read(
+                &fixture(properties),
+                &fixture(exploration),
+                document_model::Reading::default(),
+            )
+            .expect("the documents")
+        };
+        let problems = |pair: (&str, &str), alter: Alter| {
+            let mut child = read_pair(placard).exploration.model.children.remove(0);
+            alter(&mut child);
+            let mut documents = read_pair(pair);
+            documents.exploration.model.children = vec![child];
+            let (kind, problems) = refusals_of(write(&documents));
+            assert_eq!(kind, "declaration", "{problems:#?}");
+            problems
+        };
+        let found = problems(placard, &|child| child.invoke = "lists".to_string());
+        assert!(
+            found.len() == 1 && found[0].contains("starts no child by that path of ids"),
+            "{found:#?}"
+        );
+        let found = problems(placard, &|child| {
+            child.outside.push("nothing.takes".to_string())
+        });
+        assert!(
+            found.len() == 1
+                && found[0].starts_with("the event `nothing.takes` is taken by no transition"),
+            "{found:#?}"
+        );
+        let found = problems(placard, &|child| child.most = None);
+        assert!(
+            found.len() == 1 && found[0].starts_with("names no most of the events"),
+            "{found:#?}"
+        );
+        // The hall's clerk answers its parent alone, and its environment waits.
+        let found = problems(
+            ("hall_properties.scxml", "hall_exploration.scxml"),
+            &|child| {
+                child.invoke = "early".to_string();
+                child.outside = vec!["ask".to_string()];
+                child.payloads.clear();
+            },
+        );
+        assert_eq!(found.len(), 2, "{found:#?}");
+        assert!(found[0].starts_with("names the most events"), "{found:#?}");
+        assert!(found[1].contains("which sends to no peer"), "{found:#?}");
+
+        let refused = read_explored(
+            &fixture("placard.scxml"),
+            &fixture("placard_peer_exploration.scxml"),
+            document_model::Reading::default(),
+        );
+        let Err(Unread::Formal(FormalError::Declaration { problems, .. })) = refused else {
+            panic!("the exploration is refused by what it names");
+        };
+        assert!(
+            problems.len() == 1 && problems[0].contains("which composes no child"),
+            "{problems:#?}"
         );
     }
 

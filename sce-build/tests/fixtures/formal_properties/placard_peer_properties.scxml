@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/adr/0115, D15 and docs/adr/0261, D4: what the placard placard.scxml
+     promises where another member of its list writes the label too, the one
+     change placard_peer_exploration.scxml gives the list: it shows a label it
+     wrote or the other member's (PEER-1), and two labels stand together only
+     where the other member's is the later (PEER-2). Each holds of the placard
+     alone without its second part, which the list's answer to the change of a
+     peer makes it need. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="properties" name="placard_peer_properties">
+  <sce:machine src="placard.scxml"/>
+  <sce:guarantee>
+    <sce:always req="PEER-1" cond="shown &lt;= written || shown === 9"/>
+    <sce:always req="PEER-2" cond="standing &lt;= 1 || shown === 9"/>
+  </sce:guarantee>
+</scxml>

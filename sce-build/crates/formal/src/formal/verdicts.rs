@@ -1219,6 +1219,10 @@ struct BoundChecks {
     /// That no hand-off to a child was withheld, where the machine has a
     /// child (docs/adr/0214, the amendment of 2026-12-09, S25).
     hand_offs: Option<usize>,
+    /// That fewer than the most events from outside came to each child the
+    /// exploration gives some, where they are counted, with the words a
+    /// verdict names that bound by (docs/adr/0261, D4).
+    children: Vec<(usize, String)>,
 }
 
 impl BoundChecks {
@@ -1242,18 +1246,24 @@ impl BoundChecks {
                 capacities,
                 sent_counts: None,
                 hand_offs,
+                children: Vec::new(),
             };
         }
         let within_most = (written.most != 0).then(|| push(states, StateCheck::every(WITHIN_MOST)));
         let sent_counts = written
             .reads_order_of_sends()
             .then(|| push(states, StateCheck::every(SENT_COUNTS_UNHELD)));
+        let children = written
+            .child_bounds()
+            .map(|(invariant, bound)| (push(states, StateCheck::every(invariant)), bound))
+            .collect();
         Self {
             integer_range,
             within_most,
             capacities: Vec::new(),
             sent_counts,
             hand_offs,
+            children,
         }
     }
 }
@@ -2038,6 +2048,16 @@ impl Runner<'_> {
                 },
                 Some(Err(why)) => Verdict::NotJudged { why },
             };
+            let holding = checks
+                .children
+                .iter()
+                .fold(holding, |holding, (at, bound)| {
+                    match found[*at].held("whether the most events to a child were reached") {
+                        Ok(true) => holding,
+                        Ok(false) => within_named(holding, std::slice::from_ref(bound)),
+                        Err(why) => Verdict::NotJudged { why },
+                    }
+                });
             // docs/adr/0214, D16: a guarantee of the order of sends is read
             // where no count it compares is held, and a search that reached
             // the hold judged nothing past it.

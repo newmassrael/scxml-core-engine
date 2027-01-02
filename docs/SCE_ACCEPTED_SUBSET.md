@@ -733,12 +733,18 @@ with `most`, where it is written, above 0 exactly when an event is named; each
 `<sce:event>` may name the origins the event may come with, one `<sce:origin>` each,
 its text the origin as `_event.origin` reads it and `<sce:origin/>` the empty origin of an
 event no session sent, each written once (docs/adr/0214, the amendment of 2026-12-09,
-S14), which a model whose document reads `_event.origin` requires; an exploration
+S14), which a model whose document reads `_event.origin` requires; and one
+`<sce:outside invoke most>` beside it for each child session of the machine a peer may
+send to (docs/adr/0261, D4), `invoke` the ids of the `<invoke>`s from the machine to it
+joined by `/`, each child named once, with at least one `<sce:event>` and no
+`<sce:origin>`, and `most` the most that come in one session of the child; that the
+machine's model composes such a child, that the child sends to a peer and that it takes
+each event are the judge's to hold (`formal/declaration`); an exploration
 of properties that assume `<sce:arrival when="settled"/>` leaves `most` out, and every
 other that names an event writes it, which the judge holds. A missing attribute or
 element, an empty value other than of `features`, a name, `req` or invariant `id` written
 twice, an invariant `id` that is no identifier, a second `<sce:machine>`,
-`<sce:assume>`, `<sce:guarantee>`, `<sce:outside>` or `<sce:arrival>`, a `when` other
+`<sce:assume>`, `<sce:guarantee>`, `<sce:outside>` of one subject or `<sce:arrival>`, a `when` other
 than `settled`, a `most` that is no count, a feature written twice or outside the
 grammar of a feature name, a host processor written twice or under `sce:`, and
 `features` or `host-processors` on the `<sce:machine>` of a `properties`

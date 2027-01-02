@@ -42,7 +42,9 @@ use super::document_model::{
     ModelTables, INVOKED_DATA_PREFIX, LIFT_DATA_PREFIX, LIFT_READ_FIELD, LIFT_REFUSAL_FIELD,
     LIFT_TAKEN_FIELD, SEND_INSTANCE_TAG, SEND_TAG, SESSION_DATA,
 };
-use super::properties::{CALL_ACTION, CHILD_ACTION, CHILD_DUE_ACTION, HAND_ACTION};
+use super::properties::{
+    CALL_ACTION, CHILD_ACTION, CHILD_ARRIVE_ACTION, CHILD_DUE_ACTION, HAND_ACTION,
+};
 use super::tla_value::UNIT;
 use super::tlc;
 use crate::run_trace::{
@@ -71,6 +73,10 @@ pub(super) enum Taken {
     /// A delayed send of a child came due: a scenario gives no child a
     /// moment, so a behaviour that takes one is no run a lane replays (S27).
     ChildDue,
+    /// An event came from outside to a child (docs/adr/0261, D4): a scenario
+    /// says what comes to the machine alone, so a behaviour that takes one is
+    /// no run a lane replays until D5 gives a scenario the step.
+    ChildArrive,
 }
 
 /// Each action of a properties module a step of a behaviour is reached by,
@@ -96,6 +102,9 @@ fn taken_by(name: &str) -> Option<Taken> {
     }
     if name.starts_with(CHILD_DUE_ACTION) {
         return Some(Taken::ChildDue);
+    }
+    if name.starts_with(CHILD_ARRIVE_ACTION) {
+        return Some(Taken::ChildArrive);
     }
     (name == CALL_ACTION || name.starts_with(HAND_ACTION) || name.starts_with(CHILD_ACTION))
         .then_some(Taken::Inside)
@@ -334,6 +343,12 @@ pub fn scenario(
                     "state {place}: a delayed send of a child the machine invokes came due, and \
                      a scenario gives no child a moment (docs/adr/0214, the amendment of \
                      2026-12-09, S27)"
+                ));
+            }
+            Taken::ChildArrive => {
+                return Err(format!(
+                    "state {place}: an event came from outside to a child the machine invokes, \
+                     and a scenario says what comes to the machine alone (docs/adr/0261, D5)"
                 ));
             }
             Taken::Start => {
@@ -2477,6 +2492,7 @@ mod tests {
             ("PChild3Call", Some(Taken::Inside)),
             ("PChildDue1", Some(Taken::ChildDue)),
             ("PChildDueAny2", Some(Taken::ChildDue)),
+            ("PChildArrive1", Some(Taken::ChildArrive)),
             ("PDueAny", None),
             ("PCalls", None),
             ("Step1", None),

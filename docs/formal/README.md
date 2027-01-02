@@ -578,10 +578,14 @@ twice), a
 child that chooses a value the environment gives, calls a seam or the host, sends out of its session to any target
 but `#_parent`, its own children and, where the machine is judged alone, a peer (each target a `targetexpr` declares in
 `sce:targets` read as one written) or to `#_parent` an event `eventexpr` computes, or is written against a
-feature model, an event's origin read by either, a send with no delay to a child from an `<onexit>`, and a document that sends to a child and, with no delay, to its own
-external queue. A child that sends to a peer (`#<name>`) may be sent any event it takes by one, and the exploration
-gives it none, so each such event that its parent does not send it is a bound of a verdict that holds, "the events the
-child `<id>` takes that nothing gives it" (docs/adr/0261, D3). Every other model of one document, the one
+feature model, an event's origin read by either, a send with no delay to a child from an `<onexit>`, and a document that
+sends to a child and, with no delay, to its own external queue. A child that sends to a peer (`#<name>`) may be sent any
+event it takes by one. The exploration names those that come, in an `<sce:outside invoke="<id>" most>` of the child's own,
+a child of a child by the ids joined by `/` (docs/adr/0261, D4): each comes at any moment the child runs, or, where the
+environment waits, once the whole family has settled, onto the child's external queue by a step of its own,
+`PChildArrive<n>`, and `most` counts those of one session of the child. Each event the child takes that neither its
+parent sends nor the exploration names is a bound of a verdict that holds, "the events the child `<id>` takes that
+nothing gives it" (D3). A behaviour in which one came is refused as a scenario. Every other model of one document, the one
 `sce-codegen model` writes among them, holds no child and refuses an `<invoke>` as before.
 
 **A deployment by composition** (docs/adr/0214, D9). The product proves nothing past its cutoff and does not scale.

@@ -2084,6 +2084,7 @@ pub fn write(documents: &Documents) -> Result<Product, FormalError> {
             machine,
             &modules[at],
             &member.documents.children,
+            &member.documents.exploration.model.children,
             first_party[at],
         ));
         alones.push(alone);

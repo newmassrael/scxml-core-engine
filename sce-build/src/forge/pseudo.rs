@@ -401,8 +401,8 @@ use crate::forge::model::{
     ContractClause, SeamField, SeamLiteral, SeamModel, SeamModifies, SeamParam, SeamType,
 };
 use crate::forge::model::{
-    ExplorationModel, JudgedSubject, PropertiesModel, Property, PropertyForm, PropertyRefinement,
-    RefinementValue,
+    ExplorationModel, ExploredOrigins, ExploredValues, JudgedSubject, PropertiesModel, Property,
+    PropertyForm, PropertyRefinement, RefinementValue,
 };
 use crate::forge::model::{HoleKind, InductiveModel, MemberBody, TemplatePart, UnionModel};
 use crate::forge::model::{
@@ -2800,7 +2800,9 @@ fn render_property(out: &mut Out<'_>, property: &Property) {
 /// deployment (docs/adr/0214, D7) says in their place each member with the
 /// exploration it is judged alone with, and the most events a wire holds,
 /// the most entries a journal holds (D5) and the most changes a causal
-/// group holds (D6) where it names them, or that it is composed (D9).
+/// group holds (D6) where it names them, or that it is composed (D9). What
+/// may come to a child session is a block of its own after the machine's,
+/// which names the child (docs/adr/0261, D4).
 fn render_exploration(m: &ExplorationModel) -> Vec<Node> {
     let mut out = Out::new();
     out.line_of(vec![
@@ -2843,45 +2845,20 @@ fn render_exploration(m: &ExplorationModel) -> Vec<Node> {
                 text(&m.host_processors.join(" "))
             ));
         }
-        match m.most {
-            Some(most) => out.line_of(vec![
-                Part::Word(Word::Outside),
-                Part::Text(format!("most {most}")),
-            ]),
-            None => out.line_of(vec![Part::Word(Word::Outside)]),
+        render_outside(
+            out,
+            None,
+            m.most,
+            (m.outside.as_slice(), &m.payloads, &m.origins),
+        );
+        for child in &m.children {
+            render_outside(
+                out,
+                Some(&child.invoke),
+                child.most,
+                (child.outside.as_slice(), &child.payloads, &[]),
+            );
         }
-        out.nested(|out| {
-            for event in &m.outside {
-                out.line_of(vec![
-                    Part::Word(Word::Event),
-                    Part::Text(text(event).into_owned()),
-                ]);
-                let values = m
-                    .payloads
-                    .iter()
-                    .find(|data| data.name == *event)
-                    .map_or(&[] as &[String], |data| data.values.as_slice());
-                let origins = m
-                    .origins
-                    .iter()
-                    .find(|named| named.name == *event)
-                    .map_or(&[] as &[String], |named| named.origins.as_slice());
-                out.nested(|out| {
-                    for value in values {
-                        out.line(&format!("value {}", text(value)));
-                    }
-                    // The empty origin, `<sce:origin/>`, the one an event
-                    // that comes from no sender reads, is the word alone.
-                    for origin in origins {
-                        if origin.is_empty() {
-                            out.line("origin");
-                        } else {
-                            out.line(&format!("origin {}", text(origin)));
-                        }
-                    }
-                });
-            }
-        });
         for (word, data) in m
             .deployed
             .iter()
@@ -2901,6 +2878,57 @@ fn render_exploration(m: &ExplorationModel) -> Vec<Node> {
         }
     });
     out.nodes
+}
+
+/// What may come from outside to the machine, or to the child `invoke` names,
+/// and the most that comes: each event with a line under it per value its
+/// data may be and per origin it may come with.
+fn render_outside(
+    out: &mut Out,
+    invoke: Option<&str>,
+    most: Option<u32>,
+    (events, payloads, origins): (&[String], &[ExploredValues], &[ExploredOrigins]),
+) {
+    let said: Vec<String> = invoke
+        .map(|invoke| format!("of child {}", text(invoke)))
+        .into_iter()
+        .chain(most.map(|most| format!("most {most}")))
+        .collect();
+    let mut opened = vec![Part::Word(Word::Outside)];
+    if !said.is_empty() {
+        opened.push(Part::Text(said.join(" ")));
+    }
+    out.line_of(opened);
+    out.nested(|out| {
+        for event in events {
+            out.line_of(vec![
+                Part::Word(Word::Event),
+                Part::Text(text(event).into_owned()),
+            ]);
+            let values = payloads
+                .iter()
+                .find(|data| data.name == *event)
+                .map_or(&[] as &[String], |data| data.values.as_slice());
+            let origins = origins
+                .iter()
+                .find(|named| named.name == *event)
+                .map_or(&[] as &[String], |named| named.origins.as_slice());
+            out.nested(|out| {
+                for value in values {
+                    out.line(&format!("value {}", text(value)));
+                }
+                // The empty origin, `<sce:origin/>`, the one an event that
+                // comes from no sender reads, is the word alone.
+                for origin in origins {
+                    if origin.is_empty() {
+                        out.line("origin");
+                    } else {
+                        out.line(&format!("origin {}", text(origin)));
+                    }
+                }
+            });
+        }
+    });
 }
 
 // ── View ───────────────────────────────────────────────────────
@@ -6906,8 +6934,10 @@ test-suite end
     /// the host samples and a payload's records each open the block of what
     /// they may be under the word that names them, and an event's origins are
     /// said under it after its values, the empty origin as the word alone.
-    /// Turns red if `render_exploration` opens one of these blocks with no
-    /// word, or leaves an origin off the page.
+    /// What may come to a child session is a block of its own that names the
+    /// child (docs/adr/0261, D4). Turns red if `render_exploration` opens one
+    /// of these blocks with no word, or leaves an origin or a child off the
+    /// page.
     #[test]
     fn an_explorations_events_and_data_open_their_blocks_by_word() {
         let nodes = nodes_of(
@@ -6923,6 +6953,11 @@ test-suite end
       <sce:origin/>
     </sce:event>
     <sce:event name="leave"/>
+  </sce:outside>
+  <sce:outside invoke="list" most="1">
+    <sce:event name="change">
+      <sce:value>5</sce:value>
+    </sce:event>
   </sce:outside>
   <sce:deployed data="cfg">
     <sce:value>2</sce:value>
@@ -6948,6 +6983,9 @@ test-suite end
                 "      origin mesh://phone/1",
                 "      origin",
                 "    event leave",
+                "  outside of child list most 1",
+                "    event change",
+                "      value 5",
                 "  deployed cfg",
                 "    value 2",
                 "  sampled reading",

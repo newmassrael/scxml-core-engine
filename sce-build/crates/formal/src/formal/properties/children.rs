@@ -31,6 +31,7 @@
 use std::collections::BTreeSet;
 use std::path::{Component, Path, PathBuf};
 
+use crate::forge::model::{ExploredChild, ExploredValues};
 use crate::model::{Invoke, SCXMLModel};
 
 use super::super::document_flat::{DELAYED_CAPACITY, QUEUE_CAPACITY, STARTS};
@@ -55,6 +56,10 @@ pub(crate) const CALL_ACTION: &str = "PCall";
 pub(crate) const HAND_ACTION: &str = "PHand";
 pub(crate) const CHILD_ACTION: &str = "PChild";
 pub(crate) const CHILD_DUE_ACTION: &str = "PChildDue";
+
+/// The action by which an event comes from outside to a child, its number
+/// after it (docs/adr/0261, D4).
+pub(crate) const CHILD_ARRIVE_ACTION: &str = "PChildArrive";
 
 /// The action of the properties module that takes a step inside the
 /// machine, of a child or between it and a child (S27): a product takes it
@@ -274,8 +279,8 @@ fn copy_module(machine: &str, child: usize) -> String {
 /// in pre-order ([`party`]). A child takes each event its parent sends
 /// `#_<id>`, and a parent each event a child it starts sends `#_parent`
 /// (S20). What the build gathers of a child's document is of its model
-/// written with nothing given, as it is given nothing from outside (S21),
-/// and as the module of its copy ([`copy_module`]), so that a document whose
+/// written with nothing given, with the data `given` names for the events
+/// that come to it from outside (docs/adr/0261, D4), and as the module of its copy ([`copy_module`]), so that a document whose
 /// own name no module may have is gathered as [`write()`] writes its copy; a
 /// child whose document has none, or that invokes itself, sends what no
 /// table reads.
@@ -283,6 +288,7 @@ pub(super) fn parties(
     mut machine: Party,
     module: &str,
     read: &[ReadChild],
+    given: &[ExploredChild],
     at: usize,
 ) -> Vec<Party> {
     let mut children: Vec<Party> = Vec::with_capacity(read.len());
@@ -294,6 +300,11 @@ pub(super) fn parties(
         };
         let name = format!("the child `{}` of {parent_name}", child.id);
         let copy = copy_module(module, place);
+        let path = read_path(read, place);
+        let payloads = given
+            .iter()
+            .find(|named| named.invoke == path)
+            .map_or(&[] as &[ExploredValues], |named| &named.payloads);
         let gathered = child.document.as_ref().and_then(|document| {
             document_model::write_gathering(
                 &document.model,
@@ -310,7 +321,10 @@ pub(super) fn parties(
             name,
             modelled: gathered.is_some(),
             gathered: gathered
-                .map(|(_, _, gathered)| gathered)
+                .map(|(_, _, mut gathered)| {
+                    gathered.take_named(payloads, &[]);
+                    gathered
+                })
                 .unwrap_or_default(),
             senders: BTreeSet::from([Sender {
                 party: parent,
@@ -352,6 +366,9 @@ pub struct ChildModel {
     /// and a peer may so send it any (docs/adr/0261, D3), each as the
     /// descriptor of a transition names it; empty for a child with no peer.
     pub ungiven: Vec<String>,
+    /// What may come to it from outside, where the exploration says
+    /// (docs/adr/0261, D4).
+    pub outside: Option<ChildOutside>,
 }
 
 impl ChildModel {
@@ -375,6 +392,106 @@ impl ChildModel {
             })
             .collect()
     }
+}
+
+/// What may come from outside to a child the exploration gives events
+/// (docs/adr/0261, D4).
+#[derive(Debug, Clone)]
+pub struct ChildOutside {
+    /// Each event that may come, as a value of the module's events.
+    values: Vec<String>,
+    /// The most of them that come in one session of the child; none where the
+    /// environment waits for the machine to settle, which counts none.
+    pub most: Option<u32>,
+    /// The invariant that fewer than the most have come, which a run that
+    /// breaks shows the search reached that bound; stated where they are
+    /// counted.
+    pub within_most: String,
+}
+
+/// What an exploration lets come from outside to the children
+/// (docs/adr/0261, D4): its path, as a problem of it names it, and each
+/// `<sce:outside invoke>` of it.
+#[derive(Debug, Clone, Copy)]
+pub(super) struct ToChildren<'a> {
+    pub(super) manifest: &'a str,
+    pub(super) children: &'a [ExploredChild],
+}
+
+/// The place of the child at `at` of `read`, as [`invoke_path`] says it of a
+/// child written.
+fn read_path(read: &[ReadChild], at: usize) -> String {
+    let child = &read[at];
+    match child.parent {
+        Some(parent) => format!("{}/{}", read_path(read, parent), child.id),
+        None => child.id.clone(),
+    }
+}
+
+/// What is wrong of the events `given` lets come to the children `read`,
+/// written as `written` (docs/adr/0261, D4): one that names no child of the
+/// machine `machine`, one of a child that sends to no peer, which nothing
+/// could send to, an event the child takes by no transition, and a count
+/// where the environment waits for the machine to settle (`settled`), or none
+/// where it does not.
+pub(super) fn misgiven(
+    machine: &str,
+    read: &[ReadChild],
+    written: &[ChildModel],
+    given: &[ExploredChild],
+    settled: bool,
+) -> Vec<String> {
+    let mut problems = Vec::new();
+    for named in given {
+        let child = &named.invoke;
+        let Some(at) = (0..read.len()).find(|&at| read_path(read, at) == *child) else {
+            problems.push(format!(
+                "names what may come from outside to the child `{child}`, and {machine} starts \
+                 no child by that path of ids"
+            ));
+            continue;
+        };
+        match (settled, named.most) {
+            (true, Some(most)) => problems.push(format!(
+                "names the most events that come from outside to the child `{child}` ({most}), \
+                 and the properties assume that the environment waits for the machine to settle, \
+                 so no count of arrivals is named"
+            )),
+            (false, None) => problems.push(format!(
+                "names no most of the events that come from outside to the child `{child}`, and \
+                 the properties do not assume that the environment waits for the machine to settle"
+            )),
+            _ => {}
+        }
+        // A child not written is refused by what its own model says of it.
+        let Some(model) = written.iter().find(|child| child.number == at + 1) else {
+            continue;
+        };
+        if model.peers().is_empty() {
+            problems.push(format!(
+                "names what may come from outside to the child `{child}`, which sends to no \
+                 peer: what comes to it comes from its parent"
+            ));
+        }
+        let Some(document) = &read[at].document else {
+            continue;
+        };
+        for event in &named.outside {
+            if !super::takes(&document.model, event) {
+                problems.push(format!(
+                    "the event `{event}` is taken by no transition of the child `{child}` \
+                     ({}), so it is no event of its alphabet",
+                    document.path.display()
+                ));
+            }
+            if !super::printable(event) {
+                problems.push(format!(
+                    "the event `{event}` holds a character a TLA+ string cannot"
+                ));
+            }
+        }
+    }
+    problems
 }
 
 /// The place of `child` among `children` as a scenario names a child: the ids
@@ -418,13 +535,15 @@ fn is_peer(target: &str) -> bool {
 /// that no copy holds is pushed onto `refusals` by name (S20, S21); a child
 /// whose document refuses its model is pushed there with the document's own
 /// refusals. `alone` is whether the machine is judged alone, where a child
-/// may send to a peer, its environment (docs/adr/0261, D3).
+/// may send to a peer, its environment (docs/adr/0261, D3), and
+/// `from_outside` what the exploration lets such a peer send it (D4).
 pub(super) fn write(
     machine: &DocumentModel,
     read: &[ReadChild],
     originated: bool,
     product: Option<text_forms::Among<'_>>,
     alone: bool,
+    from_outside: ToChildren<'_>,
     refusals: &mut Vec<String>,
 ) -> Result<Vec<ChildModel>, FormalError> {
     let mut written: Vec<Option<ChildModel>> = Vec::with_capacity(read.len());
@@ -471,13 +590,24 @@ pub(super) fn write(
         let wired: Vec<String> = wired.into_iter().collect();
         let module = copy_module(&machine.module, at);
         let label = document.path.display().to_string();
+        let path = read_path(read, at);
+        let given = from_outside
+            .children
+            .iter()
+            .find(|named| named.invoke == path);
         let model =
             match document_model::write_with_facts(
                 &document.model,
                 &label,
                 document_model::Options {
                     module: Some(&module),
+                    events: given.map_or(&[], |given| given.outside.as_slice()),
                     wired: &wired,
+                    given: document_model::Given {
+                        manifest: from_outside.manifest,
+                        payloads: given.map_or(&[], |given| given.payloads.as_slice()),
+                        ..document_model::Given::default()
+                    },
                     originated,
                     children: true,
                     product: product.map(|among| text_forms::Among {
@@ -547,15 +677,25 @@ pub(super) fn write(
         let ungiven = if peers(&model).is_empty() {
             Vec::new()
         } else {
-            let given: Vec<String> = handed.iter().cloned().collect();
+            let given: Vec<String> = handed
+                .iter()
+                .chain(given.into_iter().flat_map(|given| &given.outside))
+                .cloned()
+                .collect();
             super::ungiven_events(&document.model, &given)
         };
+        let outside = given.map(|given| ChildOutside {
+            values: super::outside_values(&given.outside, &model.tables.outside),
+            most: given.most,
+            within_most: format!("WithinMostOfChild{}", at + 1),
+        });
         written.push(Some(ChildModel {
             number: at + 1,
             parent: child.parent.map(|parent| parent + 1),
             invoke,
             model,
             ungiven,
+            outside,
         }));
     }
     Ok(written.into_iter().flatten().collect())
@@ -648,6 +788,12 @@ pub(super) struct Composed {
     pub(super) after_due: String,
     /// What follows an event's coming from outside.
     pub(super) after_arrive: String,
+    /// The disjuncts `PNext` adds beside the steps inside the machine: an
+    /// event's coming from outside to a child (docs/adr/0261, D4).
+    pub(super) arrivals: String,
+    /// The disjuncts `BoundRefuses` adds: the most events have come to a child
+    /// that runs.
+    pub(super) bound_refuses: String,
 }
 
 /// The variables of a session `session`: the machine's where none, else the
@@ -813,6 +959,7 @@ impl Composition<'_> {
         for child in self.children {
             text.push_str(&self.copy_steps(child, &mut inside));
         }
+        text.push_str(&self.arrivals());
         text.push_str(&format!(
             "\\* A step inside the machine: its calls, a hand-off, or a step of a copy\n\
              \\* (docs/adr/0214, the amendment of 2026-12-09, S27).\n\
@@ -839,12 +986,66 @@ impl Composition<'_> {
             after_step: " /\\ MachineAfter(FALSE)".to_string(),
             after_due: " /\\ MachineAfter(TRUE)".to_string(),
             after_arrive: " /\\ (ArriveSettled => Clear) /\\ UNCHANGED cvars".to_string(),
+            arrivals: self
+                .given()
+                .map(|(child, _)| {
+                    let n = child.number;
+                    format!("\n    \\/ \\E e \\in OutsideOfChild{n} : {CHILD_ARRIVE_ACTION}{n}(e)")
+                })
+                .collect(),
+            bound_refuses: self
+                .given()
+                .filter(|(_, outside)| outside.most.is_some())
+                .map(|(child, _)| format!("\n    \\/ BoundRefusesChild{}", child.number))
+                .collect(),
         }
     }
 
+    /// Each child the exploration gives events, with what it gives it.
+    fn given(&self) -> impl Iterator<Item = (&ChildModel, &ChildOutside)> {
+        self.children
+            .iter()
+            .filter_map(|child| child.outside.as_ref().map(|outside| (child, outside)))
+    }
+
+    /// An event's coming from outside to each child the exploration gives
+    /// some (docs/adr/0261, D4): at any moment of the child's session, or,
+    /// where the environment waits, once the whole family has settled, onto
+    /// the child's external queue, where what its parent sends it stands too;
+    /// and, where they are counted, the bound on them.
+    fn arrivals(&self) -> String {
+        let mut text = String::new();
+        for (child, outside) in self.given() {
+            let n = child.number;
+            let assigned: BTreeSet<String> = self.of_copy(n).into_iter().collect();
+            text.push_str(&format!(
+                "\\* An event comes from outside to the child `{id}` while it runs: what a\n\
+                 \\* peer sends it (docs/adr/0261, D4).\n\
+                 {CHILD_ARRIVE_ACTION}{n}(e) ==\n    \
+                 /\\ Running{n}\n    \
+                 /\\ (ArriveSettled => Settled /\\ Clear)\n    \
+                 /\\ C{n}!Arrive(e)\n    \
+                 /\\ {}\n\n",
+                self.unchanged(&assigned),
+                id = child.invoke.id,
+            ));
+            if let Some(most) = outside.most {
+                text.push_str(&format!(
+                    "\\* Fewer than the most events have come to the child `{id}` in its session,\n\
+                     \\* and whether that bound refuses it another.\n\
+                     {within} == c{n}_arrived < {most}\n\n\
+                     BoundRefusesChild{n} == Running{n} /\\ c{n}_phase = \"loop\" /\\ ~{within}\n\n",
+                    id = child.invoke.id,
+                    within = outside.within_most,
+                ));
+            }
+        }
+        text
+    }
+
     /// The copy `child` of its document's flat module, over the variables of
-    /// its own: given no event from outside, its capacities as its document
-    /// declares them, and every other constant as the machine's.
+    /// its own: given the events the exploration lets come to it from outside,
+    /// none where it names none, its capacities as its document declares them, and every other constant as the machine's.
     fn instance(&self, child: &ChildModel) -> String {
         let n = child.number;
         let capacities = child.model.tables.capacities;
@@ -852,15 +1053,29 @@ impl Composition<'_> {
             .iter()
             .map(|(name, _, _)| format!("{name} <- {}", variable(Some(n), name)))
             .collect();
+        let (given, outside, most, settled) = match &child.outside {
+            Some(outside) => (
+                format!(
+                    "\\* The events that may come from outside to the child `{}`.\n\
+                     OutsideOfChild{n} == {{{}}}\n\n",
+                    child.invoke.id,
+                    outside.values.join(", ")
+                ),
+                format!("OutsideOfChild{n}"),
+                outside.most.unwrap_or(0),
+                "ArriveSettled",
+            ),
+            None => (String::new(), "{}".to_string(), 0, "FALSE"),
+        };
         with.extend([
-            "Outside <- {}".to_string(),
-            "MaxOutside <- 0".to_string(),
-            "ArriveSettled <- FALSE".to_string(),
+            format!("Outside <- {outside}"),
+            format!("MaxOutside <- {most}"),
+            format!("ArriveSettled <- {settled}"),
             format!("{QUEUE_CAPACITY} <- {}", capacities.events.slots),
             format!("{DELAYED_CAPACITY} <- {}", capacities.delayed.slots),
         ]);
         format!(
-            "\\* The child of the <invoke> `{}` of state `{}`.\n\
+            "{given}\\* The child of the <invoke> `{}` of state `{}`.\n\
              C{n} == INSTANCE {} WITH\n    {}\n\n",
             child.invoke.id,
             child.invoke.state,
@@ -1342,6 +1557,12 @@ mod tests {
 
     use super::*;
 
+    /// An exploration that names nothing of any child.
+    const GIVEN_NOTHING: ToChildren<'static> = ToChildren {
+        manifest: "",
+        children: &[],
+    };
+
     /// `text` parsed and analysed, read from `path`.
     fn read_text(text: &str, path: &str) -> Read<SCXMLModel> {
         let mut model = crate::parser::SCXMLParser::new()
@@ -1526,7 +1747,16 @@ mod tests {
             document: None,
         }];
         let mut refusals = Vec::new();
-        let written = write(&machine(), &read, false, None, true, &mut refusals).expect("written");
+        let written = write(
+            &machine(),
+            &read,
+            false,
+            None,
+            true,
+            GIVEN_NOTHING,
+            &mut refusals,
+        )
+        .expect("written");
         assert!(written.is_empty(), "{written:?}");
         assert!(
             refusals
@@ -1551,7 +1781,16 @@ mod tests {
         assert_eq!(sent_up(&read, None), ["tick"]);
         assert!(sent_up(&read, Some(0)).is_empty());
         let mut refusals = Vec::new();
-        let written = write(&machine(), &read, false, None, true, &mut refusals).expect("written");
+        let written = write(
+            &machine(),
+            &read,
+            false,
+            None,
+            true,
+            GIVEN_NOTHING,
+            &mut refusals,
+        )
+        .expect("written");
         assert_eq!(written.len(), 1, "{refusals:#?}");
         let copy = &written[0];
         assert_eq!(
@@ -1594,8 +1833,16 @@ mod tests {
         );
         let peered = [child("kid", None, &text, "kid.scxml")];
         let mut refusals = Vec::new();
-        let written =
-            write(&machine(), &peered, false, None, true, &mut refusals).expect("written");
+        let written = write(
+            &machine(),
+            &peered,
+            false,
+            None,
+            true,
+            GIVEN_NOTHING,
+            &mut refusals,
+        )
+        .expect("written");
         assert!(refusals.is_empty(), "{refusals:#?}");
         assert_eq!(written[0].ungiven, ["stock"]);
         assert_eq!(invoke_path(&written, &written[0]), "kid");
@@ -1604,14 +1851,32 @@ mod tests {
             "{:?}",
             written[0].beside_peers("m")
         );
-        write(&machine(), &peered, false, None, false, &mut refusals).expect("written");
+        write(
+            &machine(),
+            &peered,
+            false,
+            None,
+            false,
+            GIVEN_NOTHING,
+            &mut refusals,
+        )
+        .expect("written");
         assert!(
             refusals.len() == 1 && refusals[0].contains("sends to `#shop`, out of its session"),
             "{refusals:#?}"
         );
         refusals.clear();
         let alone = [child("kid", None, &kid(false), "kid.scxml")];
-        let written = write(&machine(), &alone, false, None, true, &mut refusals).expect("written");
+        let written = write(
+            &machine(),
+            &alone,
+            false,
+            None,
+            true,
+            GIVEN_NOTHING,
+            &mut refusals,
+        )
+        .expect("written");
         assert!(written[0].ungiven.is_empty(), "{:?}", written[0].ungiven);
         assert!(written[0].beside_peers("m").is_empty());
     }
@@ -1633,6 +1898,7 @@ mod tests {
             false,
             None,
             true,
+            GIVEN_NOTHING,
             &mut refusals,
         )
         .expect("written");
@@ -1712,8 +1978,16 @@ mod tests {
             assert!(text.contains(sends), "{text}");
             let read = [child("kid", None, &text, "kid.scxml")];
             let mut refusals = Vec::new();
-            let written =
-                write(&machine(), &read, false, None, true, &mut refusals).expect("written");
+            let written = write(
+                &machine(),
+                &read,
+                false,
+                None,
+                true,
+                GIVEN_NOTHING,
+                &mut refusals,
+            )
+            .expect("written");
             (sent_up(&read, None), written, refusals)
         };
         let (up, written, refusals) =
@@ -1751,7 +2025,16 @@ mod tests {
             child("grand", Some(0), GRAND, "grand.scxml"),
         ];
         let mut refusals = Vec::new();
-        let written = write(&machine(), &read, false, None, true, &mut refusals).expect("written");
+        let written = write(
+            &machine(),
+            &read,
+            false,
+            None,
+            true,
+            GIVEN_NOTHING,
+            &mut refusals,
+        )
+        .expect("written");
         assert!(refusals.is_empty(), "{refusals:#?}");
         assert_eq!(
             written
@@ -1801,6 +2084,7 @@ mod tests {
             false,
             None,
             true,
+            GIVEN_NOTHING,
             &mut refusals,
         )
         .expect("written");
@@ -1865,7 +2149,7 @@ mod tests {
             modelled: true,
             senders: BTreeSet::new(),
         };
-        let parties = parties(machine, "m", &read, 3);
+        let parties = parties(machine, "m", &read, &[], 3);
         let out = |party: usize, to: &str| Sender {
             party,
             to: SentTo::Out {

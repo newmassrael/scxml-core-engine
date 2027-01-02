@@ -5010,8 +5010,195 @@ fn read_composition(
     Ok((contracts, discharges))
 }
 
+/// What one `<sce:outside>` of an exploration names ([`read_outside`]).
+#[derive(Default)]
+struct ExploredOutside {
+    outside: Vec<String>,
+    payloads: Vec<ExploredValues>,
+    origins: Vec<ExploredOrigins>,
+    most: Option<u32>,
+}
+
+/// The events the `<sce:outside>` `block` names, the values and the origins
+/// each may come with, and the most that come.
+fn read_outside(
+    block: &roxmltree::Node,
+    doc: &str,
+    kind: ForgeKind,
+) -> Result<ExploredOutside, Located<ForgeError>> {
+    let mut outside: Vec<String> = Vec::new();
+    let mut payloads: Vec<ExploredValues> = Vec::new();
+    let mut origins: Vec<ExploredOrigins> = Vec::new();
+    // `most` is written where the properties count the events that come;
+    // where they assume that the environment waits for the machine to settle
+    // it is not, which the judge holds, since it has both documents in hand.
+    let mut most: Option<(u32, String)> = None;
+    if block.attribute("most").is_some() {
+        let written = required_text(block, "<sce:outside>", "most", doc)?;
+        let count = parse_int(&written).ok_or_else(|| {
+            located(
+                block,
+                doc,
+                ValidationError::AttributeRuleViolated {
+                    element: "<sce:outside>".into(),
+                    attr: "most".into(),
+                    value: written.clone(),
+                    rule: "a count of events, an integer from 0 to 4294967295".into(),
+                },
+            )
+        })?;
+        most = Some((count, written));
+    }
+    for node in sce_children(block, "event") {
+        let name = required_text(&node, "<sce:event>", "name", doc)?;
+        if name.split('.').any(str::is_empty) || name.chars().any(char::is_whitespace) {
+            return Err(located(
+                &node,
+                doc,
+                ValidationError::AttributeRuleViolated {
+                    element: "<sce:event>".into(),
+                    attr: "name".into(),
+                    value: name,
+                    rule: "an event name: tokens separated by single dots, none empty, and no \
+                           whitespace"
+                        .into(),
+                },
+            ));
+        }
+        if outside.contains(&name) {
+            return Err(located(
+                &node,
+                doc,
+                ValidationError::DuplicateId {
+                    kind,
+                    what: "event".into(),
+                    id: name,
+                },
+            ));
+        }
+        let values = read_explored_values(&node, doc)?;
+        if !values.is_empty() {
+            payloads.push(ExploredValues {
+                name: name.clone(),
+                values,
+                line: Some(row_of(&node)),
+            });
+        }
+        let named = read_explored_origins(&node, doc, kind)?;
+        if !named.is_empty() {
+            origins.push(ExploredOrigins {
+                name: name.clone(),
+                origins: named,
+                line: Some(row_of(&node)),
+            });
+        }
+        outside.push(name);
+    }
+    if let Some((count, written)) = &most {
+        if (*count == 0) != outside.is_empty() {
+            return Err(located(
+                block,
+                doc,
+                ValidationError::AttributeRuleViolated {
+                    element: "<sce:outside>".into(),
+                    attr: "most".into(),
+                    value: written.clone(),
+                    rule: "events that may come and a most above 0, or neither: a most \
+                           above 0 with no <sce:event> lets nothing come, and an event \
+                           with a most of 0 never comes"
+                        .into(),
+                },
+            ));
+        }
+    }
+    Ok(ExploredOutside {
+        outside,
+        payloads,
+        origins,
+        most: most.map(|(count, _)| count),
+    })
+}
+
+/// What may come to each child session of the machine, one `<sce:outside
+/// invoke>` of `blocks` each (docs/adr/0261, D4): the child by the ids of the
+/// `<invoke>`s from the machine to it, joined by `/`, each child once; at
+/// least one event, or the block would say nothing; and no origin, since a
+/// child that reads one has no model. Whether the machine's model composes
+/// such a child, and whether a peer may send to it, are the properties
+/// judge's to hold, which reads the children.
+fn read_explored_children(
+    blocks: &[roxmltree::Node],
+    doc: &str,
+    kind: ForgeKind,
+) -> Result<Vec<ExploredChild>, Located<ForgeError>> {
+    let refused = |node: &roxmltree::Node, attr: &str, value: &str, rule: &str| {
+        located(
+            node,
+            doc,
+            ValidationError::AttributeRuleViolated {
+                element: "<sce:outside>".into(),
+                attr: attr.into(),
+                value: value.into(),
+                rule: rule.into(),
+            },
+        )
+    };
+    let mut children: Vec<ExploredChild> = Vec::with_capacity(blocks.len());
+    for block in blocks {
+        let invoke = required_text(block, "<sce:outside>", "invoke", doc)?;
+        if invoke.split('/').any(str::is_empty) || invoke.chars().any(char::is_whitespace) {
+            return Err(refused(
+                block,
+                "invoke",
+                &invoke,
+                "the id of the <invoke> that starts the child, or the ids from the machine to \
+                 it joined by `/`, none empty, and no whitespace",
+            ));
+        }
+        if children.iter().any(|known| known.invoke == invoke) {
+            return Err(located(
+                block,
+                doc,
+                ValidationError::DuplicateId {
+                    kind,
+                    what: "outside of the child".into(),
+                    id: invoke,
+                },
+            ));
+        }
+        let named = read_outside(block, doc, kind)?;
+        if named.outside.is_empty() {
+            return Err(refused(
+                block,
+                "(element)",
+                "",
+                "at least one <sce:event>: nothing comes from outside to a child no \
+                 <sce:outside> names",
+            ));
+        }
+        if let Some(origins) = named.origins.first() {
+            return Err(refused(
+                block,
+                "(element)",
+                &origins.name,
+                "no <sce:origin> of an event that comes to a child: a child that reads an \
+                 event's origin has no model",
+            ));
+        }
+        children.push(ExploredChild {
+            invoke,
+            outside: named.outside,
+            payloads: named.payloads,
+            most: named.most,
+            line: Some(row_of(block)),
+        });
+    }
+    Ok(children)
+}
+
 /// Read a `sce:kind="exploration"` document (docs/adr/0115, D15): the machine
-/// it explores, the events that may come from outside and the most that come.
+/// it explores, the events that may come from outside and the most that come,
+/// to it and to each child of it named.
 /// A refusal is placed on the element that shows it.
 fn parse_exploration(
     root: &roxmltree::Node,
@@ -5033,8 +5220,9 @@ fn parse_exploration(
     let features = read_explored_features(root, doc, kind)?;
     let host_processors = read_explored_processors(root, doc, kind)?;
 
-    let blocks: Vec<roxmltree::Node> = sce_children(root, "outside").collect();
-    if let Some(second) = blocks.get(1) {
+    let (given_child, given_machine): (Vec<roxmltree::Node>, Vec<roxmltree::Node>) =
+        sce_children(root, "outside").partition(|block| block.attribute("invoke").is_some());
+    if let Some(second) = given_machine.get(1) {
         return Err(located(
             second,
             doc,
@@ -5042,97 +5230,23 @@ fn parse_exploration(
                 element: "<sce:outside>".into(),
                 attr: "(element)".into(),
                 value: String::new(),
-                rule: "at most one <sce:outside> per exploration document".into(),
+                rule: "at most one <sce:outside> per exploration document, and one more for each \
+                       child session it names (`invoke`)"
+                    .into(),
             },
         ));
     }
-    let mut outside: Vec<String> = Vec::new();
-    let mut payloads: Vec<ExploredValues> = Vec::new();
-    let mut origins: Vec<ExploredOrigins> = Vec::new();
-    // `most` is written where the properties count the events that come;
-    // where they assume that the environment waits for the machine to settle
-    // it is not, which the judge holds, since it has both documents in hand.
-    let mut most: Option<(u32, String)> = None;
-    if let Some(block) = blocks.first() {
-        if block.attribute("most").is_some() {
-            let written = required_text(block, "<sce:outside>", "most", doc)?;
-            let count = parse_int(&written).ok_or_else(|| {
-                located(
-                    block,
-                    doc,
-                    ValidationError::AttributeRuleViolated {
-                        element: "<sce:outside>".into(),
-                        attr: "most".into(),
-                        value: written.clone(),
-                        rule: "a count of events, an integer from 0 to 4294967295".into(),
-                    },
-                )
-            })?;
-            most = Some((count, written));
-        }
-        for node in sce_children(block, "event") {
-            let name = required_text(&node, "<sce:event>", "name", doc)?;
-            if name.split('.').any(str::is_empty) || name.chars().any(char::is_whitespace) {
-                return Err(located(
-                    &node,
-                    doc,
-                    ValidationError::AttributeRuleViolated {
-                        element: "<sce:event>".into(),
-                        attr: "name".into(),
-                        value: name,
-                        rule: "an event name: tokens separated by single dots, none empty, and no \
-                               whitespace"
-                            .into(),
-                    },
-                ));
-            }
-            if outside.contains(&name) {
-                return Err(located(
-                    &node,
-                    doc,
-                    ValidationError::DuplicateId {
-                        kind,
-                        what: "event".into(),
-                        id: name,
-                    },
-                ));
-            }
-            let values = read_explored_values(&node, doc)?;
-            if !values.is_empty() {
-                payloads.push(ExploredValues {
-                    name: name.clone(),
-                    values,
-                    line: Some(row_of(&node)),
-                });
-            }
-            let named = read_explored_origins(&node, doc, kind)?;
-            if !named.is_empty() {
-                origins.push(ExploredOrigins {
-                    name: name.clone(),
-                    origins: named,
-                    line: Some(row_of(&node)),
-                });
-            }
-            outside.push(name);
-        }
-        if let Some((count, written)) = &most {
-            if (*count == 0) != outside.is_empty() {
-                return Err(located(
-                    block,
-                    doc,
-                    ValidationError::AttributeRuleViolated {
-                        element: "<sce:outside>".into(),
-                        attr: "most".into(),
-                        value: written.clone(),
-                        rule: "events that may come and a most above 0, or neither: a most \
-                               above 0 with no <sce:event> lets nothing come, and an event \
-                               with a most of 0 never comes"
-                            .into(),
-                    },
-                ));
-            }
-        }
-    }
+    let ExploredOutside {
+        outside,
+        payloads,
+        origins,
+        most,
+    } = given_machine
+        .first()
+        .map(|block| read_outside(block, doc, kind))
+        .transpose()?
+        .unwrap_or_default();
+    let children = read_explored_children(&given_child, doc, kind)?;
 
     let deployed = read_explored_data(root, "deployed", "data", EXPLORED_DATA_RULE, doc, kind)?;
     let sampled = read_explored_data(root, "sampled", "data", EXPLORED_DATA_RULE, doc, kind)?;
@@ -5163,7 +5277,8 @@ fn parse_exploration(
         deployed,
         sampled,
         decoded,
-        most: most.map(|(count, _)| count),
+        most,
+        children,
         source_location: forge_source_location_of(root, doc),
     })
 }

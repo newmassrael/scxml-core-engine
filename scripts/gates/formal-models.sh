@@ -572,6 +572,10 @@ if [[ "$MODE" == whole || "$MODE" == fixtures ]]; then
     # sends to its peers, is a copy in its parent's model.
     judge_properties placard_properties.scxml placard_exploration.scxml 0 \
         "every property holds as judged"
+    # docs/adr/0261, D4: what another member of the list writes comes to the
+    # copy from outside, and the placard is told it.
+    judge_properties placard_peer_properties.scxml placard_peer_exploration.scxml 0 \
+        "every property holds as judged"
     # docs/adr/0086, section 15: a list of a lower count is filled from outside, and
     # the send of one holds the count that what it sends does not prove.
     judge_properties tray_properties.scxml tray_exploration.scxml 0 \

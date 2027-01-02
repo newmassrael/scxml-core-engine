@@ -11207,7 +11207,10 @@ pub struct RefinementClause {
 /// one `<sce:outside most>` holding one `<sce:event name>` per event that may
 /// come from outside, with `most` the most of them that come in one run,
 /// written exactly where the properties do not assume `<sce:arrival
-/// when="settled"/>`. A document with no `<sce:outside>` lets none come.
+/// when="settled"/>`. A document with no `<sce:outside>` lets none come. What
+/// comes to a child session the machine's model composes, where the child
+/// talks to a peer, is named the same way in an `<sce:outside invoke most>` of
+/// its own (docs/adr/0261, D4).
 ///
 /// What the environment gives beside the events is made finite the same way,
 /// each set by the `<sce:value>` elements that name its values, a JSON value
@@ -11309,6 +11312,10 @@ pub struct ExplorationModel {
     /// settle (`<sce:arrival when="settled"/>`), which counts no arrival.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub most: Option<u32>,
+    /// What may come to each child session an `<sce:outside invoke>` names, in
+    /// document order (docs/adr/0261, D4).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub children: Vec<ExploredChild>,
     /// Post-preprocessor source position of the `<scxml
     /// sce:kind="exploration">` root element, which a refusal of the document
     /// as a whole names.
@@ -11341,6 +11348,29 @@ pub struct ExploredMember {
     /// session of D6.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sessions: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub line: Option<u32>,
+}
+
+/// One `<sce:outside invoke most>` of an exploration (docs/adr/0261, D4): the
+/// events that may come from outside to a child session the machine's model
+/// composes.
+#[derive(Debug, Clone, Serialize)]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
+pub struct ExploredChild {
+    /// The child, by the ids of the `<invoke>`s from the machine to it, joined
+    /// by `/`, as a scenario names one.
+    pub invoke: String,
+    /// The names of the events that may come to it, in document order.
+    pub outside: Vec<String>,
+    /// The data each of them that names values may carry, by the event's
+    /// name, in document order.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub payloads: Vec<ExploredValues>,
+    /// The most of them that come in one session of the child; none where the
+    /// properties assume that the environment waits for the machine to settle.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub most: Option<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub line: Option<u32>,
 }

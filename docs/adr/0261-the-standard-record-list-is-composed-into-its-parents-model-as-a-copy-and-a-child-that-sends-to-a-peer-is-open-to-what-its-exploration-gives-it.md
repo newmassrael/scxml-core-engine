@@ -140,7 +140,20 @@ where a parent reads them.
 1. **The copy.** D2, D6, the whole element (item 2 of the context), and D3 with its bound. A small parent of the list in
    the formal fixtures, handed `announce`, with properties that hold only where the list starts and answers, joins the
    pairs the gate judges. The states and the time of its search are written here.
+
+   *Built 2027-01-02* (`placard.scxml`). Where the placard's environment waits for it to settle, its model has 51
+   distinct states (61 generated), and each of its seven runs of TLC takes 15 to 36 s, nearly all of it TLC reading the
+   list's module. Where three events come at any moment it has 213 distinct states (321 generated) and 47 to 53 s a run.
+   That is a search the list's own size does not stand in the way of, so the copy is kept and no contract is needed for
+   it (D1).
 2. **The child's environment.** D4, on the same parent: a peer's change reaches the list and the parent is told it.
+
+   *Built 2027-01-02* (`placard_peer_properties.scxml`), as decided above, with three things the building decided.
+   `most` counts the events of one session of the child, since its copy starts again with its session. An event a child
+   is given names no origin, because a child that reads one is refused (ADR 0214, S21), so the parser refuses
+   `<sce:origin>` there. And where the events are counted, the most of them is a bound of its own, "the most events from
+   outside to a session of the child `list`", and a behaviour that ends with that bound refusing every further event
+   judges no progress, as one that ends at the machine's own bound does (ADR 0115, D15).
 3. **The scenario.** D5.
 
 ## Sources

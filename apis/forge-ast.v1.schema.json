@@ -3065,6 +3065,51 @@
       ],
       "type": "object"
     },
+    "ExploredChild": {
+      "description": "One `<sce:outside invoke most>` of an exploration (docs/adr/0261, D4): the events that may come from outside to a child session the machine's model composes.",
+      "properties": {
+        "invoke": {
+          "description": "The child, by the ids of the `<invoke>`s from the machine to it, joined by `/`, as a scenario names one.",
+          "type": "string"
+        },
+        "line": {
+          "format": "uint32",
+          "minimum": 0.0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "most": {
+          "description": "The most of them that come in one session of the child; none where the properties assume that the environment waits for the machine to settle.",
+          "format": "uint32",
+          "minimum": 0.0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "outside": {
+          "description": "The names of the events that may come to it, in document order.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "payloads": {
+          "description": "The data each of them that names values may carry, by the event's name, in document order.",
+          "items": {
+            "$ref": "#/definitions/ExploredValues"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "invoke",
+        "outside"
+      ],
+      "type": "object"
+    },
     "ExploredMember": {
       "description": "One `<sce:member machine exploration>` of an exploration of a deployment (docs/adr/0214, D7): a machine of the product.",
       "properties": {
@@ -5860,6 +5905,13 @@
         {
           "description": "The finite values a search of one machine, or of a deployment of machines, is made over. See [`ExplorationModel`].",
           "properties": {
+            "children": {
+              "description": "What may come to each child session an `<sce:outside invoke>` names, in document order (docs/adr/0261, D4).",
+              "items": {
+                "$ref": "#/definitions/ExploredChild"
+              },
+              "type": "array"
+            },
             "composed": {
               "description": "`<sce:composed/>` in an exploration of a deployment (docs/adr/0214, D9): no product is searched, each member is judged alone within its own exploration, and the contracts and the discharges its properties name compose the verdicts.",
               "type": "boolean"

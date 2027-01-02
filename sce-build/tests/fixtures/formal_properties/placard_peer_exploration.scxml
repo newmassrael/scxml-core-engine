@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/adr/0115, D15 and docs/adr/0261, D4: the placard placard.scxml opened
+     and relabelled from outside, at most three times in one run, and its list
+     sent one change by another member, at any moment of the list's session: a
+     label of 9, written over none. A group hands a change once, so one comes
+     at most. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="exploration" name="placard_peer_exploration">
+  <sce:machine src="placard.scxml"/>
+  <sce:outside most="3">
+    <sce:event name="open"/>
+    <sce:event name="relabel"/>
+  </sce:outside>
+  <sce:outside invoke="list" most="1">
+    <sce:event name="record_list.change">
+      <sce:value>{"by": 2, "wallTime": 10, "counter": 0, "ops": [{"kind": 0, "id": 1, "field": 1, "value": 9, "text": "", "wallTime": 0, "counter": 0, "nodeId": 0}]}</sce:value>
+    </sce:event>
+  </sce:outside>
+</scxml>

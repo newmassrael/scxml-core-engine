@@ -1122,6 +1122,10 @@ pub const fn guide(kind: ForgeKind) -> KindGuide {
                  starts, and an input of the host's in one <sce:sampled data>, chosen as each turn \
                  opens; the records a payload a host verifies may read as (sce:payload) are named \
                  in one <sce:decoded schema> per schema",
+                "one <sce:outside invoke most> more for each child session of the machine a peer \
+                 may send to, `invoke` the ids of the <invoke>s from the machine to it joined by \
+                 `/`: the events that may come to it, their values and the most that come in one \
+                 session of it (docs/adr/0261, D4)",
                 "of a deployment (<sce:deployment src> where <sce:machine> would stand): one \
                  <sce:member machine exploration> per machine of the product, its name in the \
                  deployment and the exploration it is judged alone with, and one <sce:wire \
