@@ -238,7 +238,7 @@ struct TraceStep {
             break;
         case TraceStepKind::Eventless:
         case TraceStepKind::Internal:
-        case TraceStepKind::External:
+        case TraceStepKind::External: {
             if (kind != TraceStepKind::Eventless) {
                 out += ", \"event\": ";
                 detail::appendTraceText(out, event ? event->c_str() : "");
@@ -262,6 +262,7 @@ struct TraceStep {
             detail::appendTraceNames(out, "entered", entered);
             detail::appendTraceNames(out, "configuration", configuration);
             break;
+        }
         case TraceStepKind::Stop:
             detail::appendTraceNames(out, "exited", exited);
             out += ", \"outcome\": ";
