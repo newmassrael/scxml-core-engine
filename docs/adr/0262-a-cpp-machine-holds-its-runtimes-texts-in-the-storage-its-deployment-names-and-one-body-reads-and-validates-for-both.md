@@ -1,6 +1,7 @@
 # ADR 0262 — A C++ machine holds its runtime's texts in the storage its deployment names, and one body reads and validates for both
 
-- Status: Proposed (2027-01-02). Nothing is built. The questions at the end are the owner's.
+- Status: Accepted (2027-01-02) by the owner, who took the recommended answer to each question of the draft
+  ("Decisions" at the end). Nothing is built.
 - Requested by: the owner, 2027-01-02: the C++ runtime and the generated code in two configurations, with dynamic
   allocation and without it, as one body of reading and validation logic in which only the storage types differ.
 - Amends, once accepted and landed (each amended record gains an "Amended by: ADR 0262" line in the landing that
@@ -92,7 +93,7 @@ refused by name (`codegen/script-engine-storage-fixed`, with its row in docs/SCE
 | The generated machine, the policy, every algorithm and codec call it makes | yes |
 | The runtime headers it includes (the closure of ADR 0236 D2): payload lift, writers, engine, queues, scheduler, doors | yes |
 | The C11 runtime headers C++ reads (ADR 0236 D2) | already allocation-free |
-| A codec's own record (16.12, item 7: grown form, bounded by its field) | no; unchanged (question 5) |
+| A codec's own record (16.12, item 7: grown form, bounded by its field) | no; unchanged (decision 5) |
 | The saved unit (`<stem>_sm_saved.h`, `saved/`) | no: saving and restoring stand beside a run and are not counted (ADR 0236 D6) |
 | `sce/test/`, the test headers, the trace port | no: a test's and a tool's |
 | Script engines and `scripting/` | no (D2) |
@@ -167,7 +168,7 @@ machine's marker through the alias the machine publishes, so a host of one confi
   machine.
 - The count does not see `malloc` called by the C library nor the ABI's allocation of a thrown exception. A throw is a
   host's programming error here and is not changed by this ADR; the C library routines are already outside the rule
-  set (ADR 0236 D1), and question 6 asks whether the count should see `malloc` too.
+  set (ADR 0236 D1), and the count sees `malloc` too (decision 6).
 
 ### D8. Order of work
 
@@ -208,18 +209,19 @@ Each step lands alone, keeps behaviour, has a test that fails without it, and sh
 - **Refusing a refusal whose sentence does not fit.** The delivery is already refused; there is nothing else to
   answer.
 
-## Open questions for the owner
+## Decisions
 
-1. **The default.** D2 makes a machine with no key fixed (a script machine grown). The other choice is grown unless a
-   deployment asks for fixed, which changes nothing for a host that does not ask and drops ADR 0236's guarantee by
-   default. Recommended: fixed.
-2. **Envelope bounds and their keys.** C11's numbers as defaults (D4). The keys under `machines.<m>` are not designed
-   here.
-3. **A sender's fragment in a sentence.** Cut to 64 bytes with a mark (D5 item 3), or no fragment in either
-   configuration, as C11 says it.
-4. **Allocation while a machine is built.** ADR 0236 permits it and D3 leaves it so. Recommended: a fixed machine
-   holds its clock, sessions, invokers, inbox and deployment in place and allocates nothing at all, once step 6 lands
-   and the count includes construction. A host could then place a machine in static memory.
-5. **Codec records** stay grown (16.12, item 7), so a machine that holds one is not allocation-free through it.
-   Either a deployment can name a codec's storage, which needs a place to say it, or this stays.
-6. **Counting `malloc`** beside `operator new` in the gate.
+The owner's answers of 2027-01-02 to the draft's questions.
+
+1. **The default.** A machine with no key is fixed, and a machine that runs a script engine is grown, as D2 says. The
+   guarantee of ADR 0236 is what a machine has unless it cannot have it.
+2. **Envelope bounds and their keys.** C11's numbers are the defaults (D4). The keys under `machines.<m>` are designed
+   with the step that reads them (D8, step 5).
+3. **A sender's fragment in a sentence.** It is cut to 64 bytes with a mark, as D5 item 3 says, so a refusal still says
+   what was sent.
+4. **Allocation while a machine is built.** A fixed machine allocates nothing at all: it holds its clock, sessions,
+   invokers, inbox and deployment in place, once step 6 of D8 lands and the count includes construction. This goes
+   further than D3, which states what holds until then.
+5. **Codec records** stay grown for now (ADR 0086 section 16.12, item 7). A machine that holds one is not
+   allocation-free through it, and naming a codec's storage is a later record.
+6. **Counting `malloc`.** The gate counts `malloc` beside `operator new`.
