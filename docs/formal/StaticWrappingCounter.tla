@@ -6,7 +6,7 @@
 \* semantics reads beside the tables, instantiates it over them as the
 \* reference and as the promise, and checks that each step of the flat
 \* module is the reference's (Refines).
-\* sce-semantics-sha256: 9aa8f93df83e062ab0aeafaa193ab72bb6143e8c67cec0a3dadcab7d6af2e50c
+\* sce-semantics-sha256: 6149404827436ac57509ffb1d73bc1ce0d8bb890faa686b09fc46ac84cb32998
 EXTENDS StaticWrappingCounterFlat
 
 \* @type: $structure;
