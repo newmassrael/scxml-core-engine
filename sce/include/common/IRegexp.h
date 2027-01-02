@@ -193,7 +193,7 @@ private:
                 for (size_t i = byte + 1U; i < past; ++i) {
                     point = (point << 6U) | (byteAt(text, i) & 0x3FU);
                 }
-                points.push_back(static_cast<char32_t>(point));
+                points.push_back(std::char_traits<char32_t>::to_char_type(point));
                 starts.push_back(byte);
                 byte += width;
             }
@@ -210,11 +210,11 @@ private:
         }
 
         /** The code point `ahead` past the one the reading stands at; 0 past the end, which no text holds */
-        char32_t peek(size_t ahead = 0U) const {
+        char32_t peek(size_t ahead = size_t{0U}) const {
             return ((at + ahead) < points.size()) ? points[at + ahead] : U'\0';
         }
 
-        bool has(size_t ahead = 0U) const {
+        bool has(size_t ahead = size_t{0U}) const {
             return (at + ahead) < points.size();
         }
 
@@ -248,33 +248,16 @@ private:
                 return fail(from);
             }
             const char32_t c = peek();
-            switch (c) {
-            case U'(':
-            case U')':
-            case U'*':
-            case U'+':
-            case U'-':
-            case U'.':
-            case U'?':
-            case U'[':
-            case U'\\':
-            case U']':
-            case U'^':
-            case U'{':
-            case U'|':
-            case U'}':
+            // The characters that stand for themselves after a backslash.
+            if (std::u32string_view(U"()*+-.?[\\]^{|}").find(c) != std::u32string_view::npos) {
                 out = c;
-                break;
-            case U'n':
+            } else if (c == U'n') {
                 out = U'\n';
-                break;
-            case U'r':
+            } else if (c == U'r') {
                 out = U'\r';
-                break;
-            case U't':
+            } else if (c == U't') {
                 out = U'\t';
-                break;
-            default:
+            } else {
                 return fail(from);
             }
             bump();
@@ -283,24 +266,28 @@ private:
 
         /** The second letters of the General Category values the group `major` holds; null for no group */
         static const char32_t *minors(char32_t major) {
-            switch (major) {
-            case U'L':
+            if (major == U'L') {
                 return U"lmotu";
-            case U'M':
-                return U"cen";
-            case U'N':
-                return U"dlo";
-            case U'P':
-                return U"cdefios";
-            case U'Z':
-                return U"lps";
-            case U'S':
-                return U"ckmo";
-            case U'C':
-                return U"cfno";
-            default:
-                return nullptr;
             }
+            if (major == U'M') {
+                return U"cen";
+            }
+            if (major == U'N') {
+                return U"dlo";
+            }
+            if (major == U'P') {
+                return U"cdefios";
+            }
+            if (major == U'Z') {
+                return U"lps";
+            }
+            if (major == U'S') {
+                return U"ckmo";
+            }
+            if (major == U'C') {
+                return U"cfno";
+            }
+            return nullptr;
         }
 
         /** A catEsc or complEsc, from its `p` or `P` */
@@ -377,7 +364,8 @@ private:
                     if (!has() || (peek() != U']')) {
                         return fail(at);
                     }
-                } else if (has() && (peek() == U'\\') && has(1U) && ((peek(1U) == U'p') || (peek(1U) == U'P'))) {
+                } else if (has() && (peek() == U'\\') && has(size_t{1U}) &&
+                           ((peek(size_t{1U}) == U'p') || (peek(size_t{1U}) == U'P'))) {
                     bump();
                     if (!category()) {
                         return false;
@@ -388,13 +376,13 @@ private:
                     if (!classChar(first)) {
                         return false;
                     }
-                    if (has() && (peek() == U'-') && has(1U) && (peek(1U) != U']')) {
+                    if (has() && (peek() == U'-') && has(size_t{1U}) && (peek(size_t{1U}) != U']')) {
                         bump();
                         char32_t last = U'\0';
                         if (!classChar(last)) {
                             return false;
                         }
-                        if (static_cast<uint32_t>(last) < static_cast<uint32_t>(first)) {
+                        if (std::char_traits<char32_t>::lt(last, first)) {
                             return fail(from);
                         }
                     }
@@ -406,11 +394,13 @@ private:
         /** A QuantExact: its value, held at `kCeiling` past it, and its digits past any leading zero */
         bool count(uint64_t &value, std::u32string &digits) {
             const size_t from = at;
+            // The digits of a decimal number, each at its value.
+            constexpr std::u32string_view kDecimalDigits = U"0123456789";
             value = 0U;
             digits.clear();
-            while (has() && (peek() >= U'0') && (peek() <= U'9')) {
+            while (has() && (kDecimalDigits.find(peek()) != std::u32string_view::npos)) {
                 const char32_t digit = peek();
-                value = add(times(value, uint64_t{10U}), static_cast<uint64_t>(digit) - static_cast<uint64_t>(U'0'));
+                value = add(times(value, uint64_t{10U}), static_cast<uint64_t>(kDecimalDigits.find(digit)));
                 if (!digits.empty() || (digit != U'0')) {
                     digits += digit;
                 }
