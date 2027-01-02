@@ -7,6 +7,8 @@
 - Amended 2027-01-02: S20, a child a state starts is started: the flat module left it unstarted.
 - Amended 2027-01-02: S21, what a child sends `#_parent` by a `targetexpr` is composed as what it sends there by name.
 - Amended 2027-01-02: S21, a literal an `<invoke>` hands its child by a `<param>` is where the child's `<data>` starts.
+- Amended by: ADR 0261 (2027-01-02), in S21: a child of the standard library is composed, and one that sends to a
+  peer, where its machine is judged alone, with a bound that names the events nothing gives it.
 - Amended by: ADR 0240, in S15: a `sce-static` document reads `_event.invokeid` beside the origin, which the model of a
   document refuses by name.
 - Amended by: ADR 0241 (2026-12-21, accepted, not yet built), in D6: a world a seam declares shareable, which the
@@ -972,6 +974,10 @@ of its own (Lamport, *Specifying Systems*, chapter 10), with the order the runti
   `namelist`, is read as the child starts, which the hand-off of a start would have to carry and the copy's start to
   read, and no document asks it yet. The fixture's `hall.scxml` starts `hall_clerk.scxml` twice, handing each its
   own values, and is judged under TLC to hold.
+  *Amended 2027-01-02 by ADR 0261.* A child the `<invoke>` names in the standard library is the document of that name
+  (D2 there). A child that sends to a peer is composed where its machine is judged alone (D3): the send is an output
+  of the copy, and each event the child takes that its parent does not send it is a bound of every verdict that
+  holds, since a peer may send it. In a product and a composition it stays refused by name.
 - **S22. Whether a child runs is its parent's to hold.** The runtime's `#_<invokeid>` reaches a child that started
   and has not reached its final state (`is_invocation_running`). The model holds that under a field of the model's
   own for each `<invoke>` the document composes, `_x_invoked_<k>`, `k` its place among them from 1, a boolean no

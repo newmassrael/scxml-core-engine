@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/adr/0115, D15 and docs/adr/0261: what the placard placard.scxml promises
+     of the label the standard record list keeps for it: it shows none it did not
+     write (PLACARD-1), one person's labels replace each other and never stand
+     together (PLACARD-2), and the second label is shown in the end (PLACARD-3,
+     PLACARD-4), which the list alone can tell it, so either is violated where
+     the list does not start or does not answer. The environment waits for the
+     placard and its list to settle, uncounted: a count that the second label
+     spends would excuse it from being shown. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="properties" name="placard_properties">
+  <sce:machine src="placard.scxml"/>
+  <sce:assume>
+    <sce:arrival when="settled"/>
+  </sce:assume>
+  <sce:guarantee>
+    <sce:always req="PLACARD-1" cond="shown &lt;= written"/>
+    <sce:always req="PLACARD-2" cond="standing &lt;= 1"/>
+    <sce:leads-to req="PLACARD-3" from="written === 2" to="shown === 2"/>
+    <sce:possible req="PLACARD-4" cond="shown === 2"/>
+  </sce:guarantee>
+</scxml>

@@ -1,0 +1,46 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/adr/0261: a placard that keeps one label in the standard record list,
+     which it invokes as a child. It joins the list as its one member, writes
+     the label anew at each `relabel`, and keeps what the list tells it of the
+     register: the label it holds and how many values stand in it. Its
+     properties are placard_properties.scxml. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" datamodel="sce-static" name="placard" initial="holding">
+  <sce:import kind="event-schema" src="sce:std/shared/record_join.scxml" as="Join"/>
+  <sce:import kind="event-schema" src="sce:std/shared/record_edit.scxml" as="Edit"/>
+  <sce:import kind="event-schema" src="sce:std/shared/record_register.scxml" as="Told"/>
+  <datamodel>
+    <data id="joined" sce:type="bool" expr="false" sce:direction="out"/>
+    <data id="written" sce:type="uint8" expr="0" sce:direction="out"/>
+    <data id="shown" sce:type="int64" expr="0" sce:direction="out"/>
+    <data id="standing" sce:type="uint32" expr="0" sce:direction="out"/>
+  </datamodel>
+  <state id="holding">
+    <invoke type="scxml" id="list" src="sce:std/shared/record_list.scxml">
+      <param name="announce" expr="true"/>
+    </invoke>
+    <transition event="open" cond="!joined">
+      <assign location="joined" expr="true"/>
+      <send target="#_list" event="record_list.join">
+        <param name="node" expr="1"/>
+        <param name="journal" expr="false"/>
+      </send>
+    </transition>
+    <transition event="relabel" cond="joined &amp;&amp; written &lt; 2">
+      <assign location="written" expr="written + 1"/>
+      <send target="#_list" event="record_list.edit">
+        <param name="id" expr="1"/>
+        <param name="field" expr="1"/>
+        <param name="value" expr="written"/>
+        <param name="text" expr="''"/>
+        <param name="now" expr="written"/>
+        <param name="more" expr="false"/>
+        <param name="command" expr="written"/>
+      </send>
+    </transition>
+    <transition event="record_list.register">
+      <assign location="shown" expr="_event.data.value"/>
+      <assign location="standing" expr="_event.data.count"/>
+    </transition>
+  </state>
+</scxml>

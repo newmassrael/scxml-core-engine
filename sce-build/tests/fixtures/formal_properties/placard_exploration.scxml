@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/adr/0115, D15: the placard placard.scxml opened and relabelled from
+     outside, in any order, and no count of them: its properties assume the
+     environment waits for it to settle. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="exploration" name="placard_exploration">
+  <sce:machine src="placard.scxml"/>
+  <sce:outside>
+    <sce:event name="open"/>
+    <sce:event name="relabel"/>
+  </sce:outside>
+</scxml>

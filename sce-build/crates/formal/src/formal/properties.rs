@@ -1913,8 +1913,21 @@ fn write_as(
         &documents.children,
         member.originated,
         product,
+        member.product.is_none(),
         &mut writer.refusals,
     )?;
+    for child in children.iter().filter(|child| !child.ungiven.is_empty()) {
+        let named: Vec<String> = child
+            .ungiven
+            .iter()
+            .map(|name| format!("`{name}`"))
+            .collect();
+        machine.tables.bounds.push(format!(
+            "the events the child `{}` takes that nothing gives it ({})",
+            children::invoke_path(&children, child),
+            named.join(", ")
+        ));
+    }
 
     let properties = &documents.properties.model;
     let mut problems = Vec::new();
@@ -9889,6 +9902,51 @@ mod tests {
                 .contains("!.conf.s_open = TRUE, !.inv = @ \\cup {\"open\"}"),
             "{}",
             desk.machine.flat
+        );
+    }
+
+    /// docs/adr/0261, D1 to D3: the placard holds the standard record list as a
+    /// copy of the document of its name, started at the `announce` it hands;
+    /// the element of `taking` the list assigns whole is the element at its
+    /// index; the events it tells its parent are its parent's; and its sends
+    /// to its peers leave the events a peer may give it named as a bound,
+    /// those its parent gives it not among them. Turns red if the document of
+    /// the library is refused, the element is read as another or not checked
+    /// against the list's length, or the bound is lost or names an event the
+    /// placard sends.
+    #[test]
+    fn a_placard_holds_the_standard_record_list_as_a_copy() {
+        let placard = written_of("placard_properties.scxml", "placard_exploration.scxml");
+        assert_eq!(placard.children.len(), 1);
+        let list = &placard.children[0];
+        assert_eq!(list.invoke.src, "sce:std/shared/record_list.scxml");
+        for expected in [
+            "!.announce = TRUE]",
+            "Computed(data, ElementAt(data.taking, data.took), DocGot",
+        ] {
+            assert!(list.model.flat.contains(expected), "missing {expected:?}");
+        }
+        assert!(
+            list.ungiven
+                .iter()
+                .any(|event| event == "record_list.change"),
+            "{:?}",
+            list.ungiven
+        );
+        for given in ["record_list.join", "record_list.edit"] {
+            assert!(
+                !list.ungiven.iter().any(|event| event == given),
+                "{given}: {:?}",
+                list.ungiven
+            );
+        }
+        assert!(
+            placard.machine.tables.bounds.iter().any(|bound| {
+                bound.starts_with("the events the child `list` takes that nothing gives it (")
+                    && bound.contains("`record_list.change`")
+            }),
+            "{:#?}",
+            placard.machine.tables.bounds
         );
     }
 

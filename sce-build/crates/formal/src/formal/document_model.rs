@@ -2258,12 +2258,12 @@ const CHILD_COMPUTED: &str = "whose document `srcexpr` or `typeexpr` computes";
 /// where the model composes children: the model runs no session of it.
 const CHILD_OTHER_TYPE: &str = "of a type other than SCXML's, whose session the model does not run";
 
-/// Why an `<invoke>` whose child is written in `<content>`, taken from the
-/// standard library or named by a location other than a file is refused: the
-/// model is of documents beside the one that invokes them.
+/// Why an `<invoke>` whose child is written in `<content>`, or named by a
+/// location other than a file, is refused: the model is of a document that
+/// stands beside the one that invokes it or in the standard library.
 const CHILD_NOT_BESIDE: &str =
-    "written in <content>, taken from the standard library or named by no file beside the \
-     document that invokes it";
+    "written in <content>, or named by no file beside the document that invokes it and by no \
+     name of the standard library";
 
 /// Why an `<invoke>` that writes no `id`, or holds it in a location, is
 /// refused: `#_<id>` and `done.invoke.<id>` name a child by the id written.
@@ -2310,15 +2310,24 @@ const CHILD_SEND_ORDER: &str = "a target that names a child session, beside one 
      to the session's own external queue, whose order with the child's answers a step does not \
      hold (docs/adr/0214, the amendment of 2026-12-09, S24)";
 
-/// The document the `<invoke>` `info` starts, where it names a file beside
-/// the invoking document by its `src` (docs/adr/0214, the amendment of
-/// 2026-12-09, S21): its `src` with no `file:` before it. None for a child
-/// written in `<content>` or taken from the standard library, which the
-/// parser reads in place (`ScxmlInvokeInfo::inline_child`), one a
-/// deployment places on another machine, and a location of another scheme.
+/// The document the `<invoke>` `info` starts, where its `src` names a file
+/// beside the invoking document (docs/adr/0214, the amendment of 2026-12-09,
+/// S21), with no `file:` before it, or a document of the standard library by
+/// its name there (docs/adr/0261, D2), which the parser reads in place as it
+/// does a child written in `<content>` (`ScxmlInvokeInfo::inline_child`).
+/// None for a child so written, one a deployment places on another machine,
+/// and a location of another scheme.
 pub(super) fn child_src(info: &crate::model::ScxmlInvokeInfo) -> Option<String> {
-    if info.inline_child.is_some() || info.remote_mesh_target.is_some() {
+    if info.remote_mesh_target.is_some() {
         return None;
+    }
+    if info.inline_child.is_some() {
+        // The name the parser starts the child by is its own, and the name the
+        // author wrote is the library's.
+        let written = info.src_spelling.as_ref()?.decoded()?;
+        let name = written.trim();
+        return crate::forge::stdlib::names_standard(std::path::Path::new(name))
+            .then(|| name.to_string());
     }
     let src = info.src.trim();
     let path = src
@@ -8084,6 +8093,13 @@ impl<'m> Writer<'m> {
                     ctx,
                     crate::forge::expr::Expected::Slot(ty),
                 ),
+                // A record variable written whole from the element of a list of its
+                // record at an index (docs/adr/0055, step 9), the one place an
+                // element stands whole, is typed as the copy the judge held it to;
+                // any other read at an index is typed as `resolve` types it.
+                None if crate::forge::expr::reads_an_element_whole(&rewrite.text) => {
+                    crate::forge::expr::resolve_element_copy(&rewrite.text, ctx)
+                }
                 None => crate::forge::expr::resolve(&rewrite.text, ctx),
             })?
             // docs/adr/0162, D5: an expression of decimals is read as the steps

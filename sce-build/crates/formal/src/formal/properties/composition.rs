@@ -668,6 +668,24 @@ pub fn write(documents: &Documents) -> Result<Composition, FormalError> {
                 .collect(),
         });
     }
+    // docs/adr/0261, D3: a member is judged alone here, and what its child
+    // sends a peer reaches no other member of the composition.
+    let unwired: Vec<String> = composed
+        .iter()
+        .flat_map(|member| {
+            member
+                .written
+                .children
+                .iter()
+                .flat_map(|child| child.beside_peers(&member.name))
+        })
+        .collect();
+    if !unwired.is_empty() {
+        return Err(FormalError::NoTranslation {
+            document: properties_label,
+            refusals: unwired,
+        });
+    }
 
     // What each member sends each other by the SCXML Event I/O Processor,
     // which is what comes to the other off a wire. Judged alone, a machine is
@@ -3373,6 +3391,35 @@ mod tests {
             stated.contains("\"shut\" \\in obs.conf") && !stated.contains("post"),
             "{stated}"
         );
+    }
+
+    /// docs/adr/0261, D3: a member whose child sends to a peer is refused by
+    /// name, each peer of it: the member is judged alone, and what the child
+    /// sends comes to no other member. Turns red if the composition is
+    /// written, where nothing would say the sends are lost.
+    #[test]
+    fn a_member_whose_child_sends_to_a_peer_is_refused_by_name() {
+        let placard = super::super::read(
+            &fixture("placard_properties.scxml"),
+            &fixture("placard_exploration.scxml"),
+            Reading::default(),
+        )
+        .expect("the placard's documents");
+        let mut yard = yard("guard_composed_exploration.scxml");
+        let bell = &mut yard.members[2];
+        bell.documents.machine = placard.machine;
+        bell.documents.exploration = placard.exploration;
+        bell.documents.children = placard.children;
+        let refused = untranslated(&yard);
+        assert_eq!(refused.len(), 2, "{refused:#?}");
+        for peer in ["#journal", "#people"] {
+            assert!(
+                refused.iter().any(|refusal| refusal
+                    .starts_with("the child `list` of `bell` sends to ")
+                    && refusal.contains(&format!("`{peer}`"))),
+                "{peer}: {refused:#?}"
+            );
+        }
     }
 
     /// docs/adr/0214, D9: the module of the discharges states, for each

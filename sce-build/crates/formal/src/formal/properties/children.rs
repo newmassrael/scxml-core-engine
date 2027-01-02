@@ -348,6 +348,65 @@ pub struct ChildModel {
     pub invoke: ChildInvoke,
     /// Its document's model, whose flat module the copy instantiates.
     pub model: DocumentModel,
+    /// The events it takes that nothing gives it, where it sends to a peer
+    /// and a peer may so send it any (docs/adr/0261, D3), each as the
+    /// descriptor of a transition names it; empty for a child with no peer.
+    pub ungiven: Vec<String>,
+}
+
+impl ChildModel {
+    /// The targets of the peers it sends to, in order.
+    fn peers(&self) -> BTreeSet<&str> {
+        peers(&self.model)
+    }
+
+    /// Why a product or a composition of contracts holds no copy of it, one
+    /// refusal for each peer it sends to (docs/adr/0261, D3): there a send to
+    /// a peer is a wire, and no wire carries a copy's.
+    pub(super) fn beside_peers(&self, machine: &str) -> Vec<String> {
+        self.peers()
+            .into_iter()
+            .map(|peer| {
+                format!(
+                    "the child `{}` of `{machine}` sends to `{peer}`, and no wire of a \
+                     deployment carries what a child sends a peer (docs/adr/0261, D3)",
+                    self.invoke.id
+                )
+            })
+            .collect()
+    }
+}
+
+/// The place of `child` among `children` as a scenario names a child: the ids
+/// of the `<invoke>`s from the machine to it, joined by `/` (docs/adr/0043,
+/// section 6).
+pub(super) fn invoke_path(children: &[ChildModel], child: &ChildModel) -> String {
+    let own = &child.invoke.id;
+    match children
+        .iter()
+        .find(|parent| Some(parent.number) == child.parent)
+    {
+        Some(parent) => format!("{}/{own}", invoke_path(children, parent)),
+        None => own.clone(),
+    }
+}
+
+/// The targets of the peers the document of `model` sends to by the SCXML
+/// Event I/O Processor: `#<name>`, which no session of its family is named by.
+fn peers(model: &DocumentModel) -> BTreeSet<&str> {
+    model
+        .tables
+        .sends
+        .iter()
+        .filter(|sent| sent.via.is_empty() && is_peer(&sent.to))
+        .map(|sent| sent.to.as_str())
+        .collect()
+}
+
+/// Whether `target` is the route of a peer, `#<name>`: `#_` begins the
+/// names of sessions.
+fn is_peer(target: &str) -> bool {
+    target.starts_with('#') && !target.starts_with("#_")
 }
 
 /// The models of the children `read` holds, the machine's own written as
@@ -358,12 +417,14 @@ pub struct ChildModel {
 /// `product` (docs/adr/0156, D17, amended 2026-12-09). What a child does
 /// that no copy holds is pushed onto `refusals` by name (S20, S21); a child
 /// whose document refuses its model is pushed there with the document's own
-/// refusals.
+/// refusals. `alone` is whether the machine is judged alone, where a child
+/// may send to a peer, its environment (docs/adr/0261, D3).
 pub(super) fn write(
     machine: &DocumentModel,
     read: &[ReadChild],
     originated: bool,
     product: Option<text_forms::Among<'_>>,
+    alone: bool,
     refusals: &mut Vec<String>,
 ) -> Result<Vec<ChildModel>, FormalError> {
     let mut written: Vec<Option<ChildModel>> = Vec::with_capacity(read.len());
@@ -440,7 +501,7 @@ pub(super) fn write(
                 Err(other) => return Err(other),
             };
         let up = sent_to_parent(&document.model);
-        let mut why_not = alone(&model, &up);
+        let mut why_not = not_held(&model, &up, alone);
         if document.model.product_line.is_some() {
             why_not.push(
                 "is written against a feature model, and a child is built as its document is \
@@ -481,11 +542,20 @@ pub(super) fn write(
                 ));
             }
         }
+        // docs/adr/0261, D3: a peer the child sends to may send it any event
+        // it takes, and comes to it off no wire of this model.
+        let ungiven = if peers(&model).is_empty() {
+            Vec::new()
+        } else {
+            let given: Vec<String> = handed.iter().cloned().collect();
+            super::ungiven_events(&document.model, &given)
+        };
         written.push(Some(ChildModel {
             number: at + 1,
             parent: child.parent.map(|parent| parent + 1),
             invoke,
             model,
+            ungiven,
         }));
     }
     Ok(written.into_iter().flatten().collect())
@@ -504,11 +574,12 @@ fn parent_label(
     }
 }
 
-/// What the child whose model is `model` does that a copy given nothing
-/// from outside does not hold, each said by why (S21): `up` names the
-/// events its document sends `#_parent` by name, which its parent's table
-/// of names holds.
-fn alone(model: &DocumentModel, up: &BTreeSet<String>) -> Vec<String> {
+/// What the child whose model is `model` does that no copy holds, each said
+/// by why (S21): `up` names the events its document sends `#_parent` by name,
+/// which its parent's table of names holds, and `alone` whether the machine is
+/// judged alone, where a send to a peer is an output of the copy's
+/// (docs/adr/0261, D3).
+fn not_held(model: &DocumentModel, up: &BTreeSet<String>, alone: bool) -> Vec<String> {
     let tables = &model.tables;
     let mut why = Vec::new();
     if !tables.chosen.is_empty() {
@@ -545,7 +616,7 @@ fn alone(model: &DocumentModel, up: &BTreeSet<String>) -> Vec<String> {
                     sent.event
                 ));
             }
-        } else if !own_child {
+        } else if !own_child && !(alone && is_peer(&sent.to)) {
             why.push(format!(
                 "sends to `{}`, out of its session to no child of its own and not its parent",
                 sent.to
@@ -1455,7 +1526,7 @@ mod tests {
             document: None,
         }];
         let mut refusals = Vec::new();
-        let written = write(&machine(), &read, false, None, &mut refusals).expect("written");
+        let written = write(&machine(), &read, false, None, true, &mut refusals).expect("written");
         assert!(written.is_empty(), "{written:?}");
         assert!(
             refusals
@@ -1480,7 +1551,7 @@ mod tests {
         assert_eq!(sent_up(&read, None), ["tick"]);
         assert!(sent_up(&read, Some(0)).is_empty());
         let mut refusals = Vec::new();
-        let written = write(&machine(), &read, false, None, &mut refusals).expect("written");
+        let written = write(&machine(), &read, false, None, true, &mut refusals).expect("written");
         assert_eq!(written.len(), 1, "{refusals:#?}");
         let copy = &written[0];
         assert_eq!(
@@ -1509,6 +1580,42 @@ mod tests {
         );
     }
 
+    /// docs/adr/0261, D3: a child's send to a peer is an output of its copy
+    /// where the machine is judged alone, and each event the child takes that
+    /// its parent sends it none of is named, a peer being able to send it. In
+    /// a product it is refused by name, and a child with no peer names
+    /// nothing. Turns red if the send is refused alone or held in a product,
+    /// the event its parent sends is named, or the other is not.
+    #[test]
+    fn a_child_that_sends_to_a_peer_is_open_alone_and_refused_in_a_product() {
+        let text = kid(true).replace("#_peer", "#shop").replace(
+            r#"<transition event="pong""#,
+            r#"<transition event="stock"/><transition event="pong""#,
+        );
+        let peered = [child("kid", None, &text, "kid.scxml")];
+        let mut refusals = Vec::new();
+        let written =
+            write(&machine(), &peered, false, None, true, &mut refusals).expect("written");
+        assert!(refusals.is_empty(), "{refusals:#?}");
+        assert_eq!(written[0].ungiven, ["stock"]);
+        assert_eq!(invoke_path(&written, &written[0]), "kid");
+        assert!(
+            written[0].beside_peers("m")[0].contains("sends to `#shop`"),
+            "{:?}",
+            written[0].beside_peers("m")
+        );
+        write(&machine(), &peered, false, None, false, &mut refusals).expect("written");
+        assert!(
+            refusals.len() == 1 && refusals[0].contains("sends to `#shop`, out of its session"),
+            "{refusals:#?}"
+        );
+        refusals.clear();
+        let alone = [child("kid", None, &kid(false), "kid.scxml")];
+        let written = write(&machine(), &alone, false, None, true, &mut refusals).expect("written");
+        assert!(written[0].ungiven.is_empty(), "{:?}", written[0].ungiven);
+        assert!(written[0].beside_peers("m").is_empty());
+    }
+
     /// docs/adr/0214, the amendment of 2026-12-09, S20 to S26: the
     /// composition of one child holds a copy of its flat module over
     /// variables of its own, given nothing from outside; the child runs while
@@ -1525,6 +1632,7 @@ mod tests {
             &[child("kid", None, &kid(false), "kid.scxml")],
             false,
             None,
+            true,
             &mut refusals,
         )
         .expect("written");
@@ -1604,7 +1712,8 @@ mod tests {
             assert!(text.contains(sends), "{text}");
             let read = [child("kid", None, &text, "kid.scxml")];
             let mut refusals = Vec::new();
-            let written = write(&machine(), &read, false, None, &mut refusals).expect("written");
+            let written =
+                write(&machine(), &read, false, None, true, &mut refusals).expect("written");
             (sent_up(&read, None), written, refusals)
         };
         let (up, written, refusals) =
@@ -1642,7 +1751,7 @@ mod tests {
             child("grand", Some(0), GRAND, "grand.scxml"),
         ];
         let mut refusals = Vec::new();
-        let written = write(&machine(), &read, false, None, &mut refusals).expect("written");
+        let written = write(&machine(), &read, false, None, true, &mut refusals).expect("written");
         assert!(refusals.is_empty(), "{refusals:#?}");
         assert_eq!(
             written
@@ -1691,6 +1800,7 @@ mod tests {
             &[child("kid", None, ticking, "kid.scxml")],
             false,
             None,
+            true,
             &mut refusals,
         )
         .expect("written");
