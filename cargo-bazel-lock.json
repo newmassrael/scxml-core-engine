@@ -1,5 +1,5 @@
 {
-  "checksum": "df45371eeeb2a9c0f14a07a1d8d2cf21f870199dab4fd62df63bf9191fd3170c",
+  "checksum": "95c8fc6bcf52566030c304cd086f5c7ee298ee486b392a5f098bb7dc7e93a3cc",
   "conditions": {
     "aarch64-linux-android": [],
     "aarch64-pc-windows-gnullvm": [],
@@ -7641,6 +7641,121 @@
       ],
       "version": "2.2.0"
     },
+    "icu_collator 2.2.1": {
+      "common_attrs": {
+        "crate_features": [
+          "compiled_data"
+        ],
+        "deps": [
+          {
+            "id": "icu_collator_data 2.2.0",
+            "target": "icu_collator_data"
+          },
+          {
+            "id": "icu_collections 2.2.0",
+            "target": "icu_collections"
+          },
+          {
+            "id": "icu_locale 2.2.0",
+            "target": "icu_locale"
+          },
+          {
+            "id": "icu_locale_core 2.2.0",
+            "target": "icu_locale_core"
+          },
+          {
+            "id": "icu_normalizer 2.2.0",
+            "target": "icu_normalizer"
+          },
+          {
+            "id": "icu_properties 2.2.0",
+            "target": "icu_properties"
+          },
+          {
+            "id": "icu_provider 2.2.0",
+            "target": "icu_provider"
+          },
+          {
+            "id": "smallvec 1.15.1",
+            "target": "smallvec"
+          },
+          {
+            "id": "utf16_iter 1.1.0",
+            "target": "utf16_iter"
+          },
+          {
+            "id": "utf8_iter 1.0.4",
+            "target": "utf8_iter"
+          },
+          {
+            "id": "zerovec 0.11.6",
+            "target": "zerovec"
+          }
+        ],
+        "edition": "2021"
+      },
+      "library_target_name": "icu_collator",
+      "license": "Unicode-3.0",
+      "license_file": "LICENSE",
+      "license_ids": [
+        "Unicode-3.0"
+      ],
+      "name": "icu_collator",
+      "package_url": "https://github.com/unicode-org/icu4x",
+      "repository": {
+        "Http": {
+          "sha256": "8bbdf98e5e0aa827770acee171ebb568aaab975a36b56afdb5fd0e2f525750bb",
+          "url": "https://static.crates.io/crates/icu_collator/2.2.1/download"
+        }
+      },
+      "targets": [
+        {
+          "Library": {
+            "crate_name": "icu_collator",
+            "crate_root": "src/lib.rs"
+          }
+        }
+      ],
+      "version": "2.2.1"
+    },
+    "icu_collator_data 2.2.0": {
+      "build_script_attrs": {},
+      "common_attrs": {
+        "edition": "2021",
+        "extra_deps": [
+          ":build_script_build"
+        ]
+      },
+      "library_target_name": "icu_collator_data",
+      "license": "Unicode-3.0",
+      "license_file": "LICENSE",
+      "license_ids": [
+        "Unicode-3.0"
+      ],
+      "name": "icu_collator_data",
+      "package_url": "https://github.com/unicode-org/icu4x",
+      "repository": {
+        "Http": {
+          "sha256": "038ed8e5817f2059c2f3efb0945ba78d060d3d25e8f1a1bea5139f821a21a2f0",
+          "url": "https://static.crates.io/crates/icu_collator_data/2.2.0/download"
+        }
+      },
+      "targets": [
+        {
+          "Library": {
+            "crate_name": "icu_collator_data",
+            "crate_root": "src/lib.rs"
+          }
+        },
+        {
+          "BuildScript": {
+            "crate_name": "build_script_build",
+            "crate_root": "build.rs"
+          }
+        }
+      ],
+      "version": "2.2.0"
+    },
     "icu_collections 2.2.0": {
       "common_attrs": {
         "deps": [
@@ -8093,7 +8208,9 @@
     "icu_normalizer 2.2.0": {
       "common_attrs": {
         "crate_features": [
-          "compiled_data"
+          "compiled_data",
+          "utf16_iter",
+          "utf8_iter"
         ],
         "deps": [
           {
@@ -8111,6 +8228,18 @@
           {
             "id": "smallvec 1.15.1",
             "target": "smallvec"
+          },
+          {
+            "id": "utf16_iter 1.1.0",
+            "target": "utf16_iter"
+          },
+          {
+            "id": "utf8_iter 1.0.4",
+            "target": "utf8_iter"
+          },
+          {
+            "id": "write16 1.0.0",
+            "target": "write16"
           },
           {
             "id": "zerovec 0.11.6",
@@ -18296,6 +18425,10 @@
             "target": "icu_calendar"
           },
           {
+            "id": "icu_collator 2.2.1",
+            "target": "icu_collator"
+          },
+          {
             "id": "icu_datetime 2.2.0",
             "target": "icu_datetime"
           },
@@ -20285,7 +20418,8 @@
       "common_attrs": {
         "crate_features": [
           "const_generics",
-          "const_new"
+          "const_new",
+          "union"
         ],
         "edition": "2018"
       },
@@ -22987,6 +23121,41 @@
       ],
       "version": "2.5.8"
     },
+    "utf16_iter 1.1.0": {
+      "common_attrs": {
+        "deps": [
+          {
+            "id": "utf_types 1.0.0",
+            "target": "utf_types"
+          }
+        ],
+        "edition": "2021"
+      },
+      "library_target_name": "utf16_iter",
+      "license": "Apache-2.0 OR MIT",
+      "license_file": "LICENSE-APACHE",
+      "license_ids": [
+        "Apache-2.0",
+        "MIT"
+      ],
+      "name": "utf16_iter",
+      "package_url": "https://github.com/hsivonen/utf16_iter",
+      "repository": {
+        "Http": {
+          "sha256": "1c7de35d9d8757dbc1f5125dc8b51438c68b4430546a735c3a9b91aaaaf9a18a",
+          "url": "https://static.crates.io/crates/utf16_iter/1.1.0/download"
+        }
+      },
+      "targets": [
+        {
+          "Library": {
+            "crate_name": "utf16_iter",
+            "crate_root": "src/lib.rs"
+          }
+        }
+      ],
+      "version": "1.1.0"
+    },
     "utf8_iter 1.0.4": {
       "common_attrs": {
         "edition": "2021"
@@ -23047,6 +23216,35 @@
         }
       ],
       "version": "0.2.2"
+    },
+    "utf_types 1.0.0": {
+      "common_attrs": {
+        "edition": "2021"
+      },
+      "library_target_name": "utf_types",
+      "license": "Apache-2.0 OR MIT",
+      "license_file": "LICENSE-APACHE",
+      "license_ids": [
+        "Apache-2.0",
+        "MIT"
+      ],
+      "name": "utf_types",
+      "package_url": "https://github.com/hsivonen/utf_types",
+      "repository": {
+        "Http": {
+          "sha256": "3a3b425286980a367278453f3b6d28cdcb134b574e5a35824a6ff5eebad50bb6",
+          "url": "https://static.crates.io/crates/utf_types/1.0.0/download"
+        }
+      },
+      "targets": [
+        {
+          "Library": {
+            "crate_name": "utf_types",
+            "crate_root": "src/lib.rs"
+          }
+        }
+      ],
+      "version": "1.0.0"
     },
     "uuid 1.23.1": {
       "common_attrs": {
@@ -25502,6 +25700,38 @@
       ],
       "version": "0.244.0"
     },
+    "write16 1.0.0": {
+      "common_attrs": {
+        "crate_features": [
+          "alloc"
+        ],
+        "edition": "2021"
+      },
+      "library_target_name": "write16",
+      "license": "Apache-2.0 OR MIT",
+      "license_file": "LICENSE-APACHE",
+      "license_ids": [
+        "Apache-2.0",
+        "MIT"
+      ],
+      "name": "write16",
+      "package_url": "https://github.com/hsivonen/write16",
+      "repository": {
+        "Http": {
+          "sha256": "d1890f4022759daae28ed4fe62859b1236caebfc61ede2f63ed4e695f3f6d936",
+          "url": "https://static.crates.io/crates/write16/1.0.0/download"
+        }
+      },
+      "targets": [
+        {
+          "Library": {
+            "crate_name": "write16",
+            "crate_root": "src/lib.rs"
+          }
+        }
+      ],
+      "version": "1.0.0"
+    },
     "writeable 0.6.3": {
       "common_attrs": {
         "crate_features": [
@@ -26314,6 +26544,7 @@
     "hyper 1.9.0",
     "hyper-util 0.1.23",
     "icu_calendar 2.2.1",
+    "icu_collator 2.2.1",
     "icu_datetime 2.2.0",
     "icu_decimal 2.2.0",
     "icu_locale 2.2.0",
