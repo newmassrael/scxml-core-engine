@@ -1,0 +1,147 @@
+{
+  "format": 1,
+  "target": "main",
+  "value": "a6581d9a39dc538e56cd073890d1a36640b0be4f",
+  "candidates": [
+    {
+      "items": [
+        1123
+      ],
+      "on": "a6581d9a39dc538e56cd073890d1a36640b0be4f",
+      "stage": "judging",
+      "since": 1798893981,
+      "made": 1,
+      "waits": {
+        "format": 1,
+        "at": 1798894292,
+        "units": 8,
+        "settled": 7,
+        "counts": {
+          "queued": 0,
+          "waiting": 0,
+          "sending": 0,
+          "admitted": 0,
+          "running": 1
+        },
+        "unsettled": [
+          {
+            "name": "workspace-compiles",
+            "stage": "running",
+            "host": "a machine",
+            "since": 1798894040
+          }
+        ],
+        "waits": {
+          "count": 9,
+          "total_s": 293,
+          "longest": {
+            "unit": "repository-checks",
+            "secs": 44,
+            "reason": "placement",
+            "blocker": "-",
+            "prepared": [
+              [
+                "state",
+                400
+              ],
+              [
+                "setup",
+                1300
+              ]
+            ]
+          }
+        },
+        "asked": {
+          "at": 1798894140
+        }
+      },
+      "predicted": {
+        "lacking": "unit repository-checks has 3 run(s) measured, of the 5 a prediction needs"
+      }
+    }
+  ],
+  "items": {
+    "1123": {
+      "waits_for": [],
+      "need": [
+        1123
+      ],
+      "eta": {
+        "eta_s": 1188,
+        "eta_p": 0.9509803921568627,
+        "expected_s": 1188,
+        "round": true
+      },
+      "reach": {
+        "paths": {
+          "names": [
+            "apis/forge-ast.v1.schema.json",
+            "backends/rust/portable-bytes/src/lib.rs",
+            "backends/rust/portable-bytes/src/map.rs",
+            "backends/rust/portable-bytes/src/map/rows.rs",
+            "backends/rust/runtime/src/lib.rs",
+            "docs/SCE_ACCEPTED_SUBSET.md",
+            "docs/adr/0108-a-statechart-holds-a-table-by-key-as-a-bounded-map-value-and-a-full-table-answers-full.md",
+            "docs/adr/0169-every-document-carries-the-proof-obligations-its-generator-derives-every-obligation-is-discharged-under-a-content-addressed-cache-and-the-landi..."
+          ],
+          "all": 52
+        },
+        "patterns": {
+          "names": [
+            "backends/c/runtime/include/sce/generated/**",
+            "backends/c/runtime/seams/generated/**",
+            "backends/go/runtime/generated/**",
+            "backends/kotlin/runtime/src/commonMain/kotlin/generated/**",
+            "backends/python/runtime/sce_runtime/generated/**",
+            "backends/rust/link-runtime/src/generated/**",
+            "backends/rust/runtime/generated/**",
+            "backends/rust/seam-conformance/c11/generated/**"
+          ],
+          "all": 70
+        },
+        "derives": {
+          "names": [
+            "regen-embed-manifest",
+            "regen-trees",
+            "sce-codegen"
+          ],
+          "all": 3
+        },
+        "units": {
+          "names": [
+            "cpp-rule-set-text",
+            "crate-layers",
+            "embed-manifest-stamp",
+            "forge-goldens",
+            "http-endpoint-ssot",
+            "spec-snapshot",
+            "workspace-compiles"
+          ],
+          "all": 7
+        },
+        "all": {
+          "names": [
+            "formal-isolation (keeps no verdict)",
+            "repository-checks (names a commit in its command)"
+          ],
+          "all": 2
+        },
+        "exact": false
+      }
+    }
+  },
+  "at": 1798894356,
+  "stats": {
+    "lookup_only": null,
+    "mispredicted_conflicts": null,
+    "unit_s_per_landed": null,
+    "walk_unit_s_per_landed": null,
+    "eta_error": null,
+    "push_s": null,
+    "races": {
+      "pushes": 1,
+      "lost": 0,
+      "gave_up": 0
+    }
+  }
+}
