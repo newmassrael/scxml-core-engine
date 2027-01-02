@@ -115,8 +115,8 @@ public:
         if (!declareVariables()) {
             return;
         }
-        sce_behaviour_t behaviour = engineBehaviour();
-        const sce_workspace_t workspace = workspaceView();
+        ::SCE::Engine::sce_behaviour_t behaviour = engineBehaviour();
+        const ::SCE::Engine::sce_workspace_t workspace = workspaceView();
         settle(::SCE::Engine::sce_engine_enter_initial_configuration(&tables_, &behaviour, &workspace));
         finishMacrostep(0);
     }
@@ -189,8 +189,8 @@ private:
         enabled_.resize(std::max<std::size_t>(bounds.enabled, 1));
     }
 
-    sce_workspace_t workspaceView() {
-        sce_workspace_t workspace{};
+    ::SCE::Engine::sce_workspace_t workspaceView() {
+        ::SCE::Engine::sce_workspace_t workspace{};
         workspace.sets = sets_.data();
         workspace.walk = walk_.data();
         workspace.history_defaults = historyDefaults_.data();
@@ -199,32 +199,32 @@ private:
         return workspace;
     }
 
-    sce_behaviour_t engineBehaviour() {
-        static const sce_behaviour_ops_t ops = [] {
-            sce_behaviour_ops_t out{};
+    ::SCE::Engine::sce_behaviour_t engineBehaviour() {
+        static const ::SCE::Engine::sce_behaviour_ops_t ops = [] {
+            ::SCE::Engine::sce_behaviour_ops_t out{};
             out.first_enabled_transition = nullptr;
-            out.guard_holds = [](void *machine, sce_transition_id_t transition) {
+            out.guard_holds = [](void *machine, ::SCE::Engine::sce_transition_id_t transition) {
                 return static_cast<ImageMachine *>(machine)->guardHolds(transition);
             };
-            out.take_transition = [](void *machine, sce_transition_id_t transition) {
+            out.take_transition = [](void *machine, ::SCE::Engine::sce_transition_id_t transition) {
                 static_cast<ImageMachine *>(machine)->take(transition);
             };
-            out.exit_state = [](void *machine, sce_state_id_t state) {
+            out.exit_state = [](void *machine, ::SCE::Engine::sce_state_id_t state) {
                 static_cast<ImageMachine *>(machine)->exit(state);
             };
-            out.execute_transition_content = [](void *machine, sce_transition_id_t transition) {
+            out.execute_transition_content = [](void *machine, ::SCE::Engine::sce_transition_id_t transition) {
                 static_cast<ImageMachine *>(machine)->content(transition);
             };
-            out.enter_state = [](void *machine, sce_state_id_t state, bool isDefaultEntry) {
+            out.enter_state = [](void *machine, ::SCE::Engine::sce_state_id_t state, bool isDefaultEntry) {
                 static_cast<ImageMachine *>(machine)->enter(state, isDefaultEntry);
             };
-            out.execute_history_default_content = [](void *machine, sce_history_id_t history) {
+            out.execute_history_default_content = [](void *machine, ::SCE::Engine::sce_history_id_t history) {
                 auto *self = static_cast<ImageMachine *>(machine);
                 self->content(self->component_.histories.at(history).defaultTransition);
             };
             return out;
         }();
-        sce_behaviour_t behaviour{};
+        ::SCE::Engine::sce_behaviour_t behaviour{};
         behaviour.ops = &ops;
         behaviour.machine = this;
         behaviour.store.configuration = configuration_.data();
@@ -289,23 +289,24 @@ private:
 
     /// Select by `event` and take the microstep of what was selected.
     bool step(std::uint16_t event) {
-        sce_behaviour_t behaviour = engineBehaviour();
-        const sce_workspace_t workspace = workspaceView();
-        sce_transition_list_t selected{};
+        ::SCE::Engine::sce_behaviour_t behaviour = engineBehaviour();
+        const ::SCE::Engine::sce_workspace_t workspace = workspaceView();
+        ::SCE::Engine::sce_transition_list_t selected{};
         selected.items = enabled_.data();
         selected.capacity = static_cast<std::uint16_t>(enabled_.size());
         ::SCE::Engine::sce_engine_select_transitions(&tables_, &behaviour, event, &selected, &workspace);
         if (selected.count == 0) {
             return false;
         }
-        const std::vector<sce_transition_id_t> transitions(enabled_.begin(), enabled_.begin() + selected.count);
+        const std::vector<::SCE::Engine::sce_transition_id_t> transitions(enabled_.begin(),
+                                                                          enabled_.begin() + selected.count);
         settle(
             ::SCE::Engine::sce_engine_microstep(&tables_, &behaviour, transitions.data(), selected.count, &workspace));
         return true;
     }
 
-    void settle(const sce_entered_t &entered) {
-        if (entered.ended_in != SCE_ENGINE_ABSENT) {
+    void settle(const ::SCE::Engine::sce_entered_t &entered) {
+        if (entered.ended_in != ::SCE::Engine::SCE_ENGINE_ABSENT) {
             ending_ = true;
         }
     }
@@ -327,7 +328,7 @@ private:
             ++taken;
         }
         if (ending_) {
-            sce_behaviour_t behaviour = engineBehaviour();
+            ::SCE::Engine::sce_behaviour_t behaviour = engineBehaviour();
             ::SCE::Engine::sce_engine_exit_interpreter(&behaviour);
             terminated_ = true;
             return;
@@ -338,9 +339,9 @@ private:
     }
 
     bool selects(std::uint16_t event) {
-        sce_behaviour_t behaviour = engineBehaviour();
-        const sce_workspace_t workspace = workspaceView();
-        sce_transition_list_t selected{};
+        ::SCE::Engine::sce_behaviour_t behaviour = engineBehaviour();
+        const ::SCE::Engine::sce_workspace_t workspace = workspaceView();
+        ::SCE::Engine::sce_transition_list_t selected{};
         selected.items = enabled_.data();
         selected.capacity = static_cast<std::uint16_t>(enabled_.size());
         ::SCE::Engine::sce_engine_select_transitions(&tables_, &behaviour, event, &selected, &workspace);
@@ -360,11 +361,11 @@ private:
 
     // ── The engine's hooks ───────────────────────────────────────────
 
-    const TransitionProgram &programOf(sce_transition_id_t transition) const {
+    const TransitionProgram &programOf(::SCE::Engine::sce_transition_id_t transition) const {
         return component_.program.transitions.at(transition);
     }
 
-    bool guardHolds(sce_transition_id_t transition) {
+    bool guardHolds(::SCE::Engine::sce_transition_id_t transition) {
         const TransitionProgram &program = programOf(transition);
         try {
             if (program.branch && !holds(*program.branch, program.matched)) {
@@ -411,7 +412,7 @@ private:
 
     /// The branch taken: what it matched is removed, and what the transition
     /// stores of it runs before any state is left (P4 step 1).
-    void take(sce_transition_id_t transition) {
+    void take(::SCE::Engine::sce_transition_id_t transition) {
         const TransitionProgram &program = programOf(transition);
         scope_.payload = Datum{};
         if (program.branch) {
@@ -434,7 +435,7 @@ private:
         runBlockOfStatements(program.take);
     }
 
-    void exit(sce_state_id_t state) {
+    void exit(::SCE::Engine::sce_state_id_t state) {
         for (const Block &block : component_.program.states.at(state).exit) {
             runBlock(block);
         }
@@ -446,17 +447,17 @@ private:
         }
     }
 
-    void content(sce_transition_id_t transition) {
+    void content(::SCE::Engine::sce_transition_id_t transition) {
         runBlock(programOf(transition).content);
     }
 
-    void enter(sce_state_id_t state, bool isDefaultEntry) {
+    void enter(::SCE::Engine::sce_state_id_t state, bool isDefaultEntry) {
         for (const Block &block : component_.program.states.at(state).entry) {
             runBlock(block);
         }
         if (isDefaultEntry) {
-            const sce_transition_id_t initial = sce_tables_initial(&tables_, state);
-            if (initial != SCE_ENGINE_ABSENT) {
+            const ::SCE::Engine::sce_transition_id_t initial = ::SCE::Engine::sce_tables_initial(&tables_, state);
+            if (initial != ::SCE::Engine::SCE_ENGINE_ABSENT) {
                 content(initial);
             }
         }
@@ -710,7 +711,8 @@ private:
     bool in(const std::string &state) override {
         for (std::size_t i = 0; i < component_.states.size(); ++i) {
             if (component_.states[i].name == state) {
-                return ::SCE::Engine::sce_set_contains(configuration_.data(), static_cast<sce_state_id_t>(i));
+                return ::SCE::Engine::sce_set_contains(configuration_.data(),
+                                                       static_cast<::SCE::Engine::sce_state_id_t>(i));
             }
         }
         return false;
@@ -731,19 +733,19 @@ private:
     ComponentContext *context_ = nullptr;
     Scope scope_;
 
-    std::vector<sce_state_row_t> stateRows_;
-    std::vector<sce_history_row_t> historyRows_;
-    std::vector<sce_transition_row_t> transitionRows_;
-    sce_selection_rows_t selection_{};
-    sce_document_tables_t tables_{};
+    std::vector<::SCE::Engine::sce_state_row_t> stateRows_;
+    std::vector<::SCE::Engine::sce_history_row_t> historyRows_;
+    std::vector<::SCE::Engine::sce_transition_row_t> transitionRows_;
+    ::SCE::Engine::sce_selection_rows_t selection_{};
+    ::SCE::Engine::sce_document_tables_t tables_{};
     std::uint16_t words_ = 0;
-    std::vector<sce_state_word_t> configuration_;
-    std::vector<sce_state_word_t> records_;
+    std::vector<::SCE::Engine::sce_state_word_t> configuration_;
+    std::vector<::SCE::Engine::sce_state_word_t> records_;
     std::unique_ptr<bool[]> recorded_;
-    std::vector<sce_state_word_t> sets_;
-    std::vector<sce_walk_step_t> walk_;
-    std::vector<sce_history_default_t> historyDefaults_;
-    std::vector<sce_transition_id_t> enabled_;
+    std::vector<::SCE::Engine::sce_state_word_t> sets_;
+    std::vector<::SCE::Engine::sce_walk_step_t> walk_;
+    std::vector<::SCE::Engine::sce_history_default_t> historyDefaults_;
+    std::vector<::SCE::Engine::sce_transition_id_t> enabled_;
 
     std::vector<bool> started_;
     std::optional<std::uint32_t> stopped_;
