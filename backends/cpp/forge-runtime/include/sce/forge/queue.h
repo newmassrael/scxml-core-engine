@@ -540,8 +540,8 @@ public:
     /// retired only after this answers `std::nullopt`: until then an element may
     /// still arrive in it.
     std::optional<std::size_t> dequeue_drained() noexcept {
-        assert(((tail_.value.load(std::memory_order_acquire) & kFin) != 0U) &&
-               "only a closed ring has a fixed tail to walk to");
+        // Only a closed ring has a fixed tail to walk to.
+        assert((tail_.value.load(std::memory_order_acquire) & kFin) != 0U);
         return dequeue_by(false);
     }
 
@@ -784,7 +784,8 @@ public:
             // A queue handed out as `bounded` is never closed, so the put cannot
             // be refused.
             [[maybe_unused]] const bool taken = queue.put(*index, value);
-            assert(taken && "a bounded queue's allocated ring is never closed");
+            // A bounded queue's allocated ring is never closed.
+            assert(taken);
             return PushStatus::Ok;
         }
 
@@ -878,7 +879,8 @@ private:
         detail::give_back(value, std::move(stored));
         std::destroy_at(std::addressof(stored));
         [[maybe_unused]] const bool returned = free_.enqueue(index);
-        assert(returned && "the free ring is never closed");
+        // The free ring is never closed.
+        assert(returned);
         return false;
     }
 
@@ -911,7 +913,8 @@ private:
         std::optional<T> value(std::move(slots_[index].value_));
         std::destroy_at(std::addressof(slots_[index].value_));
         [[maybe_unused]] const bool returned = free_.enqueue(index);
-        assert(returned && "the free ring is never closed");
+        // The free ring is never closed.
+        assert(returned);
         return value;
     }
 

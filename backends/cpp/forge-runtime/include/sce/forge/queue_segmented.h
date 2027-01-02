@@ -20,13 +20,13 @@
 //
 // What a segmented queue needs of its allocator `A`:
 //
-//   static constexpr Progress kProgress;
+//   kProgress, a static constexpr member of type Progress:
 //       what allocate and deallocate give. The queue's push is no stronger than
 //       this, and the queue does not build over an allocator that gives less than
 //       the document declared (`allocator-progress`), which is the compile-time
 //       form of RFC §synth-5-P, *Segment allocator progress is declared in the
 //       document*.
-//   void *allocate(std::size_t size, std::size_t align) noexcept;
+//   allocate(size, align), noexcept and returning void *:
 //       a block of `size` bytes aligned to `align` that no other live block
 //       overlaps, or nullptr when it refuses. A refusal is the queue's
 //       `PushStatus::OutOfMemory`.
@@ -172,7 +172,9 @@ public:
         /// Read `source` and protect what it points to: publish it, then check
         /// that `source` still holds it, and try again if not. The pointer
         /// returned is not freed while the hazard names it, unless it is null.
-        template <typename T> T *protect(const std::atomic<T *> &source) noexcept {
+        /// Const, as `clear` is: both write the domain's record of this slot
+        /// and nothing of the handle.
+        template <typename T> T *protect(const std::atomic<T *> &source) const noexcept {
             T *pointer = source.load(std::memory_order_acquire);
             while (true) {
                 // Both are sequentially consistent, so in the one order they share
@@ -190,7 +192,7 @@ public:
         /// Stop protecting what the hazard names. Called when the participant is
         /// done with it, so it does not hold back the segment longer than it uses
         /// it.
-        void clear() noexcept {
+        void clear() const noexcept {
             domain_->hazards_[index_].value.store(nullptr, std::memory_order_release);
         }
 
@@ -789,8 +791,8 @@ public:
                     Segment *expected = tail;
                     // Whether this or that producer moved it, it has moved: the
                     // next round reads it.
-                    static_cast<void>(queue.tail_.value.compare_exchange_strong(
-                        expected, next, std::memory_order_seq_cst, std::memory_order_seq_cst));
+                    [[maybe_unused]] const bool moved = queue.tail_.value.compare_exchange_strong(
+                        expected, next, std::memory_order_seq_cst, std::memory_order_seq_cst);
                     continue;
                 }
                 if (tail->ring.push_or_close(value)) {
@@ -814,22 +816,24 @@ public:
                     return PushStatus::OutOfMemory;
                 }
                 [[maybe_unused]] const bool pushed = fresh->ring.push_or_close(value);
-                assert(pushed && "a new ring is open and has a free slot, so it takes an element");
+                // A new ring is open and has a free slot, so it takes an element.
+                assert(pushed);
                 Segment *expected = nullptr;
                 if (tail->next.compare_exchange_strong(expected, fresh, std::memory_order_acq_rel,
                                                        std::memory_order_acquire)) {
                     Segment *old_tail = tail;
                     // A failure means another participant moved it on: nothing
                     // is left to do.
-                    static_cast<void>(queue.tail_.value.compare_exchange_strong(
-                        old_tail, fresh, std::memory_order_seq_cst, std::memory_order_seq_cst));
+                    [[maybe_unused]] const bool moved = queue.tail_.value.compare_exchange_strong(
+                        old_tail, fresh, std::memory_order_seq_cst, std::memory_order_seq_cst);
                     hazard_.clear();
                     return PushStatus::Ok;
                 }
                 // Another producer linked first. Take our element back out of the
                 // segment nobody saw, free it, and push behind theirs.
                 std::optional<T> back = fresh->ring.pop_any();
-                assert(back.has_value() && "a segment holding one element gives it back");
+                // A segment holding one element gives it back.
+                assert(back.has_value());
                 detail::give_back(value, std::move(*back));
                 detail::release(queue.allocator_, fresh);
             }
@@ -898,8 +902,8 @@ public:
                 // participant already moved it, the exchange fails and reads that
                 // move.
                 Segment *tail_expected = head;
-                static_cast<void>(queue.tail_.value.compare_exchange_strong(
-                    tail_expected, next, std::memory_order_seq_cst, std::memory_order_seq_cst));
+                [[maybe_unused]] const bool moved = queue.tail_.value.compare_exchange_strong(
+                    tail_expected, next, std::memory_order_seq_cst, std::memory_order_seq_cst);
                 Segment *expected = head;
                 if (queue.head_.value.compare_exchange_strong(expected, next, std::memory_order_seq_cst,
                                                               std::memory_order_seq_cst)) {
