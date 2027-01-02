@@ -1144,6 +1144,28 @@ impl<T, const N: usize, S: ListStorage> BoundedList<T, N, S> {
         self.0.clear_all();
     }
 
+    /// Make the list hold `items` and nothing else, each moved in and none
+    /// cloned, refused whole past `N`, the list then as it was: what a machine
+    /// writes a list it owns, an adapter's answer, into its variable with, where
+    /// [`Self::assign_from_slice`] would clone each element again. The storage
+    /// is kept.
+    pub fn assign_moved<I>(&mut self, items: I) -> Result<(), CapacityExceeded>
+    where
+        I: IntoIterator<Item = T>,
+        I::IntoIter: ExactSizeIterator,
+    {
+        let items = items.into_iter();
+        if items.len() > N {
+            return Err(CapacityExceeded);
+        }
+        self.clear();
+        self.reserve(items.len());
+        for item in items {
+            self.push(item)?;
+        }
+        Ok(())
+    }
+
     /// The list of the elements `items` yields, in order, refused whole when it
     /// yields more than `N`: the elements past the bound are never taken.
     /// Room is made at once for as many as `items` says it yields at least.
@@ -2405,6 +2427,27 @@ mod tests {
         copied::<Inline>();
         #[cfg(feature = "alloc")]
         copied::<Heap>();
+    }
+
+    /// A list moved into a place holds the elements in order and clones none;
+    /// one past the bound is refused with the list as it was.
+    #[test]
+    fn a_list_moved_in_is_not_cloned() {
+        struct Uncloneable(u8);
+
+        fn moved<S: ListStorage>() {
+            let mut list = BoundedList::<Uncloneable, 3, S>::new();
+            assert!(list.push(Uncloneable(9)).is_ok());
+            let taken = [Uncloneable(1), Uncloneable(2)];
+            assert_eq!(list.assign_moved(taken), Ok(()));
+            assert!(list.iter().map(|item| item.0).eq([1, 2]));
+            let past = [1, 2, 3, 4].map(Uncloneable);
+            assert_eq!(list.assign_moved(past), Err(CapacityExceeded));
+            assert!(list.iter().map(|item| item.0).eq([1, 2]));
+        }
+        moved::<Inline>();
+        #[cfg(feature = "alloc")]
+        moved::<Heap>();
     }
 
     /// A clone that unwinds part way through an append leaves each element

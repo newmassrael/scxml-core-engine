@@ -7471,6 +7471,15 @@ enum RustHeld {
 }
 
 impl RustHeld {
+    /// `read`, a JSON object of no schema read off the record, as the record
+    /// the crossing builds takes it.
+    fn carried(self, read: &str) -> String {
+        match self {
+            RustHeld::Lent => format!("{read}.clone()"),
+            RustHeld::Owned => read.to_string(),
+        }
+    }
+
     /// `read`, the field `field` read off the record, as the record the
     /// crossing builds takes it. Both sides hold the text of one field in one
     /// type, the field's `SceString<N>`, and a byte string in the field's
@@ -7578,11 +7587,8 @@ fn rust_record_from_unit(
         })
         .collect::<Option<Vec<String>>>()?;
     let carried = crossing.carried_of(alias).iter().map(|id| {
-        format!(
-            "{}: {from}.{}.clone()",
-            target.record_field(id),
-            event_schema_field_ident(id, Language::Rust)
-        )
+        let read = format!("{from}.{}", event_schema_field_ident(id, Language::Rust));
+        format!("{}: {}", target.record_field(id), held.carried(&read))
     });
     let fields: Vec<String> = fields.into_iter().chain(carried).collect();
     Some(format!(
@@ -8364,8 +8370,10 @@ impl StaticTarget for RustTarget<'_> {
         let to_algorithm = |alias: &str, from: &str, payload: bool| {
             rust_record_to_unit(self, &crossing, alias, from, payload, RustHeld::Lent)
         };
+        // What the algorithm answers is the adapter's own, so it is moved and
+        // not copied.
         let from_algorithm = |alias: &str, from: &str| {
-            rust_record_from_unit(self, &crossing, alias, from, RustHeld::Lent)
+            rust_record_from_unit(self, &crossing, alias, from, RustHeld::Owned)
         };
         // A record that holds a text or a byte string is generic over the
         // storage of what it holds, and the adapter names it in the machine's
@@ -8646,7 +8654,7 @@ impl StaticTarget for RustTarget<'_> {
                     RUST_CROSSED_RECORD,
                     &from_algorithm,
                 )?;
-                (machine, rust_union_crossing("&r", &cases))
+                (machine, rust_union_crossing("r", &cases))
             }
             StaticSlot::Scalar(SceType::Enum(reference)) => (
                 self.enum_type(spec.machine, &reference.alias)?,
@@ -8706,7 +8714,7 @@ impl StaticTarget for RustTarget<'_> {
             StaticSlot::RecordList(alias) => (
                 format!("Vec<{}>", machine_record(alias)),
                 format!(
-                    "r.iter().map(|r| {}).collect::<Vec<_>>()",
+                    "r.into_iter().map(|r| {}).collect::<Vec<_>>()",
                     from_algorithm(alias, "r")?
                 ),
             ),
@@ -9412,21 +9420,29 @@ impl StaticTarget for RustTarget<'_> {
     // call's block would be as a value (docs/adr/0175, D9). The destination is no
     // alias of the variable: the call may read the variable it is written to, and
     // a call that fails leaves the variable as it was. An adapter's list is the
-    // value it answers, built in the adapter's own frame, which the statement
-    // takes as it takes any value.
+    // value it answers, built in the adapter's own frame, whose elements the
+    // statement moves into the variable.
     fn receiving_held_list(
         &self,
         call: ListCall<'_>,
         value: &str,
-        _target: &str,
+        target: &str,
         write: &dyn Fn(&str) -> String,
         failed: &str,
     ) -> Option<String> {
-        let ListCall::Direct(_) = call else {
-            return None;
+        let statements = match call {
+            ListCall::Direct(_) => {
+                let (statements, destination) =
+                    crate::forge::expr::rust_destination_statements(value)?;
+                format!("{statements} {}", write(destination))
+            }
+            // The list is the adapter's answer and this statement's own, so its
+            // elements are moved into the variable and none is cloned again.
+            ListCall::Adapter(_) => {
+                format!("let sce_list = {value}; {target}.assign_moved(sce_list)?;")
+            }
         };
-        let (statements, destination) = crate::forge::expr::rust_destination_statements(value)?;
-        Some(self.receiving_statement(&format!("{statements} {}", write(destination)), failed))
+        Some(self.receiving_statement(&statements, failed))
     }
     fn assign_field(&self, target: &str, field: &str, value: &str) -> String {
         format!("{target}.{field} = {value};")
@@ -45027,8 +45043,8 @@ mod tests {
     /// A Rust list variable takes the list a call wrote into its destination
     /// from the destination itself, after the call, in the statement's closure:
     /// the list is held once, and the call's block is never a value of its own
-    /// (docs/adr/0175, D9). An adapter's list, and a value that is no call's
-    /// destination block, are taken as any value is.
+    /// (docs/adr/0175, D9). An adapter's list is moved into the variable, and a
+    /// value that is no call's destination block is taken as any value is.
     #[test]
     fn a_rust_list_call_is_held_once_in_its_destination() {
         let target = RUST_TARGET;
@@ -45056,15 +45072,26 @@ mod tests {
             !taken.contains("sce_out })"),
             "the call's block is no value the statement holds:\n{taken}"
         );
-        assert_eq!(
-            target.receiving_held_list(
+        let moved = target
+            .receiving_held_list(
                 ListCall::Adapter("call_A__v"),
                 "call_A__v(&self.picked)?",
                 "self.picked",
                 &write,
                 "FAILED;",
-            ),
-            None
+            )
+            .expect("an adapter's list is moved into its variable");
+        assert_eq!(
+            moved,
+            target.receiving_statement(
+                "let sce_list = call_A__v(&self.picked)?; \
+                 self.picked.assign_moved(sce_list)?;",
+                "FAILED;"
+            )
+        );
+        assert!(
+            !moved.contains("assign_from_slice"),
+            "an adapter's list is cloned into its variable:\n{moved}"
         );
         assert_eq!(
             target.receiving_held_list(
