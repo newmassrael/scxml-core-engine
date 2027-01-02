@@ -3123,6 +3123,36 @@
       ]
     },
     {
+      "module": "ViewDecimalLaws",
+      "decision": "docs/adr/0162",
+      "no_progress": "it states the laws of a decimal in a view's plan, which take no step: every state is one choice of two decimals and a rounding's mode",
+      "runs": [
+        {
+          "config": "ViewDecimalLaws.cfg",
+          "expect": "holds",
+          "states": 7605
+        },
+        {
+          "config": "ViewDecimalLaws_coefficients_compared.cfg",
+          "expect": "violates",
+          "invariant": "OrderContract",
+          "against": "the scales of two decimals, which a comparison reads at one"
+        },
+        {
+          "config": "ViewDecimalLaws_coefficient_kept.cfg",
+          "expect": "violates",
+          "invariant": "ExactContract",
+          "against": "the number a conversion keeps, whose coefficient it keeps at another scale"
+        },
+        {
+          "config": "ViewDecimalLaws_mode_not_read.cfg",
+          "expect": "violates",
+          "invariant": "RoundingContract",
+          "against": "the mode a rounding names, which is read as a tie to the even digit"
+        }
+      ]
+    },
+    {
       "module": "MapLaws",
       "decision": "docs/adr/0156",
       "parts": {

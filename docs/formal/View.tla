@@ -7,13 +7,20 @@
 (* as operators of its own over these, one viewer's rows at a time.        *)
 (*                                                                         *)
 (* A value is <<kind, payload>>, the kinds numbered as value.rs numbers    *)
-(* them: absent 0 (payload 0), a truth 1, an integer 2, a text 5 (its code *)
-(* points), bytes 6, a list 7 (its values), a record 8 (its fields, each   *)
+(* them: absent 0 (payload 0), a truth 1, an integer 2, a decimal 5        *)
+(* (<<its scale, its coefficient>>, docs/adr/0162), a text 6 (its code     *)
+(* points), bytes 7, a list 8 (its values), a record 9 (its fields, each   *)
 (* <<name, value>>, in the order its schema declares them), and a JSON     *)
-(* object 9, which the evaluator holds as its text. A floating             *)
+(* object 10, which the evaluator holds as its text. A floating            *)
 (* value has no kind here: a model refuses one where it is declared. Two   *)
-(* values are one value when TLA+ says they are equal, which is D2's       *)
-(* equality over these kinds, and VwCmp is D2's comparison.                *)
+(* values of one type are one value when TLA+ says they are equal, which   *)
+(* is D2's equality over these kinds, and VwCmp is D2's comparison, which  *)
+(* tells two decimals of two scales apart by their numbers.                *)
+(*                                                                         *)
+(* The arithmetic of decimals is Decimal.tla's. The build proves that each *)
+(* operation of a plan has a result of its type, so one that answers Fail  *)
+(* or Beyond here has no value: TLC ends with an error there, as it does   *)
+(* where an integer of a plan leaves its range, and never with a verdict.  *)
 (*                                                                         *)
 (* A row is a function from the names in scope (the aliases of a scan and  *)
 (* a join, the columns of a select or a group, and "_viewer") to values.   *)
@@ -31,7 +38,7 @@
 (* View_<id>_Who a model writes beside a view's plan gives the principal   *)
 (* of (docs/adr/0194, the amendment of 2026-12-27, A2).                    *)
 (***************************************************************************)
-EXTENDS Integers, Sequences, FiniteSets, Values
+EXTENDS Integers, Sequences, FiniteSets, Decimal
 
 CONSTANTS
     FilterFirst,
@@ -41,15 +48,16 @@ CONSTANTS
 VwAbsent == <<0, 0>>
 VwBool(b) == <<1, b>>
 VwInt(n) == <<2, n>>
-VwText(points) == <<5, points>>
-VwBytes(bytes) == <<6, bytes>>
-VwList(values) == <<7, values>>
-VwRecord(fields) == <<8, fields>>
+VwDecimal(scale, coefficient) == <<5, <<scale, coefficient>> >>
+VwText(points) == <<6, points>>
+VwBytes(bytes) == <<7, bytes>>
+VwList(values) == <<8, values>>
+VwRecord(fields) == <<9, fields>>
 \* A JSON object of no schema (docs/adr/0163, "Amendment (2026-12-27)", V5),
 \* the function Values.tla holds one as. A view carries one whole and is told
 \* whether two are one, and a plan that would order rows by one is refused, so
 \* VwCmp has no case of it.
-VwObject(v) == <<9, v>>
+VwObject(v) == <<10, v>>
 
 \* Whether the value is there.
 VwPresent(x) == x[1] # 0
@@ -58,6 +66,13 @@ VwPresent(x) == x[1] # 0
 VwHolds(x) == x = VwBool(TRUE)
 
 VwSign(a, b) == IF a < b THEN -1 ELSE IF a > b THEN 1 ELSE 0
+
+\* How many digits more than from the scale to has, where it has more: the power
+\* of ten a coefficient at from is raised by to be at to.
+VwRaise(from, to) == IF to > from THEN to - from ELSE 0
+
+\* The order of two decimals, <<scale, coefficient>> each: that of their numbers.
+VwDecimalCmp(s, t) == DecimalOrder(VwRaise(s[1], t[1]), VwRaise(t[1], s[1]), s[2], t[2])
 
 RECURSIVE VwCmp(_, _), VwValuesCmp(_, _), VwFieldsCmp(_, _), VwNumbersCmp(_, _)
 
@@ -83,22 +98,23 @@ VwFieldsCmp(s, t) ==
          IN IF c # 0 THEN c ELSE VwFieldsCmp(Tail(s), Tail(t))
 
 \* D2's comparison, -1, 0 or 1: the kinds first (an absent value before every
-\* value there), then false before true, an integer by its number, a text by
-\* its code points and bytes as unsigned bytes, a list by its values and a
-\* record by its fields' values.
+\* value there), then false before true, an integer and a decimal by its number,
+\* a text by its code points and bytes as unsigned bytes, a list by its values
+\* and a record by its fields' values.
 VwCmp(a, b) ==
     IF a[1] # b[1] THEN VwSign(a[1], b[1])
     ELSE CASE a[1] = 0 -> 0
            [] a[1] = 1 -> (IF a[2] = b[2] THEN 0 ELSE IF a[2] THEN 1 ELSE -1)
            [] a[1] = 2 -> VwSign(a[2], b[2])
-           [] a[1] \in {5, 6} -> VwNumbersCmp(a[2], b[2])
-           [] a[1] = 7 -> VwValuesCmp(a[2], b[2])
-           [] a[1] = 8 -> VwFieldsCmp(a[2], b[2])
+           [] a[1] = 5 -> VwDecimalCmp(a[2], b[2])
+           [] a[1] \in {6, 7} -> VwNumbersCmp(a[2], b[2])
+           [] a[1] = 8 -> VwValuesCmp(a[2], b[2])
+           [] a[1] = 9 -> VwFieldsCmp(a[2], b[2])
 
 \* The field name of a record, absent where it holds none or the value is no
 \* record.
 VwField(x, name) ==
-    IF x[1] = 8 /\ \E i \in DOMAIN x[2] : x[2][i][1] = name
+    IF x[1] = 9 /\ \E i \in DOMAIN x[2] : x[2][i][1] = name
     THEN x[2][CHOOSE i \in DOMAIN x[2] : x[2][i][1] = name][2]
     ELSE VwAbsent
 
@@ -114,13 +130,65 @@ VwName(env, path) ==
 \* The column name of the row env, absent where it holds none.
 VwAt(env, name) == IF name \in DOMAIN env THEN env[name] ELSE VwAbsent
 
+\* The decimal of the scale scale an operation of Decimal.tla found.
+VwFound(scale, found) == CASE IsOk(found) -> VwDecimal(scale, ValueOf(found))
+
+\* The sum, the difference and the product of two decimals s and t, <<scale,
+\* coefficient>> each: exact, a sum at the greater scale of the two and a product
+\* at the two added, of at most the 38 digits a decimal has (docs/adr/0162, D3).
+VwDecimalAdd(s, t) ==
+    VwFound(s[1] + VwRaise(s[1], t[1]),
+            DecimalSum(38, VwRaise(s[1], t[1]), VwRaise(t[1], s[1]), s[2], t[2]))
+VwDecimalSub(s, t) ==
+    VwFound(s[1] + VwRaise(s[1], t[1]),
+            DecimalDifference(38, VwRaise(s[1], t[1]), VwRaise(t[1], s[1]), s[2], t[2]))
+VwDecimalMul(s, t) == VwFound(s[1] + t[1], DecimalProduct(38, s[2], t[2]))
+
+\* The number x, an integer or a decimal of no more fraction digits, as a decimal
+\* of p digits at the scale scale (docs/adr/0162, D5); an absent value stays so.
+VwToDecimal(p, scale, x) ==
+    CASE x[1] = 0 -> x
+      [] x[1] = 2 -> VwFound(scale, DecimalStore(p, scale, x[2]))
+      [] x[1] = 5 /\ x[2][1] <= scale ->
+           VwFound(scale, DecimalStore(p, scale - x[2][1], x[2][2]))
+
+\* The integer the decimal x, of no fraction digits, is; an absent value stays so.
+VwToInteger(x) ==
+    CASE x[1] = 0 -> x
+      [] x[1] = 5 /\ x[2][1] = 0 -> VwInt(x[2][2])
+
+\* The mode whose number in sce:std/decimal/rounding.scxml is the integer x.
+VwMode(x) ==
+    CASE x = VwInt(0) -> "ties_to_even"
+      [] x = VwInt(1) -> "ties_to_away"
+      [] x = VwInt(2) -> "toward_positive"
+      [] x = VwInt(3) -> "toward_negative"
+      [] x = VwInt(4) -> "toward_zero"
+
+\* A decimal, the product of two and the quotient of two, each rounded once by
+\* the mode to p digits at the scale scale (docs/adr/0162, D4).
+VwQuantize(p, scale, mode, x) ==
+    VwFound(scale, DecimalQuantize(p, VwRaise(x[2][1], scale), VwRaise(scale, x[2][1]),
+                                   x[2][2], VwMode(mode)))
+VwRoundingMul(p, scale, mode, a, b) ==
+    VwFound(scale, DecimalRoundingProduct(p, VwRaise(a[2][1] + b[2][1], scale),
+                                          VwRaise(scale, a[2][1] + b[2][1]),
+                                          a[2][2], b[2][2], VwMode(mode)))
+VwRoundingDiv(p, scale, mode, a, b) ==
+    VwFound(scale, DecimalRoundingQuotient(p, VwRaise(a[2][1], scale + b[2][1]),
+                                           VwRaise(scale + b[2][1], a[2][1]),
+                                           a[2][2], b[2][2], VwMode(mode)))
+
 \* The operations of an expression (sce-view-reference's expr.rs): a sum of
 \* two texts is the two joined, and a quotient is truncated toward zero.
-VwNeg(x) == VwInt(-x[2])
+VwNeg(x) == IF x[1] = 5 THEN VwFound(x[2][1], DecimalNegate(x[2][2])) ELSE VwInt(-x[2])
 VwNot(x) == VwBool(~VwHolds(x))
-VwAdd(a, b) == IF a[1] = 5 THEN VwText(a[2] \o b[2]) ELSE VwInt(a[2] + b[2])
-VwSub(a, b) == VwInt(a[2] - b[2])
-VwMul(a, b) == VwInt(a[2] * b[2])
+VwAdd(a, b) ==
+    IF a[1] = 5 THEN VwDecimalAdd(a[2], b[2])
+    ELSE IF a[1] = 6 THEN VwText(a[2] \o b[2])
+    ELSE VwInt(a[2] + b[2])
+VwSub(a, b) == IF a[1] = 5 THEN VwDecimalSub(a[2], b[2]) ELSE VwInt(a[2] - b[2])
+VwMul(a, b) == IF a[1] = 5 THEN VwDecimalMul(a[2], b[2]) ELSE VwInt(a[2] * b[2])
 VwMagnitude(n) == IF n >= 0 THEN n ELSE -n
 VwQuotient(n, m) ==
     LET q == VwMagnitude(n) \div VwMagnitude(m)
@@ -246,9 +314,16 @@ VwPresentOf(rows, Of(_)) ==
 RECURSIVE VwIntegerSum(_)
 VwIntegerSum(values) == IF values = <<>> THEN 0 ELSE Head(values)[2] + VwIntegerSum(Tail(values))
 
+RECURSIVE VwDecimalsSum(_, _)
+\* The sum of values, decimals of the scale scale each.
+VwDecimalsSum(scale, values) ==
+    IF values = <<>> THEN VwDecimal(scale, 0)
+    ELSE VwAdd(Head(values), VwDecimalsSum(scale, Tail(values)))
+
 \* The aggregates of a group's rows.
 VwCount(rows) == VwInt(Len(rows))
 VwSum(rows, Of(_)) == VwInt(VwIntegerSum(VwPresentOf(rows, Of)))
+VwDecimalSum(scale, rows, Of(_)) == VwDecimalsSum(scale, VwPresentOf(rows, Of))
 VwLeast(rows, Of(_)) ==
     LET values == VwRange(VwPresentOf(rows, Of))
     IN IF values = {} THEN VwAbsent ELSE CHOOSE x \in values : \A y \in values : VwCmp(x, y) # 1
@@ -265,17 +340,18 @@ VwNest(rows, Keys(_), flags, bound, Record(_)) == VwCut(VwOrdered(rows, Keys, fl
 (* a key read after stands between two rows, or at one.                    *)
 (***************************************************************************)
 
-\* A value after x of its kind, and one before it. An integer, a text and a
-\* byte string have no value between x and the one after it. A truth has the
-\* two values, and x stands for the value there is none of.
+\* A value after x of its kind, and one before it. An integer, a decimal of one
+\* scale, a text and a byte string have no value between x and the one after it.
+\* A truth has the two values, and x stands for the value there is none of.
 RECURSIVE VwPast(_)
 VwPast(x) ==
     CASE x[1] = 0 -> x
       [] x[1] = 1 -> VwBool(TRUE)
       [] x[1] = 2 -> (IF x[2] < 2147483647 THEN VwInt(x[2] + 1) ELSE x)
-      [] x[1] \in {5, 6} -> <<x[1], Append(x[2], 0)>>
-      [] x[1] = 7 -> VwList(Append(x[2], VwAbsent))
-      [] x[1] = 8 ->
+      [] x[1] = 5 -> (IF x[2][2] < 2147483647 THEN VwDecimal(x[2][1], x[2][2] + 1) ELSE x)
+      [] x[1] \in {6, 7} -> <<x[1], Append(x[2], 0)>>
+      [] x[1] = 8 -> VwList(Append(x[2], VwAbsent))
+      [] x[1] = 9 ->
            (IF x[2] = <<>> THEN x
             ELSE VwRecord([i \in DOMAIN x[2] |->
                      IF i = Len(x[2]) THEN <<x[2][i][1], VwPast(x[2][i][2])>> ELSE x[2][i]]))
@@ -283,7 +359,8 @@ VwPast(x) ==
 VwBefore(x) ==
     CASE x[1] = 1 -> VwBool(FALSE)
       [] x[1] = 2 -> (IF x[2] > -2147483647 THEN VwInt(x[2] - 1) ELSE x)
-      [] x[1] \in {5, 6} ->
+      [] x[1] = 5 -> (IF x[2][2] > -2147483647 THEN VwDecimal(x[2][1], x[2][2] - 1) ELSE x)
+      [] x[1] \in {6, 7} ->
            (IF x[2] # <<>> /\ x[2][Len(x[2])] = 0
             THEN <<x[1], SubSeq(x[2], 1, Len(x[2]) - 1)>> ELSE x)
       [] OTHER -> x
