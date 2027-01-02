@@ -26,6 +26,11 @@
   the parameters' columns and the seek key, read by a descent (D4, D8); T3 and T4 join T1 and T2 (D7); a page is read by
   `.page` or `view_<name>`, and a request is answered with it by the document or, under `readable:`, by the host (D9);
   the reference evaluator answers a page (D11); eight codes join D12's.
+- Amended by: ADR 0162 (step 8 of its order of work, 2027-01-02), D1 and D2: a decimal is compared by the number it
+  denotes, whatever its scale, so a join, a group and a key hold one number once; a `sum` of decimals is the sum of
+  their coefficients, exact, held in a decimal field the build proves wide enough from the column's type and the
+  group's largest count, and `view/aggregate-may-overflow` otherwise. The value form of a table writes a decimal as its
+  canonical text.
 - Landed: steps 1 and 2 of "Order of work". Step 3 (the reference evaluator, T1 in Verus, `view eval` and the
   generated cases) is built and judged where it lands; "Decided while building" records what it decided.
 - Amended 2026-11-29 (ADR 0156 D17, accepted with its review's amendments): D7's model per document, the

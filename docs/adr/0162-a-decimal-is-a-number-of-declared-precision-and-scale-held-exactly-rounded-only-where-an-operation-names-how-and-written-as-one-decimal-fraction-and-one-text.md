@@ -8,8 +8,8 @@
   hand them to each other), and of step 5 the payload schema and its GBNF form, the payload, `<param>` and
   `<donedata>`, the page surface, a host's completion record and a field's default and retained initial value, which
   are its text whole; what no lowering holds yet is item 6 of "Decided while building step 5"; step 6, the CBOR
-  form of a codec's entry; step 7, the record codec and the journal; and step 10, the message. Steps 8, 9 and 11 are
-  not. No model of it has been run.
+  form of a codec's entry; step 7, the record codec and the journal; step 8, the view; and step 10, the message.
+  Steps 9 and 11 are not. No model of it has been run.
 - Amended by: ADR 0156 D17 (2026-11-29): D13's model depends on ADR 0156 D17 (its order steps 2a to 2c), which
   translates the `sce-static` data model; `Construct::Decimal` is the arm D17's refusal table names, and step 9 lifts
   it after step 2c. A decimal's coefficient is an integer of D17, so one past TLC's integers is TLC's cut
@@ -244,8 +244,9 @@ S ::= an integer from 0 to P
   a map's keys are of one type and compare by coefficient, and a record whose fields are decimals is a key.
 - **A view compares it by its number** (ADR 0151 D2, amended): "a decimal by the number it denotes" joins the list of
   comparisons, and is consistent with that record's rule that values of equal deterministic forms compare equal.
-  Where a join, a group or a key relates two decimal columns of different types, the build widens both, exactly, to
-  the least type that holds both (D3's alignment), so the index an operator keeps holds one representation per number.
+  Where a join, a group or a key relates two decimal columns of different types, the value an operator keeps carries
+  its scale and is ordered by its number, so an index holds one number as one key whichever column wrote it, and
+  nothing is widened (amended by item 1 of "Decided while building step 8").
 
 ### D3. The exact operations, and the type of each result
 
@@ -566,7 +567,9 @@ where the build proves that nothing it computes or stores can fail.
 - A `min`, a `max`, an order and a key compare decimals by D2.
 - A `sum` of a `decimal(p, s)` column is the integer sum of its coefficients, of the type `decimal(p + d, s)`, `d` the
   digits of the group's largest count (D8 of ADR 0151), proven by the build as an integer sum is; past 38 digits it is
-  refused (`view/aggregate-may-overflow`). It is linear and exact, so a removed row is subtracted and the sum has the
+  refused (`view/aggregate-may-overflow`). It is held in the field of the result that names it, as every sum is, of a
+  decimal type the build proves wide enough from the largest coefficient times that count (item 2 of "Decided while
+  building step 8"). It is linear and exact, so a removed row is subtracted and the sum has the
   same bytes maintained and recomputed, with no accumulator beside it.
 - The reference evaluator (`sce-view-reference`, ADR 0151 D11) and its laws take decimals as they take integers.
 
@@ -1111,6 +1114,44 @@ Each a reading of the record where it left the form open; none changes what a de
 3. **The test of a fact stands in `backends/rust/tests/tests/`**, and not in the mesh crate as "Order of work" says: that
    crate holds no generated machine, and this one compiles the two of
    `sce-build/tests/fixtures/followed_decimals/` and runs a pool of each over one store.
+
+## Decided while building step 8
+
+1. **A value of a view carries its scale, and an index needs no common type.** D2 said the build widens two columns a
+   join, a group or a key relates to the least type that holds both. There is not always one: `decimal(38, 0)` and
+   `decimal(38, 38)` have none of 38 digits, and a join of them has a meaning, since D2's comparison is of the numbers.
+   So `Value::Decimal` of the evaluator and `Atom::Decimal` of the circuit hold a coefficient and a scale, and their
+   one order is `sce_decimal::exact::compare`, in 256 bits; of one scale, which is every value of one column, it is the
+   order of the coefficients. An index so holds 2.5 and 2.50 as one key, each column is read as it is written, and no
+   plan carries a conversion for an index's sake. A join that equates an integer with a decimal is decided by its
+   condition alone and not by an index, as one of an integer with a floating number is.
+2. **A sum is held to its field, whose scale it is added at.** The field is a decimal of no fewer fraction digits than
+   the column, or the sum would be rounded, and the document names no rounding there
+   (`validation/attribute-rule-violated`); each value is brought to its scale before it is added, so the running sum is
+   a coefficient of the field. The bound the build proves is the largest coefficient of the column's type times the
+   group's largest count, brought to that scale, which is the least the type `decimal(p + d, s)` of D11 is asked to
+   hold.
+3. **The circuit adds modulo 2^128.** The proof is of the rows a group holds between two changes. Within one, a row that
+   comes may be added before the one it replaces is taken out, and of a sum of 38 digits the two together pass 128 bits.
+   Addition modulo 2^128 is a group, so the sum at the end is the one of the rows that are held, whatever order they
+   changed in.
+4. **An expression is the steps the build settled it into** (D5), printed for the circuit as they are for an algorithm
+   and handed to the evaluator the same, so neither decides a type or a scale. A step that neither its types nor the
+   interval analysis prove (a quotient whose divisor may be 0, a product past its type) is `view/expression-may-fail`,
+   as an integer's is.
+5. **A least and a greatest value are typed by their field**, as every other column is, where they were typed alone and
+   only an integer, a text and an object were held to the field after. A decimal needs it to be brought to the field's
+   scale, and a value of another kind than its field was accepted before and failed in the unit a lane printed.
+6. **The table of values the evaluator reads writes a decimal as its canonical text** (D9), and a value's deterministic
+   bytes are its tag 4 (D8), so the value a circuit keeps is held to the evaluator's with its scale.
+7. **No model holds a view's decimal.** The translation of a view refuses a plan that computes with one by name, until
+   step 9 gives the model a decimal.
+
+The tests: the laws in `a_view_is_answered_by_its_plan.rs` (a sum the same in every order of its terms, where binary
+numbers give another; a join, a condition and a cut over two scales; a group known by a decimal), the widths and the
+refusals in `a_view_document_is_read_into_one_plan.rs`, the circuit in `a_view_is_printed_as_its_circuit_on_rust.rs`,
+and `backends/rust/generator-judged/tests/judged/forge_view_decimals.rs`: three views, after every one of 900 changes
+drawn from recorded seeds, have the bytes the evaluator computes from the whole tables.
 
 ## Decided while building step 10
 

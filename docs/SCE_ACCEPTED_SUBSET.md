@@ -904,16 +904,17 @@ relation; for a view with a viewer, lifted over every viewer, each join of two r
 that carry the viewer on equal viewers and each group, order, nest and the result keyed
 by the viewer first; the key of each operator's rows inferred by functional dependency;
 every order by the one total comparison each type has (a floating number by IEEE
-754-2019 totalOrder, a text by its code points, an absent value first under `asc`)
+754-2019 totalOrder, a decimal by the number it denotes, whatever its scale, a text by
+its code points, an absent value first under `asc`)
 and completed by the result's key; a floating sum kept in a long accumulator and rounded
-once; every count of rows a term of the named bounds. It
+once, a decimal one exact (docs/adr/0162, D11); every count of rows a term of the named bounds. It
 refuses a result whose key it does not infer (`view/result-key-not-unique`), a result or
 a nest whose bound may be reached and which states no order (`view/bound-without-order`),
 a view that reads itself (`view/cycle`), a relation that depends on its own exclusion
 (`view/relation-cycle-through-exclusion`), a table of a type that says nobody may read it
 (`view/table-without-visibility`), a view that reads what its viewer may not
 (`view/viewer-mismatch`), an expression it does not prove total, by the rule of
-docs/adr/0133 (`view/expression-may-fail`), and a count, an integer sum or a nest's
+docs/adr/0133 (`view/expression-may-fail`), and a count, an integer or a decimal sum or a nest's
 `total` its field's type may not hold (`view/aggregate-may-overflow`). Rust is the lane
 (D11): it prints a view as the circuit that maintains it, over the operators of
 `sce_forge_runtime::view_maintenance` (the runtime's `view-maintenance` feature, which
