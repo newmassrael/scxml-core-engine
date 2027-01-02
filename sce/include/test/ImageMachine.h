@@ -23,6 +23,7 @@
 #include "saved/SavedValues.h"
 #include "sce/engine/procedures.h"
 #include "test/ImageEval.h"
+#include "test/ImageHost.h"
 #include "test/TestCaseRun.h"
 
 namespace SCE::Test::Image {
@@ -99,11 +100,14 @@ inline Datum fromSaved(const std::vector<Type> &types, std::uint32_t type, const
  * @brief The machine of one component of a suite image
  *
  * One run's: made by the factory of machines() and destroyed with its component.
+ * A message of a record a host names (ImageHost.h) is sent as the host's value,
+ * and one a host hands in is read back as the image's.
  */
 class ImageMachine final : public ComponentMachine, private EvalHost {
 public:
-    ImageMachine(std::shared_ptr<const SuiteImage> image, std::size_t component)
-        : image_(std::move(image)), component_(image_->components.at(component)) {
+    ImageMachine(std::shared_ptr<const SuiteImage> image, std::size_t component,
+                 std::shared_ptr<const BoundRecords> bound = nullptr)
+        : image_(std::move(image)), component_(image_->components.at(component)), bound_(std::move(bound)) {
         build();
     }
 
@@ -387,8 +391,8 @@ private:
         if (head->event != branch.templateRef->event) {
             return false;
         }
-        const Carried *value = head->value.template as<Carried>();
-        if (value == nullptr) {
+        std::optional<Datum> value = valueOf(*head);
+        if (!value) {
             return false;
         }
         std::vector<Datum> arguments;
@@ -397,7 +401,46 @@ private:
                 arguments.push_back(evaluate(each));
             }
         }
-        return evaluator().matchesTemplate(branch.templateRef->unit, value->value, std::move(arguments));
+        return evaluator().matchesTemplate(branch.templateRef->unit, std::move(*value), std::move(arguments));
+    }
+
+    /// The value of `message` in the image's form; none where it is a value of
+    /// no record of this run, which no template matches. A host's value that
+    /// its record's type has no form of is a dynamic error.
+    std::optional<Datum> valueOf(const ::SCE::Test::Message &message) {
+        if (const Carried *carried = message.value.template as<Carried>()) {
+            return carried->value;
+        }
+        if (bound_ == nullptr) {
+            return std::nullopt;
+        }
+        const auto found = bound_->find(message.value.typeName());
+        if ((found == bound_->end()) || !found->second.host.holds(message.value)) {
+            return std::nullopt;
+        }
+        try {
+            return fromCanonical(image_->types, found->second.record, message.value.canonical(),
+                                 message.value.typeName());
+        } catch (const ::SCE::Test::TraceRefusal &refusal) {
+            context_->dynamicError(refusal.reason());
+            return std::nullopt;
+        }
+    }
+
+    /// `value` of the type `type` as the value of a message: the host's where it
+    /// names the record, and the image's otherwise.
+    ::SCE::Test::MessageValue sentValue(std::uint32_t type, Datum value) {
+        if (bound_ != nullptr) {
+            const auto found = bound_->find(image_->types.at(type).name);
+            if ((found != bound_->end()) && (found->second.record == type)) {
+                try {
+                    return found->second.host.make(canonical(image_->types, type, value));
+                } catch (const ::SCE::Test::TraceRefusal &refusal) {
+                    throw EvalFailure(refusal.reason());
+                }
+            }
+        }
+        return carried(image_, type, std::move(value));
     }
 
     /// The branch taken: what it matched is removed, and what the transition
@@ -409,8 +452,8 @@ private:
             switch (program.branch->kind) {
             case BranchKind::Receive: {
                 const ::SCE::Test::Message message = context_->receive(program.branch->name);
-                if (const Carried *value = message.value.template as<Carried>()) {
-                    scope_.payload = value->value;
+                if (std::optional<Datum> value = valueOf(message)) {
+                    scope_.payload = std::move(*value);
                 }
                 break;
             }
@@ -559,7 +602,7 @@ private:
         }
         Datum value = evaluator().templateValue(content.message.unit, std::move(arguments));
         context_->send(content.port,
-                       ::SCE::Test::Message{content.message.event, carried(image_, sent->type, std::move(value))});
+                       ::SCE::Test::Message{content.message.event, sentValue(sent->type, std::move(value))});
     }
 
     /// Where `place` names: a variable, or a part of one.
@@ -720,6 +763,7 @@ private:
 
     std::shared_ptr<const SuiteImage> image_;
     const Component &component_;
+    std::shared_ptr<const BoundRecords> bound_;
     ComponentContext *context_ = nullptr;
     Scope scope_;
 
@@ -746,12 +790,14 @@ private:
 };
 
 /// The factory of the machines of the components of `image`, each by its
-/// component type's name; none for a type the image holds no component of.
-inline MachineFactory machines(std::shared_ptr<const SuiteImage> image) {
-    return [image](const std::string &componentType) -> std::unique_ptr<ComponentMachine> {
+/// component type's name, with the records a host names (bindRecords()); none
+/// for a type the image holds no component of.
+inline MachineFactory machines(std::shared_ptr<const SuiteImage> image,
+                               std::shared_ptr<const BoundRecords> bound = nullptr) {
+    return [image, bound](const std::string &componentType) -> std::unique_ptr<ComponentMachine> {
         for (std::size_t i = 0; i < image->components.size(); ++i) {
             if (image->components[i].name == componentType) {
-                return std::make_unique<ImageMachine>(image, i);
+                return std::make_unique<ImageMachine>(image, i, bound);
             }
         }
         return nullptr;

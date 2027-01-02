@@ -307,6 +307,9 @@ add_executable(sce_scxml_tests
     test_runtime/ImageEvalTest.cpp
     # A component run from it, on the profile's run of a test case.
     test_runtime/ImageMachineTest.cpp
+    # The suite, test cases and configurations read from it, and the records a
+    # host names for its system ports.
+    test_runtime/ImageBindingTest.cpp
     # The codec walker over a CBOR codec's program.
     test_runtime/ImageCborTest.cpp
     # The JSON Canonicalization Scheme (RFC 8785) the test log is written in
