@@ -1,0 +1,13 @@
+value = "8826486360bf00c7b01768e264d5820e0b66f104"
+at = 1798854201
+
+[[prefixes]]
+items = [1107]
+verdict = "fail"
+said = "repository-checks: | assertion `left == right` failed: row `error-channel` reports 30; the variants of `ExprError` are given 29 distinct codes. The row's claim is that the code a C surface would carry already exists, one per variant, so the..."
+
+[[prefixes.units]]
+name = "repository-checks"
+state = "fail"
+exit = 1
+tail = ["==> reproduce gate[repository-checks]", "1 command(s), each the smallest that reproduces one failure, from the root of a clean checkout:", "# the_d1_ledger_is_classified_and_holds_to_the_tree (sce-repository-tests test target lowering_decision_ledger)", "# builds first: sce-repository-tests test target lowering_decision_ledger and what it depends on", "SCE_REQUIRE_TOOLS=1 cargo test --target-dir target/repository-checks -p sce-repository-tests --test lowering_decision_ledger -- the_d1_ledger_is_classified_and_holds_to_the_tree --exact", "the whole gate: scripts/gate repository-checks"]
