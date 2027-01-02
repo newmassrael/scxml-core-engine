@@ -115,6 +115,9 @@
   waiting for ever.
 - Amended by: ADR 0214 (its amendment of 2026-12-11, D21): D6 as built, item 2, a text a map gives by `value` is
   written as the model holds a text, its code points, and no longer as a TLA+ string.
+- Amended by: ADR 0162 (its step 9, 2027-01-02): D17's `Construct::Decimal` is lifted. A decimal is its coefficient, an
+  integer, its operations those of `docs/formal/Decimal.tla`, which stands between `Checked.tla` and `Map.tla`; an
+  exploration and a violation name one by its canonical text.
 - Amends, as each step lands (each amended document gains an "Amended by: ADR 0156" line in the landing that moves
   it):
   - ADR 0115: D3 (TLAPS approved, and candidates pruned to an inductive invariant, D9), D7 (the semantics a public
@@ -563,7 +566,7 @@ Added by the amendment of 2026-11-29, accepted the same day with the review's am
   `sce-static` fixtures by seven lanes are judged against their models, with an altered run of each kind of step
   refused (`docs/formal/traces.json`, `docs/formal/README.md` row 5). What is still not translated is refused by
   name, and the document then has no model, by the closed list `Construct`: among others a `float32` or `float64`
-  (`Real`), a decimal (`Decimal`), a `<sce:call>` statement, a value of an inductive document, a text codec, a
+  (`Real`), a `<sce:call>` statement, a value of an inductive document, a text codec, a
   `<donedata>`, an `<sce:on-sample>`, and an `<invoke>` the model neither composes as a child nor reads as the
   call of a seam.
 - **Decision.** The model of a `sce-static` document holds every value its `<data>`, its events' data and its
@@ -723,6 +726,7 @@ constant, variable and operator; no `RECURSIVE`, a recursion written as a fold o
 | `AppendixD.tla`, amended by a commit of its own (ADR 0115 D11) | its recursions as folds and its types annotated; `Guard` and `Execute` no longer constants, but parameters a document's module gives by `INSTANCE AppendixD WITH Guard <- DocGuard, Execute <- DocExecute, ...`; an event as the variant above; `Execute` handed the configuration at the moment the block runs, as `In()` reads it there; an `Effect` that carries the datamodel after it and its host calls; `CutToTLC` and `CutHere`; and `ExitStates` and the exit of the interpreter removing each state from the configuration right after its own `<onexit>`, as Appendix D does, where today every `<onexit>` runs with the whole exit set still active |
 | `docs/formal/Values.tla` | each kind's form, type and predicate: the widths' ranges, a text and its `Utf8Length`, a byte string, a bounded sequence, `Absent` and `Present` |
 | `docs/formal/Checked.tla` | every operation of SCE_FORGE.md sections 3.4.1 and 3.4.2, each answering `Ok`, `Fail` or `Beyond`, written as above |
+| `docs/formal/Decimal.tla`, by ADR 0162's step 9 | each operation of a decimal on its coefficient, answering as `Checked.tla`'s do, one rounding by five modes, the order of two numbers and the canonical text |
 | `docs/formal/Map.tla` | a map and a set in put order: `Has`, `Get`, `Put` and its outcome, `Remove` and its outcome, `Clear`, `Len`, `AsSet` and the walk; the module of a map ADR 0165 D9 waits for |
 | `docs/formal/Compare.tla` | ADR 0151 D2's one total comparison of every type D17 translates, read by ADR 0151 D7 and by every record that orders values; built by whichever of order step 2a here and ADR 0165's step 2 lands first, the other citing it |
 | `docs/formal/Effects.tla` | a block as the composition of its statements' effects, section 2.15's rule of a failure, the fold of a `<foreach>`, a write at a place, a call appended |
@@ -802,7 +806,7 @@ translation validation of each output, never a proof of the generator (D11).
 | Refusal | Of | Lifted by |
 |---|---|---|
 | `Construct::Real`, new | a `float32` or `float64` value or operation | no record: neither checker holds a binary floating number, ADR 0115 D15 refuses a real by name, and a model of IEEE 754 arithmetic would be a decision of its own; an exact number is the decimal of ADR 0162 |
-| `Construct::Decimal`, new | a decimal | ADR 0162, its step 9 |
+| `Construct::Decimal`, new | a decimal | ADR 0162, its step 9, which lifted it (2027-01-02) |
 | `Construct::Inductive`, new | a value of a recursive type | ADR 0164, its step 5b |
 | `Construct::View`, new | a variable that holds a view's value | ADR 0151, its step 4 |
 | `Construct::Action`, naming the statement | a graph statement | ADR 0165, its step 7 |

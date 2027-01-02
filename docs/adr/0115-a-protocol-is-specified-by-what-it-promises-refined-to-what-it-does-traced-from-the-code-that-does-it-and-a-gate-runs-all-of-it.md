@@ -91,8 +91,8 @@
   proof of its own; the generated model, a contract's proof (D10) and a proof obligation are of each instance, which
   is a written document to every level.
 - Amended by: ADR 0162 (2026-11-29): D15's "a real number" with no translation is a binary one; a decimal is
-  translated as its integer coefficient where its coefficients stay within TLC's integers, and refused by name
-  (`Construct::Decimal`) where they do not.
+  translated as its integer coefficient, and a step of TLC's search that forms one past TLC's integers is cut and
+  counted (`integer-range`), judged whole by Apalache (built 2027-01-02).
 - Amended by: ADR 0156 D16 (2026-12-02, the main session under the owner's standing rule): D8's converse gains the
   paths that take every row of a machine's transition table, chosen by trap properties under D15's assumptions and
   replayed by every lane as D15's scenarios are; a selection of none, or a lane that replayed none, is refused

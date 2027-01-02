@@ -8,8 +8,8 @@
   hand them to each other), and of step 5 the payload schema and its GBNF form, the payload, `<param>` and
   `<donedata>`, the page surface, a host's completion record and a field's default and retained initial value, which
   are its text whole; what no lowering holds yet is item 6 of "Decided while building step 5"; step 6, the CBOR
-  form of a codec's entry; step 7, the record codec and the journal; step 8, the view; and step 10, the message.
-  Steps 9 and 11 are not. No model of it has been run.
+  form of a codec's entry; step 7, the record codec and the journal; step 8, the view; step 9, the model, a view's
+  decimals among it; and step 10, the message. Step 11 is not.
 - Amended by: ADR 0156 D17 (2026-11-29): D13's model depends on ADR 0156 D17 (its order steps 2a to 2c), which
   translates the `sce-static` data model; `Construct::Decimal` is the arm D17's refusal table names, and step 9 lifts
   it after step 2c. A decimal's coefficient is an integer of D17, so one past TLC's integers is TLC's cut
@@ -1144,14 +1144,51 @@ Each a reading of the record where it left the form open; none changes what a de
    scale, and a value of another kind than its field was accepted before and failed in the unit a lane printed.
 6. **The table of values the evaluator reads writes a decimal as its canonical text** (D9), and a value's deterministic
    bytes are its tag 4 (D8), so the value a circuit keeps is held to the evaluator's with its scale.
-7. **No model holds a view's decimal.** The translation of a view refuses a plan that computes with one by name, until
-   step 9 gives the model a decimal.
+7. **No model holds a view's decimal at this step.** The translation of a view refuses a plan that computes with one by
+   name; step 9 lifts it (its item 7).
 
 The tests: the laws in `a_view_is_answered_by_its_plan.rs` (a sum the same in every order of its terms, where binary
 numbers give another; a join, a condition and a cut over two scales; a group known by a decimal), the widths and the
 refusals in `a_view_document_is_read_into_one_plan.rs`, the circuit in `a_view_is_printed_as_its_circuit_on_rust.rs`,
 and `backends/rust/generator-judged/tests/judged/forge_view_decimals.rs`: three views, after every one of 900 changes
 drawn from recorded seeds, have the bytes the evaluator computes from the whole tables.
+
+## Decided while building step 9
+
+ADR 0156 D17, which this step waited for, holds a value past TLC's integers by a cut and not by a refusal, and amended
+D13 so. What the step decided beyond that:
+
+1. **A `decimal(10, 2)` document is translated, and `Construct::Decimal` is gone.** An operation of `Decimal.tla` whose
+   result, or whose alignment, TLC does not hold answers `Beyond`, which the model counts as the cut `integer-range`;
+   Apalache reads the same text whole. So the test "Order of work" names
+   `a_decimal_past_tlcs_integers_is_refused_by_name` is not written, and a literal past TLC's integers is named in the
+   model's `past_tlc` as an integer's is.
+2. **An order forms no number.** The coefficient of the coarser scale is compared with the floor of the other over the
+   power of ten between them, so two decimals are ordered under TLC however far apart their scales are, and no
+   comparison is ever cut.
+3. **Text is read of a rest that is never positive**, so the canonical text of TLC's least integer is formed without
+   its negation, which TLC does not hold.
+4. **What makes or reads a binary real has no translation**: `toDecimal`, `toFloat64` and `toFloat32` are refused as a
+   real is (`Untranslated::Real`), and a decimal beside them is not.
+5. **The example of "Order of work" is a pair of fixtures and not a model of the manifest.** `decimal_target` rounds a
+   share to an even last digit and states that the tie on its target is judged as its policy says, and
+   `decimal_target_truncated` names `toward_zero` in its place, which the gate expects to be violated. An operator
+   replaced by a configuration is `DecimalLaws_ties_toward_zero.cfg`, where the rounding itself is judged, and each
+   law of `DecimalLaws` has such a run.
+6. **An algorithm that holds a decimal is refused to the Interpreter where its statements are lowered to ECMAScript**,
+   and no longer where its body is judged, which the model reads too. The refusal stands in the file of the document
+   that calls it.
+7. **A view computes with a decimal as its circuit does.** `View.tla` numbers the kinds of a value as the evaluator
+   does, a decimal the fifth, its scale beside its coefficient, and takes its arithmetic from `Decimal.tla`. The build
+   proved every operation of a plan total (item 4 of step 8), so one that answers `Fail` or `Beyond` there has no value
+   in the module and ends TLC with an error, as an integer of a plan past TLC's range does; it is never read as a
+   verdict. `ViewDecimalLaws` holds each operation to the number, and the fixtures of `price_desk` hold a page that
+   compares, orders and rounds decimals to the noninterference of docs/adr/0151, D7.
+
+The tests: `a_decimal_is_modelled_as_its_coefficient`, `a_decimal_machine_and_the_algorithms_it_calls_have_their_model`,
+`an_exploration_names_a_decimal_by_its_canonical_text`, `a_property_reads_a_decimal_as_the_number_it_is`,
+`a_plan_computes_with_a_decimal_at_the_scale_it_names` and
+`a_view_of_decimals_is_compared_by_every_price_the_rows_make`.
 
 ## Decided while building step 10
 
