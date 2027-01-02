@@ -783,7 +783,7 @@ public:
             }
             // A queue handed out as `bounded` is never closed, so the put cannot
             // be refused.
-            const bool taken = queue.put(*index, value);
+            [[maybe_unused]] const bool taken = queue.put(*index, value);
             assert(taken && "a bounded queue's allocated ring is never closed");
             return PushStatus::Ok;
         }
