@@ -87,9 +87,10 @@ struct Handed {
 /// counts how often it was read.
 struct CountingNow {
     uint64_t atUs = 0;
-    int reads = 0;
+    // Counting a read is no change of what the clock says, and the ledger reads through a const clock.
+    mutable int reads = 0;
 
-    uint64_t operator()() {
+    uint64_t operator()() const {
         ++reads;
         return atUs;
     }
