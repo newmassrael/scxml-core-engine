@@ -6,3 +6,15 @@ commit = "a51f7aad288f5ce42d4116293242f0387c3aa61d"
 base = "8826486360bf00c7b01768e264d5820e0b66f104"
 machine = "mf977c53d872e"
 at = 1798853384
+
+[return]
+reason = "violated"
+detail = "item 1107 breaks the checks on top of 8826486360bf: repository-checks: | assertion `left == right` failed: row `error-channel` reports 30; the variants of `ExprError` are given 29 distinct codes. The row's claim is that the code a C surface..."
+report = "mb2af4e1c456c:0000001107-abb4cfe165d3/attempt-1.log"
+at = 1798854376
+
+[[return.actions]]
+name = "repository-checks"
+state = "fail"
+exit = 1
+tail = ["==> reproduce gate[repository-checks]", "1 command(s), each the smallest that reproduces one failure, from the root of a clean checkout:", "# the_d1_ledger_is_classified_and_holds_to_the_tree (sce-repository-tests test target lowering_decision_ledger)", "# builds first: sce-repository-tests test target lowering_decision_ledger and what it depends on", "SCE_REQUIRE_TOOLS=1 cargo test --target-dir target/repository-checks -p sce-repository-tests --test lowering_decision_ledger -- the_d1_ledger_is_classified_and_holds_to_the_tree --exact", "the whole gate: scripts/gate repository-checks"]
