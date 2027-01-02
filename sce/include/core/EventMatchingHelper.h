@@ -115,9 +115,9 @@ inline bool matchesEventDescriptor(const std::string &eventName, const std::stri
         // §scxml-3.12.1: the descriptor's tokens must be "an exact match or a
         // prefix of the set of tokens in the event's name". The boundary is a
         // whole token, so "foo" matches "foo.bar" and never "foobar".
-        if (eventName == prefix ||
-            (eventName.length() > prefix.length() && eventName.compare(0, prefix.length(), prefix) == 0 &&
-             eventName[prefix.length()] == '.')) {
+        if ((eventName == prefix) ||
+            ((eventName.length() > prefix.length()) && (eventName.compare(0U, prefix.length(), prefix) == 0) &&
+             (eventName[prefix.length()] == '.'))) {
             return true;
         }
     }
