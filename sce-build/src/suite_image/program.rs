@@ -92,19 +92,14 @@ fn block(actions: &[Action]) -> Result<Block, String> {
     for action in actions {
         match action.action_type.as_str() {
             "if" => {
-                let mut arms = vec![(
-                    instr("the condition", &action.native_cond)?,
-                    block(&action.then_actions)?,
-                )];
-                for branch in &action.elseif_branches {
-                    arms.push((
-                        instr("the condition", &branch.native_cond)?,
-                        block(&branch.actions)?,
-                    ));
-                }
+                let (written, otherwise) = action.lowered_if_arms();
+                let arms = written
+                    .into_iter()
+                    .map(|(cond, actions)| Ok((instr("the condition", cond)?, block(actions)?)))
+                    .collect::<Result<Vec<_>, String>>()?;
                 out.push(Content::If {
                     arms,
-                    otherwise: block(&action.else_actions)?,
+                    otherwise: block(otherwise)?,
                 });
             }
             "send" if !action.native_message.is_empty() => {

@@ -1770,6 +1770,22 @@ impl Action {
         blocks
     }
 
+    /// The arms of an `<if>` as they are lowered: each condition's lowered
+    /// text with its block, the `<if>` first and each `<elseif>` after it in
+    /// document order, and the block of the `<else>`, empty where none is
+    /// written.
+    pub fn lowered_if_arms(&self) -> (Vec<(&str, &[Action])>, &[Action]) {
+        let first = (self.native_cond.as_str(), self.then_actions.as_slice());
+        let arms = std::iter::once(first)
+            .chain(
+                self.elseif_branches
+                    .iter()
+                    .map(|branch| (branch.native_cond.as_str(), branch.actions.as_slice())),
+            )
+            .collect();
+        (arms, self.else_actions.as_slice())
+    }
+
     /// Where the `<elseif>` stands that is the `nth` of this action, from one.
     fn elseif_location(&self, nth: usize) -> Option<&SourceLocation> {
         let branch = self.elseif_branches.get(nth.checked_sub(1)?)?;
