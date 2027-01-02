@@ -69,7 +69,8 @@ struct DeployedHost {
     using Deployment = ::SCE::Generated::static_deployment::static_deploymentDeployment;
 
     std::string deploy(const json &deployment) {
-        return Deployment::read(deployment.dump(), values).reason();
+        const auto refusal = Deployment::read(deployment.dump(), values);
+        return refusal.reason();
     }
 
     std::unique_ptr<Deployed> make() {

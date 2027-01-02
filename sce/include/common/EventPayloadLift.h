@@ -99,6 +99,8 @@ public:
         return reason_;
     }
 
+    const std::string &reason() const && = delete;
+
     /** @brief The class of the refusal */
     RefusalCode code() const {
         return code_;
@@ -108,6 +110,8 @@ public:
     const std::string &pointer() const & {
         return pointer_;
     }
+
+    const std::string &pointer() const && = delete;
 
     /** @brief The bound the value broke; empty for a refusal that names none */
     std::optional<uint32_t> bound() const {
@@ -223,8 +227,10 @@ public:
      * so no character is read as a number where it stands.
      */
     static constexpr uint32_t byteValue(char c) {
-        return static_cast<uint32_t>(static_cast<uint8_t>(c));
+        return static_cast<uint32_t>(std::char_traits<char>::to_int_type(c));
     }
+
+    static_assert(std::char_traits<char>::to_int_type('\xff') == 0xFF, "a byte past ASCII is its own number");
 
     /** The character whose byte is `byte`, which is below 256. */
     static char charOf(uint32_t byte) {
@@ -840,10 +846,14 @@ public:
         return path_;
     }
 
+    const std::string &path() const && = delete;
+
     /** @brief The strict RFC 6901 pointer to this value (`/items/2`) */
     const std::string &pointer() const & {
         return pointer_;
     }
+
+    const std::string &pointer() const && = delete;
 
     /** @brief Whether the value is `null`, the one spelling of an absent value */
     bool isNull() const {
@@ -1158,8 +1168,9 @@ public:
             return refusal;
         }
         std::vector<T> items;
-        items.reserve(elements.size());
-        for (size_t index = 0; index < elements.size(); ++index) {
+        const size_t count = elements.size();
+        items.reserve(count);
+        for (size_t index = 0; index < count; ++index) {
             T item{};
             refusal = read(elementAt(elements[index], index), item);
             if (!refusal.empty()) {
@@ -1197,10 +1208,11 @@ public:
             return refusal;
         }
         out.clear();
-        for (size_t index = 0U; index < elements.size(); ++index) {
+        const size_t count = elements.size();
+        for (size_t index = 0U; index < count; ++index) {
             const EventPayloadValue element = elementAt(elements[index], index);
             if (!out.pushWritten([&refusal, &read, &element](auto &into) { refusal = read(element, into); })) {
-                refusal = pastCount(elements.size(), Max);
+                refusal = pastCount(count, Max);
             }
             if (!refusal.empty()) {
                 break;
@@ -1559,7 +1571,7 @@ private:
             LiftScanLevel *top = open.empty() ? nullptr : &open.back();
             if (c == '"') {
                 while ((at < text.size()) && (text[at] != '"')) {
-                    at += (text[at] == '\\') ? 2U : 1U;
+                    at += (text[at] == '\\') ? size_t{2U} : size_t{1U};
                 }
                 if (at >= text.size()) {
                     return std::nullopt;
@@ -1849,7 +1861,8 @@ public:
      */
     template <typename List, typename Write> static std::string list(const List &items, Write write) {
         std::string out = "[";
-        for (size_t i = 0; i < items.size(); ++i) {
+        const size_t count = items.size();
+        for (size_t i = 0; i < count; ++i) {
             if (i > 0) {
                 out += ',';
             }
@@ -2259,14 +2272,15 @@ public:
      */
     template <typename List, typename Each>
     static std::string listWithin(const std::string &path, const List &items, size_t least, size_t bound, Each each) {
-        if (items.size() > bound) {
-            return "'" + path + "' holds " + std::to_string(items.size()) + " elements, past the " +
-                   std::to_string(bound) + " its type declares";
+        const size_t count = items.size();
+        if (count > bound) {
+            return "'" + path + "' holds " + std::to_string(count) + " elements, past the " + std::to_string(bound) +
+                   " its type declares";
         }
-        if (items.size() < least) {
-            return "'" + path + "' " + detail::EventPayloadScan::countShort(items.size(), least);
+        if (count < least) {
+            return "'" + path + "' " + detail::EventPayloadScan::countShort(count, least);
         }
-        for (size_t index = 0; index < items.size(); ++index) {
+        for (size_t index = 0; index < count; ++index) {
             std::string refusal = each(detail::EventPayloadScan::join(path, std::to_string(index)), items[index]);
             if (!refusal.empty()) {
                 return refusal;

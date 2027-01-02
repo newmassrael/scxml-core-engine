@@ -21,7 +21,8 @@ template <> struct ScenarioHosts<::SCE::Generated::static_deployed_table::static
     using Deployment = ::SCE::Generated::static_deployed_table::static_deployed_tableDeployment;
 
     std::string deploy(const json &deployment) {
-        return Deployment::read(deployment.dump(), values).reason();
+        const auto refusal = Deployment::read(deployment.dump(), values);
+        return refusal.reason();
     }
 
     std::unique_ptr<Machine> make() {

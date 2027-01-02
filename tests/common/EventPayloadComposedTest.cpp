@@ -509,7 +509,8 @@ TEST(EventPayloadComposed, EveryElementKindAtEveryDepthIsReadOrRefusedAtItsPath)
                             const std::string &path, const std::string &sentence, const char *defaults) {
         ++cases;
         Held got;
-        const std::string refusal = lift(ty, text, got, defaults).reason();
+        const auto lifted = lift(ty, text, got, defaults);
+        const std::string &refusal = lifted.reason();
         if (want != nullptr) {
             if (!refusal.empty() || !(got == *want)) {
                 failures.push_back(label + ": " + (refusal.empty() ? "read another value" : refusal));
