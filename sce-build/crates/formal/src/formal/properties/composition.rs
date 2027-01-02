@@ -3410,6 +3410,8 @@ mod tests {
         bell.documents.machine = placard.machine;
         bell.documents.exploration = placard.exploration;
         bell.documents.children = placard.children;
+        // The yard's properties count the events that come.
+        bell.documents.exploration.model.most = Some(3);
         let refused = untranslated(&yard);
         assert_eq!(refused.len(), 2, "{refused:#?}");
         for peer in ["#journal", "#people"] {
