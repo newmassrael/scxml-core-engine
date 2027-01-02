@@ -38,20 +38,20 @@ mutation_oracles tests/common/EventPayloadBytesTest.cpp
 
 mutation_case "a character past U+00FF is not told from a text that is not UTF-8" <<'PY'
 edit("sce/include/common/Latin1Bytes.h",
-     "        } else if (lead >= 0xC4u && lead <= 0xF4u) {",
-     "        } else if (false && lead >= 0xC4u && lead <= 0xF4u) {")
+     "        } else if ((lead >= 0xC4U) && (lead <= 0xF4U)) {",
+     "        } else if (false && (lead >= 0xC4U) && (lead <= 0xF4U)) {")
 PY
 
 mutation_case "a byte above 0x7F is written as itself and not as its character" <<'PY'
 edit("sce/include/common/Latin1Bytes.h",
-     "        if (byte < 0x80u) {\n            text += static_cast<char>(byte);",
-     "        if (true) {\n            text += static_cast<char>(byte);")
+     "        if (code < 0x80U) {\n            append(code);",
+     "        if (true) {\n            append(code);")
 PY
 
 mutation_case "a two-byte character is read without the bits of its lead" <<'PY'
 edit("sce/include/common/Latin1Bytes.h",
-     "((lead & 0x03u) << 6)",
-     "(lead & 0x03u)")
+     "((lead & 0x03U) << 6U)",
+     "(lead & 0x03U)")
 PY
 
 mutation_case "a unicode escape is one raw byte and not the UTF-8 of its character" <<'PY'

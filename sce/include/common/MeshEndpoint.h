@@ -53,12 +53,13 @@ inline std::string meshSessionEndpoint(const std::string &device, const std::str
  */
 inline bool isMeshSessionEndpoint(const std::string &uri) {
     const std::string scheme(MESH_ENDPOINT_SCHEME);
-    if (uri.size() <= scheme.size() || uri.compare(0, scheme.size(), scheme) != 0) {
+    if ((uri.size() <= scheme.size()) || (uri.compare(0U, scheme.size(), scheme) != 0)) {
         return false;
     }
     std::size_t segments = 1;
     std::size_t length = 0;
-    for (std::size_t at = scheme.size(); at < uri.size(); ++at) {
+    const std::size_t size = uri.size();
+    for (std::size_t at = scheme.size(); at < size; ++at) {
         if (uri[at] == '/') {
             if (length == 0) {
                 return false;
@@ -69,7 +70,7 @@ inline bool isMeshSessionEndpoint(const std::string &uri) {
             ++length;
         }
     }
-    return segments == 3 && length > 0;
+    return (segments == 3U) && (length > 0U);
 }
 
 }  // namespace SCE::Common

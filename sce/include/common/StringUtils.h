@@ -4,16 +4,42 @@
 #ifndef SCE_CPP_COMMON_STRING_UTILS_H
 #define SCE_CPP_COMMON_STRING_UTILS_H
 
-#include <cstring>
+#include <cstdint>
 #include <string>
 
 namespace SCE {
 
+/// The number a character of a text is, from 0 to 255 whether or not `char` is signed.
+[[nodiscard]] constexpr std::uint32_t codeUnitOf(char c) noexcept {
+    return static_cast<std::uint32_t>(std::char_traits<char>::to_int_type(c));
+}
+
+/// Whether `c` is one of the ten ASCII digits.
+[[nodiscard]] constexpr bool isAsciiDigit(char c) noexcept {
+    return (codeUnitOf(c) >= codeUnitOf('0')) && (codeUnitOf(c) <= codeUnitOf('9'));
+}
+
+/// Whether `c` is an ASCII capital letter.
+[[nodiscard]] constexpr bool isAsciiUpper(char c) noexcept {
+    return (codeUnitOf(c) >= codeUnitOf('A')) && (codeUnitOf(c) <= codeUnitOf('Z'));
+}
+
+/// Whether `c` is an ASCII letter, RFC 5234's ALPHA; the C locale has no say.
+[[nodiscard]] constexpr bool isAsciiLetter(char c) noexcept {
+    return isAsciiUpper(c) || ((codeUnitOf(c) >= codeUnitOf('a')) && (codeUnitOf(c) <= codeUnitOf('z')));
+}
+
+/// `c`, made small when it is an ASCII capital letter.
+[[nodiscard]] constexpr char lowerAscii(char c) noexcept {
+    if (!isAsciiUpper(c)) {
+        return c;
+    }
+    const std::uint32_t small = (codeUnitOf(c) - codeUnitOf('A')) + codeUnitOf('a');
+    return std::char_traits<char>::to_char_type(static_cast<std::char_traits<char>::int_type>(small));
+}
+
 /**
- * @brief Fast platform event prefix detection using memcmp
- *
- * Optimized alternative to std::string::find() for checking fixed-length prefixes.
- * Uses memcmp for 75-80% performance improvement over string::find().
+ * @brief Whether an event name is one the platform generates
  *
  * @param eventName Event name to check
  * @return true if event name starts with "done." or "error."
@@ -22,19 +48,8 @@ inline bool isPlatformEvent(const std::string &eventName) {
     // §scxml-3.12.3: the events the implementation generates on its own all live under
     // these two prefixes — done.state.id / done.invoke.id, and the error.* family
     // (error.execution, error.communication, error.platform).
-    const size_t len = eventName.length();
-
-    // Check "done." prefix (5 chars)
-    if (len >= 5 && memcmp(eventName.data(), "done.", 5) == 0) {
-        return true;
-    }
-
-    // Check "error." prefix (6 chars)
-    if (len >= 6 && memcmp(eventName.data(), "error.", 6) == 0) {
-        return true;
-    }
-
-    return false;
+    // `compare` from position 0 answers a name shorter than the prefix as unequal.
+    return (eventName.compare(0U, 5U, "done.") == 0) || (eventName.compare(0U, 6U, "error.") == 0);
 }
 
 /**
@@ -48,9 +63,7 @@ inline bool isPlatformEvent(const std::string &eventName) {
  */
 inline void lowerAsciiInPlace(std::string &text) {
     for (char &c : text) {
-        if (c >= 'A' && c <= 'Z') {
-            c = static_cast<char>(c - 'A' + 'a');
-        }
+        c = lowerAscii(c);
     }
 }
 

@@ -18,9 +18,9 @@
 
 #include "common/IOProcessorHelper.h"
 #include "common/SCXMLConstants.h"
+#include "common/StringUtils.h"
 #include "common/UniqueIdGenerator.h"
 #include "core/LogMacros.h"
-#include <cctype>
 #ifdef SCE_ENABLE_HTTP
 #include "common/UrlEncodingHelper.h"
 #endif
@@ -81,7 +81,7 @@ public:
      */
     static bool isInvalidTarget(const std::string &target) {
         // §scxml-6.2: Target values starting with "!" are invalid
-        return !target.empty() && target[0] == '!';
+        return !target.empty() && (target[0] == '!');
     }
 
     /**
@@ -284,7 +284,7 @@ public:
      */
     static bool isMeshTarget(const std::string &target) {
         // Must start with '#' and have at least one character after it
-        if (target.size() < 2 || target[0] != '#') {
+        if ((target.size() < 2U) || (target[0] != '#')) {
             return false;
         }
         // '#_' prefix is reserved for W3C SCXML built-in routing
@@ -354,7 +354,7 @@ public:
         const bool scxmlProcessor = sendType.empty() || sendType == Constants::SCXML_EVENT_PROCESSOR_TYPE;
         const bool unsupported =
             isInvalidTarget(target) ||
-            (scxmlProcessor && !target.empty() && classifyTarget(target, "").kind == SendTarget::Kind::Unsupported);
+            (scxmlProcessor && !target.empty() && (classifyTarget(target, "").kind == SendTarget::Kind::Unsupported));
         if (unsupported) {
             errorMsg = "Invalid target value: " + target;
             return false;
@@ -431,11 +431,11 @@ public:
     static std::optional<SendTarget> classifySessionTarget(const std::string &target, const std::string &ownSessionId) {
         using Kind = SendTarget::Kind;
         if (isSessionTarget(target)) {
-            std::string sessionId = extractSessionId(target);
-            if (sessionId.empty() || sessionId == ownSessionId) {
+            SendTarget session{Kind::Session, extractSessionId(target)};
+            if (session.id.empty() || (session.id == ownSessionId)) {
                 return SendTarget{Kind::SelfExternal, ""};
             }
-            return SendTarget{Kind::Session, std::move(sessionId)};
+            return session;
         }
         if (!IOProcessorHelper::isScxmlLocation(target)) {
             return std::nullopt;
@@ -479,8 +479,9 @@ public:
         if (target == "#_parent") {
             return {Kind::Parent, ""};
         }
-        if (std::optional<SendTarget> session = classifySessionTarget(target, ownSessionId)) {
-            return *std::move(session);
+        // classifySessionTarget answers nothing exactly for a value of neither spelling.
+        if (isSessionTarget(target) || IOProcessorHelper::isScxmlLocation(target)) {
+            return *classifySessionTarget(target, ownSessionId);
         }
         if (isChildInvokeTarget(target)) {
             return {Kind::Invocation, extractInvokeId(target)};
@@ -507,12 +508,12 @@ public:
      */
     static bool hasUriScheme(const std::string &target) {
         const auto colon = target.find(':');
-        if (colon == std::string::npos || colon == 0 || !std::isalpha(static_cast<unsigned char>(target[0]))) {
+        if ((colon == std::string::npos) || (colon == 0U) || !isAsciiLetter(target[0])) {
             return false;
         }
-        for (size_t i = 1; i < colon; ++i) {
-            const auto c = static_cast<unsigned char>(target[i]);
-            if (!std::isalnum(c) && c != '+' && c != '-' && c != '.') {
+        for (size_t i = 1U; i < colon; ++i) {
+            const char c = target[i];
+            if (!isAsciiLetter(c) && !isAsciiDigit(c) && (c != '+') && (c != '-') && (c != '.')) {
                 return false;
             }
         }

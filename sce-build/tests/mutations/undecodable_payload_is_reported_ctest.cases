@@ -118,7 +118,7 @@ PY
 mutation_case "cpp content that announces an object is read as prose" <<'PY'
 edit("sce/include/core/PayloadReading.h",
      """    const char c = payload[first];
-    return (c == '{' || c == '[') ? PayloadReading::Undecodable : PayloadReading::Text;""",
+    return ((c == '{') || (c == '[')) ? PayloadReading::Undecodable : PayloadReading::Text;""",
      """    const char c = payload[first];
     (void)c;
     return PayloadReading::Text;""")

@@ -73,7 +73,7 @@ inline PayloadReading payloadReadingOfText(const std::string &payload) {
         return PayloadReading::Text;
     }
     const char c = payload[first];
-    return (c == '{' || c == '[') ? PayloadReading::Undecodable : PayloadReading::Text;
+    return ((c == '{') || (c == '[')) ? PayloadReading::Undecodable : PayloadReading::Text;
 }
 
 }  // namespace SCE

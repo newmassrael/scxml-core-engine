@@ -17,6 +17,8 @@
 #ifndef SCE_CPP_COMMON_LATIN1_BYTES_H
 #define SCE_CPP_COMMON_LATIN1_BYTES_H
 
+#include "common/StringUtils.h"
+
 #include <cstddef>
 #include <cstdint>
 #include <initializer_list>
@@ -32,12 +34,16 @@ namespace SCE::Latin1Bytes {
 template <typename Bytes> std::string textOf(const Bytes &bytes) {
     std::string text;
     text.reserve(bytes.size());
+    const auto append = [&text](std::uint32_t unit) {
+        text += std::char_traits<char>::to_char_type(static_cast<std::char_traits<char>::int_type>(unit));
+    };
     for (const uint8_t byte : bytes) {
-        if (byte < 0x80u) {
-            text += static_cast<char>(byte);
+        const auto code = static_cast<std::uint32_t>(byte);
+        if (code < 0x80U) {
+            append(code);
         } else {
-            text += static_cast<char>(0xC0u | (byte >> 6));
-            text += static_cast<char>(0x80u | (byte & 0x3Fu));
+            append(0xC0U | (code >> 6U));
+            append(0x80U | (code & 0x3FU));
         }
     }
     return text;
@@ -55,24 +61,25 @@ inline std::string textOf(std::initializer_list<uint8_t> bytes) {
 inline std::string bytesOf(std::string_view text, std::vector<uint8_t> &out) {
     std::vector<uint8_t> bytes;
     bytes.reserve(text.size());
-    for (std::size_t i = 0; i < text.size();) {
-        const auto lead = static_cast<unsigned char>(text[i]);
-        if (lead < 0x80u) {
-            bytes.push_back(lead);
-            i += 1;
-        } else if ((lead == 0xC2u || lead == 0xC3u) && i + 1 < text.size() &&
-                   (static_cast<unsigned char>(text[i + 1]) & 0xC0u) == 0x80u) {
-            bytes.push_back(
-                static_cast<uint8_t>(((lead & 0x03u) << 6) | (static_cast<unsigned char>(text[i + 1]) & 0x3Fu)));
-            i += 2;
-        } else if (lead >= 0xC4u && lead <= 0xF4u) {
+    std::size_t i = 0;
+    while (i < text.size()) {
+        const std::uint32_t lead = ::SCE::codeUnitOf(text[i]);
+        if (lead < 0x80U) {
+            bytes.push_back(static_cast<uint8_t>(lead));
+            i += 1U;
+        } else if (((lead == 0xC2U) || (lead == 0xC3U)) && ((i + 1U) < text.size()) &&
+                   ((::SCE::codeUnitOf(text[i + 1U]) & 0xC0U) == 0x80U)) {
+            bytes.push_back(static_cast<uint8_t>(((lead & 0x03U) << 6U) | (::SCE::codeUnitOf(text[i + 1U]) & 0x3FU)));
+            i += 2U;
+        } else if ((lead >= 0xC4U) && (lead <= 0xF4U)) {
             // The lead of a character past U+00FF, which no single byte spells.
             return "carries a character above U+00FF, which no single byte spells";
         } else {
             return "is not valid UTF-8 text";
         }
     }
-    out = std::move(bytes);
+    // The caller's old list goes with `bytes` as this returns.
+    out.swap(bytes);
     return {};
 }
 

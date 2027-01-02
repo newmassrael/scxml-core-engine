@@ -23,7 +23,7 @@ mutation_oracles tests/integration/ATargetExpressionIsRoutedAsItsLiteralIsTest.c
 
 mutation_case "the interpreter accepts a target the SCXML processor does not support" <<'PY'
 edit("sce/include/common/SendHelper.h",
-     "            (scxmlProcessor && !target.empty() && classifyTarget(target, \"\").kind == SendTarget::Kind::Unsupported);",
+     "            (scxmlProcessor && !target.empty() && (classifyTarget(target, \"\").kind == SendTarget::Kind::Unsupported));",
      "            (scxmlProcessor && target.empty());")
 PY
 

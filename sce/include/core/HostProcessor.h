@@ -16,6 +16,7 @@
 
 #include "common/JsonText.h"
 #include "common/SessionId.h"
+#include "common/StringUtils.h"
 #include "core/EventOrigin.h"
 #include "core/InvokeHelper.h"
 
@@ -340,18 +341,18 @@ inline std::optional<uint64_t> parseHostInvokeDeadlineMs(std::string_view writte
     constexpr uint64_t max = static_cast<uint64_t>(INT64_MAX);
     uint64_t ms = 0;
     for (const char c : whole) {
-        if (c < '0' || c > '9') {
+        if (!::SCE::isAsciiDigit(c)) {
             return std::nullopt;
         }
-        const auto digit = static_cast<uint64_t>(c - '0');
-        if (ms > (max - digit) / 10) {
+        const auto digit = static_cast<uint64_t>(::SCE::codeUnitOf(c) - ::SCE::codeUnitOf('0'));
+        if (ms > ((max - digit) / 10U)) {
             return std::nullopt;
         }
-        ms = ms * 10 + digit;
+        ms = (ms * 10U) + digit;
     }
     if (dot != std::string_view::npos) {
         const std::string_view fraction = written.substr(dot + 1);
-        if (fraction.empty() || fraction.find_first_not_of('0') != std::string_view::npos) {
+        if (fraction.empty() || (fraction.find_first_not_of('0') != std::string_view::npos)) {
             return std::nullopt;
         }
     }
@@ -550,37 +551,37 @@ struct SeamBreach {
      * @brief The breach an entry of a seam's C11 header answered, none for a call
      *        that kept its contract
      *
-     * `kind` is the entry's answer, a value of the C11 runtime's
+     * `answer` is the entry's answer, a value of the C11 runtime's
      * `sce_seam_fault_kind_t` as an int (`sce/seam_call.h`): 0 for no breach, 2 for
      * a late return, whose times are `withinUs` and `tookUs`, and any other number
-     * a broken clause, which is `clause`. A machine compiled as C++ includes no
+     * a broken clause, which is `brokenClause`. A machine compiled as C++ includes no
      * header of that runtime, so the numbers are written here, and the runtime's
      * own test holds its enumeration to them.
      */
-    static std::optional<SeamBreach> answered(int kind, std::string_view seam, std::string_view operation,
-                                              const char *clause, uint64_t withinUs, uint64_t tookUs) {
-        constexpr int kept = 0;
-        constexpr int late = 2;
-        if (kind == kept) {
+    static std::optional<SeamBreach> answered(std::int32_t answer, std::string_view seam, std::string_view operation,
+                                              const char *brokenClause, uint64_t withinUs, uint64_t tookUs) {
+        constexpr std::int32_t kept = 0;
+        constexpr std::int32_t late = 2;
+        if (answer == kept) {
             return std::nullopt;
         }
         SeamBreach breach;
         breach.seam = std::string(seam);
         breach.operation = std::string(operation);
-        if (kind == late) {
+        if (answer == late) {
             breach.kind = Kind::Timeout;
             breach.withinUs = withinUs;
             breach.tookUs = tookUs;
         } else {
             breach.kind = Kind::Contract;
-            breach.clause = clause == nullptr ? std::string() : std::string(clause);
+            breach.clause = (brokenClause == nullptr) ? std::string() : std::string(brokenClause);
         }
         return breach;
     }
 
     /// The event the breach raises: `error.seam.contract` or `error.seam.timeout`.
     std::string eventName() const {
-        return kind == Kind::Contract ? "error.seam.contract" : "error.seam.timeout";
+        return (kind == Kind::Contract) ? "error.seam.contract" : "error.seam.timeout";
     }
 
     /// The breach's `_event.data`, a JSON object: `{"seam", "operation", "clause"}`

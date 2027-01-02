@@ -16,6 +16,8 @@
 #ifndef SCE_CPP_COMMON_SEND_SCHEDULING_HELPER_H
 #define SCE_CPP_COMMON_SEND_SCHEDULING_HELPER_H
 
+#include "common/StringUtils.h"
+
 #include <atomic>
 #include <chrono>
 #include <cstdint>
@@ -131,33 +133,33 @@ public:
      */
     static std::optional<std::chrono::microseconds> parseDelayString(const std::string &delayStr) {
         const auto isSpace = [](char c) {
-            return c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\f' || c == '\v';
+            return (c == ' ') || (c == '\t') || (c == '\n') || (c == '\r') || (c == '\f') || (c == '\v');
         };
         size_t begin = 0;
         size_t end = delayStr.size();
-        while (begin < end && isSpace(delayStr[begin])) {
+        while ((begin < end) && isSpace(delayStr[begin])) {
             ++begin;
         }
-        while (end > begin && isSpace(delayStr[end - 1])) {
+        while ((end > begin) && isSpace(delayStr[end - 1U])) {
             --end;
         }
-        const auto lower = [](char c) { return (c >= 'A' && c <= 'Z') ? static_cast<char>(c - 'A' + 'a') : c; };
         int64_t scale = 0;
-        if (end - begin >= 2 && lower(delayStr[end - 2]) == 'm' && lower(delayStr[end - 1]) == 's') {
+        if (((end - begin) >= 2U) && (lowerAscii(delayStr[end - 2U]) == 'm') &&
+            (lowerAscii(delayStr[end - 1U]) == 's')) {
             scale = 1000;
             end -= 2;
-        } else if (end - begin >= 1 && lower(delayStr[end - 1]) == 's') {
+        } else if (((end - begin) >= 1U) && (lowerAscii(delayStr[end - 1U]) == 's')) {
             scale = 1000000;
             end -= 1;
         } else {
             return std::nullopt;
         }
         const size_t point = delayStr.find('.', begin);
-        const size_t wholeEnd = (point != std::string::npos && point < end) ? point : end;
+        const size_t wholeEnd = ((point != std::string::npos) && (point < end)) ? point : end;
         const bool hasFraction = wholeEnd < end;
-        const auto allDigits = [&](size_t from, size_t to) {
+        const auto allDigits = [&delayStr](size_t from, size_t to) {
             for (size_t i = from; i < to; ++i) {
-                if (delayStr[i] < '0' || delayStr[i] > '9') {
+                if (!isAsciiDigit(delayStr[i])) {
                     return false;
                 }
             }
@@ -165,22 +167,23 @@ public:
         };
         // A number is digits, digits "." digits, or "." digits: the fraction
         // is never empty, and there is at least one digit somewhere.
-        if (!allDigits(begin, wholeEnd) || (hasFraction && (wholeEnd + 1 == end || !allDigits(wholeEnd + 1, end)))) {
+        if (!allDigits(begin, wholeEnd) ||
+            (hasFraction && (((wholeEnd + 1U) == end) || !allDigits(wholeEnd + 1U, end)))) {
             return std::nullopt;
         }
-        if (wholeEnd == begin && !hasFraction) {
+        if ((wholeEnd == begin) && !hasFraction) {
             return std::nullopt;
         }
         constexpr int64_t kMax = std::numeric_limits<int64_t>::max();
         int64_t us = 0;
         for (size_t i = begin; i < wholeEnd; ++i) {
-            const int64_t digit = delayStr[i] - '0';
-            if (us > (kMax - digit) / 10) {
+            const auto digit = static_cast<int64_t>(codeUnitOf(delayStr[i]) - codeUnitOf('0'));
+            if (us > ((kMax - digit) / 10)) {
                 return std::nullopt;
             }
-            us = us * 10 + digit;
+            us = (us * 10) + digit;
         }
-        if (us > kMax / scale) {
+        if (us > (kMax / scale)) {
             return std::nullopt;
         }
         us *= scale;
@@ -188,13 +191,14 @@ public:
         // that is not zero leaves a part of one, which rounds the delay up.
         int64_t place = scale / 10;
         bool part = false;
-        for (size_t i = wholeEnd + 1; hasFraction && i < end; ++i) {
+        // With no fraction `wholeEnd` is `end`, so the loop has nothing to read.
+        for (size_t i = wholeEnd + 1U; i < end; ++i) {
             if (place == 0) {
-                part = part || delayStr[i] != '0';
+                part = part || (delayStr[i] != '0');
                 continue;
             }
-            const int64_t add = (delayStr[i] - '0') * place;
-            if (us > kMax - add) {
+            const int64_t add = static_cast<int64_t>(codeUnitOf(delayStr[i]) - codeUnitOf('0')) * place;
+            if (us > (kMax - add)) {
                 return std::nullopt;
             }
             us += add;
@@ -221,8 +225,8 @@ public:
      * delay is none.
      */
     static uint64_t deadlineUs(uint64_t nowUs, std::chrono::microseconds delay) {
-        const uint64_t wait = delay.count() > 0 ? static_cast<uint64_t>(delay.count()) : 0;
-        return wait > UINT64_MAX - nowUs ? UINT64_MAX : nowUs + wait;
+        const uint64_t wait = (delay.count() > 0) ? static_cast<uint64_t>(delay.count()) : 0U;
+        return (wait > (UINT64_MAX - nowUs)) ? UINT64_MAX : (nowUs + wait);
     }
 
     /**
@@ -246,7 +250,7 @@ public:
     static std::chrono::microseconds microsOfMs(uint64_t ms) {
         const uint64_t most = static_cast<uint64_t>(std::chrono::microseconds::max().count());
         return std::chrono::microseconds(
-            static_cast<std::chrono::microseconds::rep>(ms > most / 1000 ? most : ms * 1000));
+            static_cast<std::chrono::microseconds::rep>((ms > (most / 1000U)) ? most : (ms * 1000U)));
     }
 };
 
@@ -451,8 +455,9 @@ public:
         if (indexIt == deadlineIndex_.end()) {
             return;
         }
-        queue_.erase(indexIt->second);
-        deadlineIndex_.erase(indexIt);
+        // Each erase answers what follows the entry, which nothing here reads.
+        static_cast<void>(queue_.erase(indexIt->second));
+        static_cast<void>(deadlineIndex_.erase(indexIt));
     }
 
     /**
