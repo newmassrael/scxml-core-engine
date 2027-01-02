@@ -55,6 +55,12 @@
               # statecharts AStaticDatamodelRunsLoweredUnderTheInterpreter
               # Test lowers beside them.
               "sce-build/tests/fixtures/static_datamodel/**",
+              # The placard of the properties judge's fixtures, which the
+              # build generates, and the scenarios of its child with the C++
+              # lane's recorded runs of them, which
+              # static_datamodel_trace_port_cpp_test replays and holds its
+              # runs to at run time (docs/adr/0261, D5).
+              "sce-build/tests/fixtures/formal_properties/**",
               # The test profile's documents the build generates the
               # suites from, their traces and their expected logs, which
               # ATestSuiteRunsEndToEndTest and

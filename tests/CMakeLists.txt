@@ -1349,6 +1349,7 @@ add_test(NAME static_datamodel_generated_cpp COMMAND static_datamodel_generated_
 add_executable(static_datamodel_trace_port_cpp_test
     integration/ATracedStaticRunSaysItsDataTest.cpp
     integration/ARunOfAScenarioIsABehaviourOfItsModelTest.cpp
+    integration/AScenarioHandsAChildWhatAPeerSentItTest.cpp
     integration/static_scenarios/StaticScenarioReplay.cpp
     integration/static_scenarios/AllocationCount.cpp
 )
@@ -1356,6 +1357,22 @@ foreach(_STATIC_TRACED_MACHINE static_host_call static_overflow static_wrapping_
     sce_add_state_machine(
         TARGET static_datamodel_trace_port_cpp_test
         SCXML_FILE ${CMAKE_SOURCE_DIR}/sce-build/tests/fixtures/static_datamodel/${_STATIC_TRACED_MACHINE}.scxml
+    )
+endforeach()
+# The placard of the properties judge's fixtures, whose child is the standard record list, replayed from
+# the scenarios that hand the child what a peer sent it (docs/adr/0261, D5) and held to the lane's
+# recorded runs beside them, read at run time. The rules the list calls, and the records they take
+# and return, are generated beside it, as static_datamodel_generated_cpp_test's are.
+sce_add_state_machine(
+    TARGET static_datamodel_trace_port_cpp_test
+    SCXML_FILE ${CMAKE_SOURCE_DIR}/sce-build/tests/fixtures/formal_properties/placard.scxml
+)
+foreach(_RECORD_LIST_DOCUMENT merge/hlc_timestamp merge/orset_entry merge/mv_value merge/hlc_send merge/hlc_receive
+                              merge/orset_union merge/orset_live merge/mv_value_holds merge/mv_value_keep
+                              merge/mv_value_drop shared/record_member shared/record_roster shared/register_values)
+    sce_add_algorithm(
+        TARGET static_datamodel_trace_port_cpp_test
+        SCXML_FILE sce:std/${_RECORD_LIST_DOCUMENT}.scxml
     )
 endforeach()
 target_include_directories(static_datamodel_trace_port_cpp_test
