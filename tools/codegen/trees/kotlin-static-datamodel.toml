@@ -78,6 +78,21 @@ keep = [
     "com/sce/generated/*/*.kt",
 ]
 
+# The placard of the properties judge's fixtures (docs/adr/0261), whose child is
+# the standard record list: com.sce.formal.AScenarioHandsAChildWhatAPeerSentItTest
+# replays the scenarios whose input names that child (D5).
+[[generation]]
+arguments = [
+    "generate", "sce-build/tests/fixtures/formal_properties/placard.scxml", "--with-imports",
+    "-l", "kotlin", "-o", "{out}",
+    "--kotlin-package-prefix", "com.sce.integration.static_datamodel",
+]
+place = "backends/kotlin/tests/src/main/kotlin"
+keep = [
+    "com/sce/integration/static_datamodel/*/*.kt",
+    "com/sce/generated/*/*.kt",
+]
+
 # The test profile (docs/SCE_TEST_PROFILE.md): the templates
 # ATestTemplateMatchesItsValuesTest.kt matches against values (§11.4, §11.9),
 # with the records, enums and unions they name; the components

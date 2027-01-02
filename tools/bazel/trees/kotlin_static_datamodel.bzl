@@ -14,6 +14,7 @@ KOTLIN_STATIC_DATAMODEL = json.decode(r"""
     "committed": false,
     "given": [
         "sce-build/kind-examples/**",
+        "sce-build/tests/fixtures/formal_properties/**",
         "sce-build/tests/fixtures/static_datamodel/**",
         "sce-build/tests/fixtures/test_profile/**",
         "sce-build/tests/fixtures/ttcn3_export/**",
