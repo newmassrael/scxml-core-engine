@@ -14,9 +14,23 @@
 #include <cstddef>
 #include <cstdint>
 #include <string_view>
-#include <type_traits>
 
 namespace SCE::Forge {
+
+namespace Detail {
+
+/// A byte as a number. A `char` is read as the unsigned byte it holds, never
+/// as the number a signed `char` would give.
+[[nodiscard]] constexpr std::uint32_t utf8_byte(char byte) noexcept {
+    return static_cast<std::uint32_t>(std::char_traits<char>::to_int_type(byte));
+}
+
+/// The same for the byte of a byte string, of any other one-byte type.
+template <typename Byte> [[nodiscard]] constexpr std::uint32_t utf8_byte(Byte byte) noexcept {
+    return static_cast<std::uint32_t>(static_cast<std::uint8_t>(byte));
+}
+
+}  // namespace Detail
 
 /// Whether the `n` bytes at `p` are well-formed UTF-8, each read as the byte
 /// it holds: the bytes of a byte string (`std::uint8_t`) or of a text
@@ -24,15 +38,7 @@ namespace SCE::Forge {
 /// pointer.
 template <typename Byte> [[nodiscard]] constexpr bool is_well_formed_utf8(const Byte *p, std::size_t n) noexcept {
     static_assert(sizeof(Byte) == 1, "UTF-8 is read a byte at a time");
-    // A byte as a number. A `char` is read as the unsigned byte it holds, never
-    // as the number a signed `char` would give.
-    const auto at = [p](std::size_t index) {
-        if constexpr (std::is_same_v<Byte, char>) {
-            return static_cast<std::uint32_t>(std::char_traits<char>::to_int_type(p[index]));
-        } else {
-            return static_cast<std::uint32_t>(static_cast<std::uint8_t>(p[index]));
-        }
-    };
+    const auto at = [p](std::size_t index) { return Detail::utf8_byte(p[index]); };
     std::size_t i = 0;
     while (i < n) {
         const std::uint32_t b0 = at(i);
