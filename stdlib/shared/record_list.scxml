@@ -260,6 +260,8 @@
   <sce:import kind="algorithm" src="sce:std/shared/record_roster.scxml" as="RecordRoster"/>
   <sce:import kind="event-schema" src="sce:std/shared/record_announce.scxml" as="Announce"/>
   <sce:import kind="algorithm" src="sce:std/shared/register_values.scxml" as="RegisterValues"/>
+  <sce:import kind="event-schema" src="sce:std/shared/record_register.scxml" as="Told"/>
+  <sce:import kind="event-schema" src="sce:std/shared/record_value.scxml" as="ToldValue"/>
   <sce:import kind="event-schema" src="sce:std/shared/record_clear.scxml" as="Clear"/>
   <sce:import kind="event-schema" src="sce:std/shared/record_retire.scxml" as="Retire"/>
   <sce:import kind="enum" src="sce:std/shared/record_command.scxml" as="Command"/>
