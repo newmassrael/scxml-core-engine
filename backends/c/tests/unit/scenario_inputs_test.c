@@ -10,7 +10,9 @@
 //   * a scenario of another version, or one that names none, is refused, so a
 //     scenario written before the form moved is not replayed as this one;
 //   * an input without its `data` is refused, as one with a member the form
-//     does not have is.
+//     does not have is;
+//   * an input's `invoke` names the child its event came to (docs/adr/0261, D5),
+//     each id of its path written, and only an event from outside comes to one.
 //
 // Header-only code; nothing here allocates.
 
@@ -99,10 +101,40 @@ static void an_input_without_its_data_is_refused(void) {
           "an input with a member the form does not have is refused");
 }
 
+static void an_inputs_invoke_names_the_child_its_event_came_to(void) {
+    static scenario_t scenario;
+    char text[1024];
+    char version[16];
+    (void)snprintf(version, sizeof(version), "%u", (unsigned)SCE_TRACE_FORMAT_VERSION);
+    const char *inputs = "[{\"kind\": \"arrive\", \"invoke\": \"peer/inner\", \"after\": 1, \"event\": \"go\", "
+                         "\"data\": null}, "
+                         "{\"kind\": \"arrive\", \"after\": 2, \"event\": \"go\", \"data\": null}]";
+    CHECK(parsed(scenario_of(text, sizeof(text), version, inputs), &scenario), "an input for a child is read");
+    CHECK(strcmp(scenario.inputs[0].child, "peer/inner") == 0, "the child is the path of its invokes, not '%s'",
+          scenario.inputs[0].child);
+    CHECK(scenario.inputs[1].child[0] == '\0', "an event for the machine itself names no child, not '%s'",
+          scenario.inputs[1].child);
+    static const char *const unnamed[] = {
+        "[{\"kind\": \"arrive\", \"invoke\": null, \"after\": 1, \"event\": \"go\", \"data\": null}]",
+        "[{\"kind\": \"arrive\", \"invoke\": \"\", \"after\": 1, \"event\": \"go\", \"data\": null}]",
+        "[{\"kind\": \"arrive\", \"invoke\": \"peer//inner\", \"after\": 1, \"event\": \"go\", \"data\": null}]",
+        "[{\"kind\": \"arrive\", \"invoke\": \"/inner\", \"after\": 1, \"event\": \"go\", \"data\": null}]",
+        "[{\"kind\": \"arrive\", \"invoke\": \"peer/\", \"after\": 1, \"event\": \"go\", \"data\": null}]",
+        "[{\"kind\": \"arrive\", \"invoke\": 1, \"after\": 1, \"event\": \"go\", \"data\": null}]",
+        "[{\"kind\": \"due\", \"invoke\": \"list\", \"after\": 1, \"event\": \"go\", \"data\": null}]",
+        "[{\"invoke\": \"list\", \"kind\": \"due\", \"after\": 1, \"event\": \"go\", \"data\": null}]",
+    };
+    for (size_t i = 0u; i < sizeof(unnamed) / sizeof(unnamed[0]); ++i) {
+        CHECK(!parsed(scenario_of(text, sizeof(text), version, unnamed[i]), &scenario),
+              "an input whose `invoke` names no child its event can come to is refused: %s", unnamed[i]);
+    }
+}
+
 int main(void) {
     a_scenario_of_this_version_is_read_with_its_data();
     a_scenario_of_another_version_or_none_is_refused();
     an_input_without_its_data_is_refused();
+    an_inputs_invoke_names_the_child_its_event_came_to();
     if (failures != 0) {
         (void)fprintf(stderr, "scenario inputs: %d check(s) failed\n", failures);
         return 1;

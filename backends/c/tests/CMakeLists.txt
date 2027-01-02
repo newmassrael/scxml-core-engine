@@ -4140,6 +4140,45 @@ if(SCE_C_RUNTIME_POSIX AND SCE_ENABLE_LUA)
         LABELS "integration;c11;aot"
     )
 
+    # docs/adr/0261, D5: each scenario of the properties judge's placard, whose
+    # child is the standard record list, replayed with the machine's trace port on
+    # as the turnstile's scenarios above are: an input that names the child reaches
+    # it through the router its parent asked the host for. The child's own rules and
+    # schemas are the standard library's, generated above. Recording again, after a
+    # change that moves a run on purpose:
+    # `UPDATE_EXPECT=1 ctest -R c11_a_scenario_hands_a_child_what_a_peer_sent_it`.
+    sce_generate_static_integration_c_test(placard "${SCE_C_INTEGRATION_GENERATED_DIR}"
+        SCXML_FILE "${CMAKE_SOURCE_DIR}/sce-build/tests/fixtures/formal_properties/placard.scxml"
+    )
+    set(_formal_child_scenarios_dir "${CMAKE_SOURCE_DIR}/sce-build/tests/fixtures/formal_properties/child_scenarios")
+    file(GLOB _formal_child_scenarios CONFIGURE_DEPENDS "${_formal_child_scenarios_dir}/*.scenario.json")
+    add_executable(sce_c_a_scenario_hands_a_child_what_a_peer_sent_it
+        integration/test_a_scenario_hands_a_child_what_a_peer_sent_it.c
+        ${INTEGRATION_C_TEST_placard_SOURCES}
+        ${_STATIC_MERGE_HEADERS}
+        ${_STATIC_SHARED_HEADERS}
+    )
+    target_compile_definitions(sce_c_a_scenario_hands_a_child_what_a_peer_sent_it PRIVATE
+        SCE_TRACE_PORT=1
+    )
+    sce_c_link_runtime(sce_c_a_scenario_hands_a_child_what_a_peer_sent_it)
+    target_include_directories(sce_c_a_scenario_hands_a_child_what_a_peer_sent_it PRIVATE
+        "${SCE_C_INTEGRATION_GENERATED_DIR}"
+        "${CMAKE_SOURCE_DIR}/backends/c/forge-runtime/include"
+    )
+    set_target_properties(sce_c_a_scenario_hands_a_child_what_a_peer_sent_it PROPERTIES
+        C_STANDARD 11
+        C_STANDARD_REQUIRED ON
+        C_EXTENSIONS OFF
+    )
+    add_test(NAME c11_a_scenario_hands_a_child_what_a_peer_sent_it
+        COMMAND sce_c_a_scenario_hands_a_child_what_a_peer_sent_it ${_formal_child_scenarios}
+    )
+    set_tests_properties(c11_a_scenario_hands_a_child_what_a_peer_sent_it PROPERTIES
+        TIMEOUT 30
+        LABELS "integration;c11;aot"
+    )
+
     # docs/adr/0156, D17: an event whose data the model gives a type says the
     # data its delivery carried, and one of no schema says none. The machine
     # is static_payload, generated above, with its trace port on.

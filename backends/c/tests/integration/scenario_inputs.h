@@ -17,7 +17,10 @@
 // in part, an input with a member the form does not have or without one it has,
 // `data` among them, and more inputs than it holds. An input's `data`
 // (docs/adr/0156, D17) it keeps as the JSON text it is, the data its event's
-// delivery carries, and none where it is null.
+// delivery carries, and none where it is null. An input's `invoke`
+// (docs/adr/0261, D5), which an `arrive` has whose event came to a child of the
+// machine, it keeps as the path it is, the ids of the invokes from the machine's
+// own inwards, and refuses one with an id left empty and one on a `due`.
 
 #ifndef SCE_C_TESTS_SCENARIO_INPUTS_H
 #define SCE_C_TESTS_SCENARIO_INPUTS_H
@@ -31,6 +34,8 @@
 
 #define SCENARIO_INPUTS_MAX 64u
 #define SCENARIO_EVENT_CAP 128u
+// Room for the path of a child, the ids of its invokes joined by `/`.
+#define SCENARIO_CHILD_CAP 128u
 // Room for the data of one event, as the scenario writes it.
 #define SCENARIO_DATA_CAP 1024u
 // Room for a whole scenario: the turnstile's are under 8 KiB.
@@ -47,6 +52,9 @@ typedef struct {
     scenario_input_kind_t kind;
     // How many steps of the run were over when it came, from 1.
     size_t after;
+    // The child its event came to, as the path of its invokes; empty for an
+    // event that came to the machine itself.
+    char child[SCENARIO_CHILD_CAP];
     char event[SCENARIO_EVENT_CAP];
     // Whether its event carries data: its `data` is a value and not null.
     bool has_data;
@@ -169,7 +177,20 @@ static bool scenario_skip(scenario_cursor_t *c, int depth) {
     return c->at != from;
 }
 
-// One input: its kind, the steps over when it came and its event, each once.
+// Whether `path` names a child: every id of it is written.
+static bool scenario_names_a_child(const char *path) {
+    char before = '/';
+    for (const char *at = path; *at != '\0'; ++at) {
+        if (*at == '/' && before == '/') {
+            return false;
+        }
+        before = *at;
+    }
+    return before != '/';
+}
+
+// One input: its kind, the steps over when it came, its event and the data that
+// carries, each once, and the child it came to where it names one.
 static bool scenario_input(scenario_cursor_t *c, scenario_input_t *input) {
     if (!scenario_take(c, '{')) {
         return false;
@@ -178,6 +199,8 @@ static bool scenario_input(scenario_cursor_t *c, scenario_input_t *input) {
     bool after = false;
     bool event = false;
     bool data = false;
+    bool child = false;
+    input->child[0] = '\0';
     input->has_data = false;
     input->data[0] = '\0';
     if (scenario_take(c, '}')) {
@@ -206,6 +229,11 @@ static bool scenario_input(scenario_cursor_t *c, scenario_input_t *input) {
                 return false;
             }
             after = true;
+        } else if (strcmp(key, "invoke") == 0 && !child) {
+            if (!scenario_string(c, input->child, sizeof(input->child)) || !scenario_names_a_child(input->child)) {
+                return false;
+            }
+            child = true;
         } else if (strcmp(key, "event") == 0 && !event) {
             if (!scenario_string(c, input->event, sizeof(input->event))) {
                 return false;
@@ -231,7 +259,7 @@ static bool scenario_input(scenario_cursor_t *c, scenario_input_t *input) {
             return false;
         }
         if (scenario_take(c, '}')) {
-            return kind && after && event && data;
+            return kind && after && event && data && !(child && input->kind == SCENARIO_DUE);
         }
         if (!scenario_take(c, ',')) {
             return false;

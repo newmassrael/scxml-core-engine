@@ -19,7 +19,7 @@
 //
 // A driver of docs/formal's runs defines `SCE_FORMAL_TRACES_DIR`, the directory
 // its recorded runs are in. The replay of a scenario
-// (test_a_scenario_of_the_turnstile_is_its_run.c) records its runs with the same
+// (scenario_replay.h) records its runs with the same
 // functions, each beside its own scenario, in the directory the scenario's path
 // names (`run_trace_holds_to_the_recorded_run_in`): a property's scenarios and a
 // suite of paths are two directories one program replays. A scenario's run ends
