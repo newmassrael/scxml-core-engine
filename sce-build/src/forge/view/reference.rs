@@ -478,7 +478,7 @@ fn query(query: &QueryPlan, records: &Records) -> Result<reference::Query, Strin
                     relation: relation.clone(),
                     object_type: object_type.clone(),
                     object: tree(object),
-                    at: at.as_ref().map(tree),
+                    at: at.as_deref().map(tree),
                 },
             };
             Ok(reference::Table {

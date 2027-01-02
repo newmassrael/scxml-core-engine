@@ -547,14 +547,18 @@ pub(crate) fn settled(
     Ok(settled)
 }
 
+/// A step that may fail, and the bytes of the expression it is written at, where
+/// it is the document's and not one the build added.
+pub(crate) type UnprovenStep = (Step, Option<std::ops::Range<usize>>);
+
 /// The first step of `tree`, a judged expression, that neither its types nor
 /// `proven` show never to fail (docs/adr/0162, D5), and where it is written.
 pub(crate) fn unproven_step(
     tree: &TypedExpr,
     proven: &ProvenOperations,
     source: &str,
-) -> Result<Option<(Step, Option<std::ops::Range<usize>>)>, Refusal> {
-    fn first(node: &TypedExpr) -> Option<(Step, Option<std::ops::Range<usize>>)> {
+) -> Result<Option<UnprovenStep>, Refusal> {
+    fn first(node: &TypedExpr) -> Option<UnprovenStep> {
         if let ExprKind::Decimal {
             op: DecimalOp::Settled(of, Discharge::AtRun),
             ..

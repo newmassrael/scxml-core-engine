@@ -438,7 +438,7 @@ fn decimals_of_two_scales_are_related_by_their_numbers() {
     let value = &answer(&plan, &contents)[0];
     // 7.00 is not 7.001, and 0.12 is no more than 0.125; the fourth row is cut.
     assert_eq!(value.field("total"), Value::Int(4));
-    let got: Vec<(Value, (i128, u8), (i128, u8))> = rows(value)
+    let got: Vec<_> = rows(value)
         .iter()
         .map(|row| {
             (

@@ -916,8 +916,8 @@ impl Build<'_> {
             relations: relations.to_string(),
             relation: relation.to_string(),
             object_type,
-            object: object_expr,
-            at,
+            object: Box::new(object_expr),
+            at: at.map(Box::new),
         })
     }
 

@@ -978,7 +978,7 @@ fn accumulator(plan: &ViewPlan, column: &str) -> Accumulator {
         .iter()
         .find_map(|node| match &node.op {
             Operator::Group { outputs, .. } => outputs.iter().find_map(|output| match output {
-                PlanAggregate::Sum(sum) if sum.name == column => Some(sum.accumulator.clone()),
+                PlanAggregate::Sum(sum) if sum.name == column => Some(sum.accumulator),
                 _ => None,
             }),
             _ => None,

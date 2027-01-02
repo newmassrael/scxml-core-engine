@@ -161,9 +161,9 @@ pub enum PlanVisibility {
         relations: String,
         relation: String,
         object_type: String,
-        object: PlanExpr,
+        object: Box<PlanExpr>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
-        at: Option<PlanExpr>,
+        at: Option<Box<PlanExpr>>,
     },
 }
 
