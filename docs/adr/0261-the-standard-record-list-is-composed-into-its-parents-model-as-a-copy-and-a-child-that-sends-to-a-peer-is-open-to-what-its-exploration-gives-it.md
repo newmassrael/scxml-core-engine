@@ -152,7 +152,9 @@ where a parent reads them.
    is given names no origin, because a child that reads one is refused (ADR 0214, S21), so the parser refuses
    `<sce:origin>` there. And where the events are counted, the most of them is a bound of its own, "the most events from
    outside to a session of the child `list`", and a behaviour that ends with that bound refusing every further event
-   judges no progress, as one that ends at the machine's own bound does (ADR 0115, D15).
+   judges no progress, as one that ends at the machine's own bound does (ADR 0115, D15). With three events of the
+   placard's and one change of a peer its model has 1,578 distinct states (2,442 generated), and a run of TLC takes 20
+   to 38 s.
 3. **The scenario.** D5.
 
    *Built 2027-01-02, the form and the model's side*: an input of a scenario says the child an event came to by
@@ -160,6 +162,12 @@ where a parent reads them.
    replays does, and the data in the form the child's own document gives them. An input that names no child reads as it
    did, so the version of the form stays. A child's delayed send that came due is refused as before (S27).
    `placard_peer_broken_properties.scxml` breaks by such an event, so its violation is a scenario that says one.
+
+   *Built 2027-01-02, the Rust lane*: the harness of the scenarios hands such an input to the router the child was given,
+   and the run TLC gives of that violation is the run the Rust lane takes of it, step for step and with its data
+   (`backends/rust/generator-judged/tests/judged/a_scenario_hands_a_child_what_a_peer_sent_it.rs`). The harnesses of the
+   other lanes replay the turnstile alone, which has no child, and refuse an input that names one. Theirs is to come,
+   each with the placard generated in its tree.
 
 ## Sources
 

@@ -33,14 +33,17 @@
 // the lane's runs again, after a change that moves a run on purpose:
 //   UPDATE_EXPECT=1 cargo test -p sce-rust-generator-judged a_scenario_of_the_turnstile_is_its_run
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use sce_gen_emit::run_trace::{Input, InputKind, RunTrace as Scenario, Step};
 use sce_gen_formal::formal::replay::{parting, SCENARIO_SUFFIX};
 use sce_rust_runtime::trace_port::{RunTrace, TraceStep};
-use sce_rust_runtime::{Engine, IScriptEngine, SceClock, StatePolicy};
+use sce_rust_runtime::{
+    ChildMeshRouter, Engine, EventMetadata, EventType, HostInvokeEvent, HostInvokeResponse,
+    HostSendRequest, HostSendResponse, IScriptEngine, MeshCall, SceClock, StatePolicy,
+};
 
 use turnstiles::turnstile_altered_sm::TurnstileAlteredPolicy;
 use turnstiles::turnstile_sm::TurnstilePolicy;
@@ -85,15 +88,95 @@ fn replay(name: &str, inputs: &[Input]) -> RunTrace {
     replay_on(TurnstilePolicy::new(script_engine()), name, inputs)
 }
 
+/// What waits for each running child a replay gave a router to, by the path of
+/// the ids of the invokes that started it, joined by `/`, until its parent
+/// takes it (docs/adr/0043). The replay of the scenarios every lane replays
+/// has routers that write down what a child sends as well
+/// (`sce_rust_scenarios::child_mesh`), in the package of every static
+/// machine, which a test of one machine does not build.
+#[derive(Clone, Default)]
+struct Children(Arc<Mutex<BTreeMap<String, Vec<MeshCall>>>>);
+
+impl Children {
+    /// The router of the child of `path`, which runs from here on.
+    fn router(&self, path: String) -> Box<dyn ChildMeshRouter> {
+        self.waiting().insert(path.clone(), Vec::new());
+        Box::new(ChildRouter {
+            path,
+            children: self.clone(),
+        })
+    }
+
+    /// Hand `event` to the running child of `path`; `false` when none runs.
+    fn deliver(&self, path: &str, event: &str, data: &str) -> bool {
+        let mut waiting = self.waiting();
+        let Some(calls) = waiting.get_mut(path) else {
+            return false;
+        };
+        calls.push(MeshCall::Raise {
+            name: event.to_string(),
+            metadata: EventMetadata {
+                data: data.to_string(),
+                event_type: EventType::External,
+                ..EventMetadata::default()
+            },
+        });
+        true
+    }
+
+    fn waiting(&self) -> std::sync::MutexGuard<'_, BTreeMap<String, Vec<MeshCall>>> {
+        self.0.lock().expect("the children are not poisoned")
+    }
+}
+
+/// The router of one child: it hands over what waits for the child, and what
+/// the child sends reaches nobody, as the model's sends to a peer leave it.
+struct ChildRouter {
+    path: String,
+    children: Children,
+}
+
+impl ChildMeshRouter for ChildRouter {
+    fn send(&mut self, _request: HostSendRequest) -> Vec<HostSendResponse> {
+        Vec::new()
+    }
+
+    fn invoke(&mut self, _event: HostInvokeEvent) -> Option<HostInvokeResponse> {
+        None
+    }
+
+    fn take_calls(&mut self) -> Vec<MeshCall> {
+        self.children
+            .waiting()
+            .get_mut(&self.path)
+            .map(std::mem::take)
+            .unwrap_or_default()
+    }
+
+    fn detach(&mut self) {
+        self.children.waiting().remove(&self.path);
+    }
+
+    fn child_router(&mut self, invoke: &str, _document: &str) -> Option<Box<dyn ChildMeshRouter>> {
+        Some(self.children.router(format!("{}/{invoke}", self.path)))
+    }
+}
+
 /// The run the trace port is told when the machine `policy` is of is given
-/// `inputs`.
-fn replay_on<P: StatePolicy>(policy: P, name: &str, inputs: &[Input]) -> RunTrace {
+/// `inputs`, each one that names a child by way of the child's router
+/// (docs/adr/0261, D5).
+pub(super) fn replay_on<P: StatePolicy>(policy: P, name: &str, inputs: &[Input]) -> RunTrace {
+    let children = Children::default();
     let trace = Arc::new(Mutex::new(RunTrace::new()));
     let sink = Arc::clone(&trace);
     let mut engine = Engine::new(policy);
     engine.set_clock(SceClock::Manual(0));
     engine.set_trace_port(move |step: &TraceStep| {
         sink.lock().expect("the trace is not poisoned").push(step);
+    });
+    let routers = children.clone();
+    engine.register_child_mesh_routers(move |invoke: &str, _document: &str| {
+        Some(routers.router(invoke.to_string()))
     });
     engine
         .initialize()
@@ -119,7 +202,16 @@ fn replay_on<P: StatePolicy>(policy: P, name: &str, inputs: &[Input]) -> RunTrac
                     .data
                     .as_ref()
                     .map_or_else(String::new, serde_json::Value::to_string);
-                engine.raise_external_by_name(&input.event, &data);
+                match &input.invoke {
+                    None => {
+                        engine.raise_external_by_name(&input.event, &data);
+                    }
+                    Some(path) => assert!(
+                        children.deliver(path, &input.event, &data),
+                        "{name}: no child of `{path}` is running to be sent `{}`",
+                        input.event
+                    ),
+                }
                 engine.tick();
             }
             InputKind::Due => {

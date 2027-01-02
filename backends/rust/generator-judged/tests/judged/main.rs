@@ -11,6 +11,7 @@ extern crate sce_gen_emit as sce_build;
 mod a_codec_message_is_the_value_the_reference_decodes;
 mod a_largest_value_is_signed_in_the_bytes_the_build_counts;
 mod a_printed_value_is_read_back_by_the_lift;
+mod a_scenario_hands_a_child_what_a_peer_sent_it;
 mod a_scenario_of_the_turnstile_is_its_run;
 mod an_inbox_history_of_every_run_is_linearizable_to_its_promise;
 mod forge_broadcast_log;

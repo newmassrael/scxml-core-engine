@@ -14,6 +14,9 @@
 //   - the turnstile of the properties judge's fixture and its twin with one transition taken out
 //     (docs/adr/0115, D15; docs/adr/0156, D16), which `a_scenario_of_the_turnstile_is_its_run`
 //     replays each scenario on;
+//   - the placard of the same fixture, whose child is the standard record list, with the event
+//     schemas and the records both import (docs/adr/0261), which
+//     `a_scenario_hands_a_child_what_a_peer_sent_it` replays inputs on;
 //   - the configuration of `sce-build/tests/fixtures/test_profile/codec_reference/` with its
 //     component, its port type and the codecs and records those name (docs/adr/0102, C-2), whose
 //     codec door `a_codec_message_is_the_value_the_reference_decodes` hands the values of the
@@ -29,13 +32,13 @@ use std::path::{Path, PathBuf};
 
 use sce_gen_emit::forge::parser::parse_forge_with_imports;
 use sce_gen_emit::forge::record_view::named_messages;
+use sce_gen_emit::forge::stdlib::names_standard;
 use sce_gen_emit::generator::{GeneratedOutput, Language};
 use sce_gen_emit::import_closure::{walk, UnitKind, WalkOptions};
-use sce_gen_emit::parser::SCXMLParser;
 use sce_gen_emit::{
-    analyzer, compile_forge_from_parsed, compile_forge_with_imports, compile_message_units,
-    compile_rust_shared_bodies, compile_set, emit_model_artifacts, find_template_dir_for,
-    host_processor_analyzer, DesignLints, DocumentLabel, ForgeCompileOptions, ModelEmitOptions,
+    compile_forge_from_parsed, compile_forge_with_imports, compile_message_units,
+    compile_rust_shared_bodies, compile_scxml_lang_typed, compile_set, find_template_dir_for,
+    load_forge_source, DesignLints, DocumentLabel, ForgeCompileOptions,
 };
 
 /// The views, the board of D1 lifted over its viewers among them, the records they read and write
@@ -113,6 +116,10 @@ const VIEW_MACHINE: &str = "asset_desk";
 /// The machine TLC gives scenarios and paths of, and the one a path has to part on.
 const TURNSTILES: &[&str] = &["turnstile", "turnstile_altered"];
 
+/// The machine whose child an event comes to in a scenario: it starts the standard record list,
+/// which its own run generates in-line (docs/adr/0261).
+const PLACARD: &str = "formal_properties/placard.scxml";
+
 /// The configuration whose codecs the numerical reference states values of, below the fixtures.
 const CODEC_CONFIGURATION: &str =
     "test_profile/codec_reference/codec_reference_configuration.scxml";
@@ -183,15 +190,21 @@ fn script() {
     }
     write(&out_dir.join("turnstiles.rs"), &mounted);
 
-    let units = out_dir.join("codec_reference");
-    std::fs::create_dir_all(&units).unwrap_or_else(|e| panic!("create {}: {e}", units.display()));
-    let mut mounted = String::new();
-    for (filename, code) in units_reached(&fixtures.join(CODEC_CONFIGURATION)) {
-        let file = units.join(&filename);
-        write(&file, &code);
-        mount(&mut mounted, &file);
+    for (module, document) in [
+        ("codec_reference", CODEC_CONFIGURATION),
+        ("placard", PLACARD),
+    ] {
+        let units = out_dir.join(module);
+        std::fs::create_dir_all(&units)
+            .unwrap_or_else(|e| panic!("create {}: {e}", units.display()));
+        let mut mounted = String::new();
+        for (filename, code) in units_reached(&fixtures.join(document)) {
+            let file = units.join(&filename);
+            write(&file, &code);
+            mount(&mut mounted, &file);
+        }
+        write(&out_dir.join(format!("{module}.rs")), &mounted);
     }
-    write(&out_dir.join("codec_reference.rs"), &mounted);
 }
 
 /// The files of the document at `root` and of every document it reaches, by their names: what
@@ -207,7 +220,11 @@ fn units_reached(root: &Path) -> BTreeMap<String, String> {
     let mut views = Vec::new();
     for unit in units {
         let document = &unit.document;
-        println!("cargo:rerun-if-changed={document}");
+        // A standard document is no file here: it is part of the generator this script links, which
+        // runs it again when one changes.
+        if !names_standard(Path::new(document)) {
+            println!("cargo:rerun-if-changed={document}");
+        }
         match unit.kind {
             // A test component is a statechart (docs/SCE_TEST_PROFILE.md §11.5).
             UnitKind::Statechart => {
@@ -216,13 +233,14 @@ fn units_reached(root: &Path) -> BTreeMap<String, String> {
             }
             UnitKind::Forge => {}
         }
-        let text =
-            std::fs::read_to_string(document).unwrap_or_else(|e| panic!("read {document}: {e}"));
+        let source = load_forge_source(Path::new(document), &[])
+            .unwrap_or_else(|e| panic!("read {document}: {e}"));
+        let text = source.text();
         let label = DocumentLabel::for_input_path(document);
         let directory = Path::new(document)
             .parent()
             .expect("a document stands in a directory");
-        let parsed = parse_forge_with_imports(&text, label)
+        let parsed = parse_forge_with_imports(text, label)
             .unwrap_or_else(|e| panic!("parse {document}: {e}"))
             .unwrap_or_else(|| panic!("{document} is of no forge kind"));
         views.extend(
@@ -256,29 +274,13 @@ fn units_reached(root: &Path) -> BTreeMap<String, String> {
     files
 }
 
-/// The machine of the statechart at `document`, of whose imports the units are written apart.
+/// The machine of the statechart at `document` and those of its in-line children, of whose imports
+/// the units are written apart. None of the host's own surfaces is declared: what is served is what
+/// SCE serves with no declaration.
 fn machine(document: &Path) -> GeneratedOutput {
     let path = document.to_str().expect("a path of text");
-    let name = document
-        .file_stem()
-        .and_then(|stem| stem.to_str())
-        .expect("a document has a stem of text");
-    let mut model = SCXMLParser::new()
-        .parse_file(path)
-        .unwrap_or_else(|e| panic!("parse {path}: {e:?}"));
-    analyzer::analyze(&mut model, path);
-    // None of the host's own surfaces: what is served is what SCE serves with no declaration.
-    host_processor_analyzer::declare_host_surfaces(&mut model, &[], &[])
-        .unwrap_or_else(|e| panic!("declare the host surfaces of {path}: {e}"));
-    emit_model_artifacts(
-        &model,
-        &find_template_dir_for(Language::Rust),
-        name,
-        path,
-        Language::Rust,
-        &ModelEmitOptions::default(),
-    )
-    .unwrap_or_else(|e| panic!("generate {path}: {e:?}"))
+    compile_scxml_lang_typed(path, &find_template_dir_for(Language::Rust), Language::Rust)
+        .unwrap_or_else(|e| panic!("generate {path}: {e}"))
 }
 
 /// Declare the generated `file` as a module of its stem in `mounted`. What a generated unit gives
