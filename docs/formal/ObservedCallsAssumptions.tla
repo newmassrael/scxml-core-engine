@@ -5,7 +5,7 @@
 \* ObservedCallsFlat extends it, so every run of either module of the document
 \* checks each assumption at the constants it is given, and a theorem of
 \* the flat module rests on these and on no other (docs/adr/0179, D4).
-\* sce-semantics-sha256: 58240be01fca8d1a4b1f8ed59e7c522465d95a3a19951fe2f781c8a37cecd2e5
+\* sce-semantics-sha256: 9aa8f93df83e062ab0aeafaa193ab72bb6143e8c67cec0a3dadcab7d6af2e50c
 EXTENDS Naturals
 
 CONSTANTS
