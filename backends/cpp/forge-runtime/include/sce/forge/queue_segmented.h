@@ -40,10 +40,12 @@
 #ifndef SCE_FORGE_QUEUE_SEGMENTED_H
 #define SCE_FORGE_QUEUE_SEGMENTED_H
 
+#include <array>
 #include <atomic>
 #include <cassert>
 #include <cstddef>
 #include <cstdint>
+#include <memory>
 #include <new>
 #include <optional>
 #include <type_traits>
@@ -67,7 +69,7 @@ template <typename S, typename A, typename... Args> S *place(A &allocator, Args 
 
 /// Destroy the `S` at `segment` and give its block back.
 template <typename S, typename A> void release(A &allocator, S *segment) noexcept {
-    segment->~S();
+    std::destroy_at(segment);
     allocator.deallocate(static_cast<void *>(segment), sizeof(S), alignof(S));
 }
 
@@ -172,11 +174,11 @@ public:
         /// returned is not freed while the hazard names it, unless it is null.
         template <typename T> T *protect(const std::atomic<T *> &source) noexcept {
             T *pointer = source.load(std::memory_order_acquire);
-            for (;;) {
+            while (true) {
                 // Both are sequentially consistent, so in the one order they share
                 // the publication comes before the check, and no fence is needed
                 // between.
-                slot().store(static_cast<void *>(pointer), std::memory_order_seq_cst);
+                domain_->hazards_[index_].value.store(static_cast<void *>(pointer), std::memory_order_seq_cst);
                 T *again = source.load(std::memory_order_seq_cst);
                 if (again == pointer) {
                     return pointer;
@@ -189,17 +191,13 @@ public:
         /// done with it, so it does not hold back the segment longer than it uses
         /// it.
         void clear() noexcept {
-            slot().store(nullptr, std::memory_order_release);
+            domain_->hazards_[index_].value.store(nullptr, std::memory_order_release);
         }
 
     private:
         friend class HazardDomain;
 
         Hazard(HazardDomain &domain, std::size_t index) noexcept : domain_(&domain), index_(index) {}
-
-        std::atomic<void *> &slot() noexcept {
-            return domain_->hazards_[index_].value;
-        }
 
         HazardDomain *domain_;
         std::size_t index_;
@@ -265,10 +263,15 @@ public:
 private:
     template <std::size_t... I>
     constexpr explicit HazardDomain(std::index_sequence<I...>) noexcept
-        : hazards_{empty_hazard(I)...}, taken_{(static_cast<void>(I), false)...} {}
+        : hazards_{{empty_hazard(I)...}}, taken_{{untaken(I)...}} {}
 
     static constexpr detail::Padded<std::atomic<void *>> empty_hazard(std::size_t) noexcept {
         return detail::Padded<std::atomic<void *>>(nullptr);
+    }
+
+    /// What slot `taken_[i]` holds in a domain just built: nobody.
+    static constexpr bool untaken(std::size_t) noexcept {
+        return false;
     }
 
     /// Push the chain `first ..= last` (linked through `chain`) onto the list.
@@ -294,7 +297,7 @@ private:
         // The objects on `list` were unlinked before they were retired, so a
         // participant that has not published a hazard for one by now will find
         // the pointer moved when it validates.
-        void *named[H];
+        std::array<void *, H> named{};
         for (std::size_t index = 0; index < H; ++index) {
             named[index] = hazards_[index].value.load(std::memory_order_seq_cst);
         }
@@ -321,12 +324,13 @@ private:
             push(kept, kept_last);
         }
         if (freed > 0) {
-            waiting_.fetch_sub(freed, std::memory_order_acq_rel);
+            // The count it was is of no use: this scan frees what it counted.
+            static_cast<void>(waiting_.fetch_sub(freed, std::memory_order_acq_rel));
         }
         scanning_.store(false, std::memory_order_release);
     }
 
-    static bool is_named(void *const (&named)[H], const Retired *node) noexcept {
+    static bool is_named(const std::array<void *, H> &named, const Retired *node) noexcept {
         for (void *hazard : named) {
             if (hazard == static_cast<const void *>(node)) {
                 return true;
@@ -336,9 +340,9 @@ private:
     }
 
     /// The object each participant is currently touching, or null.
-    detail::Padded<std::atomic<void *>> hazards_[H];
+    std::array<detail::Padded<std::atomic<void *>>, H> hazards_;
     /// Which slots a participant holds.
-    std::atomic<bool> taken_[H];
+    std::array<std::atomic<bool>, H> taken_;
     /// Retired objects not yet freed.
     std::atomic<Retired *> retired_{nullptr};
     /// How many are on `retired_`.
@@ -402,7 +406,7 @@ template <typename T, std::size_t N, typename A, Progress Required> class Linked
         /// The segment after this one, or null while this is the newest. Written
         /// once, by the producer, when this segment is full and it takes the next.
         std::atomic<Segment *> next{nullptr};
-        detail::Slot<T> slots[N];
+        std::array<detail::Slot<T>, N> slots;
     };
 
 public:
@@ -428,7 +432,7 @@ public:
             const std::size_t written = segment->written.value.load(std::memory_order_acquire);
             Segment *next = segment->next.load(std::memory_order_acquire);
             for (std::size_t index = read; index < written; ++index) {
-                segment->slots[index].value_.~T();
+                std::destroy_at(std::addressof(segment->slots[index].value_));
             }
             detail::release(allocator_, segment);
             segment = next;
@@ -548,9 +552,8 @@ public:
             if (read >= written) {
                 return std::nullopt;
             }
-            T &stored = head->slots[read].value_;
-            std::optional<T> value(std::move(stored));
-            stored.~T();
+            std::optional<T> value(std::move(head->slots[read].value_));
+            std::destroy_at(std::addressof(head->slots[read].value_));
             queue.head_read_.value.store(read + 1, std::memory_order_relaxed);
             return value;
         }
@@ -760,7 +763,8 @@ public:
 
         ~Producer() {
             if (queue_ != nullptr) {
-                queue_->producers_.fetch_sub(1, std::memory_order_release);
+                // The count it was is of no use to a handle that ends.
+                static_cast<void>(queue_->producers_.fetch_sub(1, std::memory_order_release));
             }
         }
 
@@ -776,15 +780,17 @@ public:
         /// Lock-free when the allocator is.
         PushStatus try_push(T &&value) noexcept {
             Lscq &queue = *queue_;
-            for (;;) {
+            while (true) {
                 Segment *tail = hazard_.protect(queue.tail_.value);
                 Segment *next = tail->next.load(std::memory_order_acquire);
                 if (next != nullptr) {
                     // A producer linked a successor and has not moved `tail`:
                     // finish its step.
                     Segment *expected = tail;
-                    queue.tail_.value.compare_exchange_strong(expected, next, std::memory_order_seq_cst,
-                                                              std::memory_order_seq_cst);
+                    // Whether this or that producer moved it, it has moved: the
+                    // next round reads it.
+                    static_cast<void>(queue.tail_.value.compare_exchange_strong(
+                        expected, next, std::memory_order_seq_cst, std::memory_order_seq_cst));
                     continue;
                 }
                 if (tail->ring.push_or_close(value)) {
@@ -813,8 +819,10 @@ public:
                 if (tail->next.compare_exchange_strong(expected, fresh, std::memory_order_acq_rel,
                                                        std::memory_order_acquire)) {
                     Segment *old_tail = tail;
-                    queue.tail_.value.compare_exchange_strong(old_tail, fresh, std::memory_order_seq_cst,
-                                                              std::memory_order_seq_cst);
+                    // A failure means another participant moved it on: nothing
+                    // is left to do.
+                    static_cast<void>(queue.tail_.value.compare_exchange_strong(
+                        old_tail, fresh, std::memory_order_seq_cst, std::memory_order_seq_cst));
                     hazard_.clear();
                     return PushStatus::Ok;
                 }
@@ -849,7 +857,8 @@ public:
 
         ~Consumer() {
             if (queue_ != nullptr) {
-                queue_->consumers_.fetch_sub(1, std::memory_order_release);
+                // The count it was is of no use to a handle that ends.
+                static_cast<void>(queue_->consumers_.fetch_sub(1, std::memory_order_release));
             }
         }
 
@@ -863,7 +872,7 @@ public:
         /// Lock-free.
         std::optional<T> try_pop() noexcept {
             Lscq &queue = *queue_;
-            for (;;) {
+            while (true) {
                 Segment *head = hazard_.protect(queue.head_.value);
                 if (std::optional<T> value = head->ring.pop_any()) {
                     hazard_.clear();
@@ -889,8 +898,8 @@ public:
                 // participant already moved it, the exchange fails and reads that
                 // move.
                 Segment *tail_expected = head;
-                queue.tail_.value.compare_exchange_strong(tail_expected, next, std::memory_order_seq_cst,
-                                                          std::memory_order_seq_cst);
+                static_cast<void>(queue.tail_.value.compare_exchange_strong(
+                    tail_expected, next, std::memory_order_seq_cst, std::memory_order_seq_cst));
                 Segment *expected = head;
                 if (queue.head_.value.compare_exchange_strong(expected, next, std::memory_order_seq_cst,
                                                               std::memory_order_seq_cst)) {
@@ -918,7 +927,8 @@ public:
         }
         std::optional<typename Domain::Hazard> hazard = domain_.acquire();
         if (!hazard) {
-            producers_.fetch_sub(1, std::memory_order_release);
+            // The place goes back; the count it was is of no use.
+            static_cast<void>(producers_.fetch_sub(1, std::memory_order_release));
             return std::nullopt;
         }
         return std::optional<Producer>(std::in_place, Token{}, *this, std::move(*hazard));
@@ -933,7 +943,8 @@ public:
         }
         std::optional<typename Domain::Hazard> hazard = domain_.acquire();
         if (!hazard) {
-            consumers_.fetch_sub(1, std::memory_order_release);
+            // The place goes back; the count it was is of no use.
+            static_cast<void>(consumers_.fetch_sub(1, std::memory_order_release));
             return std::nullopt;
         }
         return std::optional<Consumer>(std::in_place, Token{}, *this, std::move(*hazard));

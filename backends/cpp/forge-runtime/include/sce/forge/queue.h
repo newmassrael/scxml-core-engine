@@ -129,6 +129,8 @@ template <typename T> union Slot {
 
     Slot(const Slot &) = delete;
     Slot &operator=(const Slot &) = delete;
+    Slot(Slot &&) = delete;
+    Slot &operator=(Slot &&) = delete;
 };
 
 /// Put an element back into the object it was moved out of. `destination` was
@@ -136,8 +138,8 @@ template <typename T> union Slot {
 /// from `source`; the element type is only required to be nothrow-move-
 /// constructible, not assignable. A refused push uses it to leave the caller's
 /// argument holding the element it passed, as the contract says.
-template <typename T> void give_back(T &destination, T &&source) noexcept {
-    destination.~T();
+template <typename T> void give_back(T &destination, std::remove_reference_t<T> &&source) noexcept {
+    std::destroy_at(std::addressof(destination));
     ::new (static_cast<void *>(std::addressof(destination))) T(std::move(source));
 }
 
@@ -146,7 +148,7 @@ template <typename T> void give_back(T &destination, T &&source) noexcept {
 /// and no concurrent request can be refused on account of it.
 inline bool take_place(std::atomic<std::size_t> &alive, std::size_t limit) noexcept {
     std::size_t seen = alive.load(std::memory_order_relaxed);
-    for (;;) {
+    while (true) {
         if (seen >= limit) {
             return false;
         }
@@ -190,7 +192,7 @@ public:
         std::size_t head = head_.value.load(std::memory_order_acquire);
         const std::size_t tail = tail_.value.load(std::memory_order_acquire);
         while (head != tail) {
-            slot(head).value_.~T();
+            std::destroy_at(std::addressof(slot(head).value_));
             head = next(head);
         }
     }
@@ -302,9 +304,8 @@ public:
             // The slot at `head_` is inside [head, tail), so it holds a pushed
             // element, and the producer does not reuse it until the store
             // below returns it.
-            T &stored = queue.slot(head_).value_;
-            std::optional<T> value(std::move(stored));
-            stored.~T();
+            std::optional<T> value(std::move(queue.slot(head_).value_));
+            std::destroy_at(std::addressof(queue.slot(head_).value_));
             head_ = next(head_);
             // Release: the read of the slot happens-before the producer's
             // reuse of it, by any producer that acquires this index.
@@ -363,7 +364,7 @@ private:
     detail::Padded<std::atomic<std::size_t>> tail_;
     std::atomic<bool> producer_claimed_{false};
     std::atomic<bool> consumer_claimed_{false};
-    detail::Slot<T> slots_[N];
+    std::array<detail::Slot<T>, N> slots_;
 };
 
 // ─────────────────────────────── SCQ ring ───────────────────────────────
@@ -391,9 +392,9 @@ constexpr bool at_or_before(std::uint64_t x, std::uint64_t y) noexcept {
     return static_cast<std::int64_t>(x - y) <= 0;
 }
 
-constexpr unsigned log2_exact(std::size_t power_of_two) noexcept {
-    unsigned order = 0;
-    while (power_of_two > 1) {
+constexpr std::uint32_t log2_exact(std::size_t power_of_two) noexcept {
+    std::uint32_t order = 0U;
+    while (power_of_two > 1U) {
         power_of_two >>= 1;
         ++order;
     }
@@ -413,16 +414,16 @@ template <std::size_t R> class Ring {
     /// The bits an index occupies.
     static constexpr std::uint64_t kIndexMask = kEntries - 1;
     /// The index bits and the IsSafe bit: everything below the cycle.
-    static constexpr std::uint64_t kLowMask = 2 * kEntries - 1;
+    static constexpr std::uint64_t kLowMask = (2U * kEntries) - 1U;
     /// log2(2R).
-    static constexpr unsigned kEntryOrder = log2_exact(R) + 1;
+    static constexpr std::uint32_t kEntryOrder = log2_exact(R) + 1U;
     /// Threshold after an enqueue: 3R - 1 failed dequeues are enough to show
     /// that an empty-looking ring is empty.
-    static constexpr std::int64_t kThreshold = 3 * static_cast<std::int64_t>(R) - 1;
+    static constexpr std::int64_t kThreshold = (3 * static_cast<std::int64_t>(R)) - 1;
     /// How many entries one 64-byte cache line holds, as a power of two.
     /// Consecutive tickets are spread over lines by rotating the ticket's
     /// bits by this much; a ring smaller than a line does not rotate.
-    static constexpr unsigned kLineShift = 3;
+    static constexpr std::uint32_t kLineShift = 3U;
     /// How often a dequeue that found an entry still empty looks again before
     /// it makes the entry unusable for the enqueue that owns it. Bounded, so
     /// the operation stays lock-free. Past the first look again, it looks only
@@ -437,7 +438,7 @@ template <std::size_t R> class Ring {
     /// runtime takes as a parameter: a model checker explores every iteration of
     /// the loop it bounds, so a check of the segmented queue's retirement, which
     /// makes a dequeue walk an empty ring, needs to say how many looks it models.
-    static constexpr unsigned kSpins = SCE_QUEUE_SCQ_SPINS;
+    static constexpr std::uint32_t kSpins = SCE_QUEUE_SCQ_SPINS;
     /// The tail's top bit, set once the ring is closed: an enqueue that takes a
     /// ticket from a closed tail gets the bit back and puts nothing on the ring.
     /// This is the finalize bit of Nikolaev's LSCQ, which a `segmented` queue uses
@@ -478,7 +479,8 @@ public:
     /// it unusable, which sends that enqueue to the next ticket and so to a
     /// refusal.
     void close() noexcept {
-        tail_.value.fetch_or(kFin, std::memory_order_acq_rel);
+        // The word as it was is of no use: the bit is set whatever it held.
+        static_cast<void>(tail_.value.fetch_or(kFin, std::memory_order_acq_rel));
     }
 
     /// Put `index` on the ring, or return `false`, putting nothing, when the ring
@@ -486,7 +488,7 @@ public:
     /// it, and an enqueue that finds its entry unusable takes the next ticket.
     bool enqueue(std::size_t index) noexcept {
         const std::uint64_t stored = static_cast<std::uint64_t>(index) ^ kIndexMask;
-        for (;;) {
+        while (true) {
             // Looking first keeps a closed ring's tail from counting attempts
             // that cannot succeed; the ticket's own bit is what decides.
             if ((tail_.value.load(std::memory_order_acquire) & kFin) != 0) {
@@ -501,12 +503,12 @@ public:
             std::uint64_t seen = slot.load(std::memory_order_acquire);
             // The entry is ours to fill when it is empty, from an earlier
             // cycle, and either safe or not yet passed by the head.
-            for (;;) {
+            while (true) {
                 const std::uint64_t entry_cycle = seen | kLowMask;
                 const bool usable =
                     before(entry_cycle, ticket_cycle) &&
-                    (seen == entry_cycle || (seen == (entry_cycle ^ kEntries) &&
-                                             at_or_before(head_.value.load(std::memory_order_acquire), tail)));
+                    ((seen == entry_cycle) || ((seen == (entry_cycle ^ kEntries)) &&
+                                               at_or_before(head_.value.load(std::memory_order_acquire), tail)));
                 if (!usable) {
                     break;
                 }
@@ -538,7 +540,7 @@ public:
     /// retired only after this answers `std::nullopt`: until then an element may
     /// still arrive in it.
     std::optional<std::size_t> dequeue_drained() noexcept {
-        assert((tail_.value.load(std::memory_order_acquire) & kFin) != 0 &&
+        assert(((tail_.value.load(std::memory_order_acquire) & kFin) != 0U) &&
                "only a closed ring has a fixed tail to walk to");
         return dequeue_by(false);
     }
@@ -546,12 +548,12 @@ public:
 private:
     /// The dequeue; `by_threshold` says whether the threshold may end it early.
     std::optional<std::size_t> dequeue_by(bool by_threshold) noexcept {
-        if (by_threshold && threshold_.value.load(std::memory_order_seq_cst) < 0) {
+        if (by_threshold && (threshold_.value.load(std::memory_order_seq_cst) < 0)) {
             return std::nullopt;
         }
-        for (;;) {
+        while (true) {
             const std::uint64_t head = head_.value.fetch_add(1, std::memory_order_acq_rel);
-            if (const std::optional<std::size_t> taken = look(entry_at(map(head)), head)) {
+            if (const std::optional<std::size_t> taken = look(head)) {
                 return taken;
             }
 
@@ -559,11 +561,12 @@ private:
             if (at_or_before(tail & ~kFin, head + 1)) {
                 catch_up(tail, head + 1);
                 if (by_threshold) {
-                    threshold_.value.fetch_sub(1, std::memory_order_acq_rel);
+                    // Counted: the answer is empty whatever the count was.
+                    static_cast<void>(threshold_.value.fetch_sub(1, std::memory_order_acq_rel));
                 }
                 return std::nullopt;
             }
-            if (by_threshold && threshold_.value.fetch_sub(1, std::memory_order_acq_rel) <= 0) {
+            if (by_threshold && (threshold_.value.fetch_sub(1, std::memory_order_acq_rel) <= 0)) {
                 return std::nullopt;
             }
         }
@@ -572,7 +575,7 @@ private:
     template <std::size_t... P>
     constexpr Ring(std::size_t filled, std::index_sequence<P...>) noexcept
         : head_(0), threshold_(filled == 0 ? -1 : kThreshold), tail_(static_cast<std::uint64_t>(filled)),
-          entries_{initial(P, filled)...} {}
+          entries_{{initial(P, filled)...}} {}
 
     /// What the entry at `position` holds in a ring built with `filled`
     /// indices: the first `filled` tickets' entries hold index `ticket` in
@@ -590,30 +593,31 @@ private:
     /// index when the entry was this ticket's (and the entry is left empty in
     /// the same cycle), `std::nullopt` when the ticket found nothing and the
     /// caller goes on to the empty check.
-    std::optional<std::size_t> look(std::atomic<std::uint64_t> &slot, std::uint64_t ticket) noexcept {
+    std::optional<std::size_t> look(std::uint64_t ticket) noexcept {
+        std::atomic<std::uint64_t> &slot = entry_at(map(ticket));
         const std::uint64_t ticket_cycle = (ticket << 1) | kLowMask;
-        unsigned spins = 0;
+        std::uint32_t spins = 0U;
         // Whether an enqueue holds this ticket, asked once, before the second
         // look again: the tail only moves on, so an enqueue that holds it then
         // is the only one a look could wait for.
         std::optional<bool> held;
-        for (;;) {
+        while (true) {
             std::uint64_t seen = slot.load(std::memory_order_acquire);
-            for (;;) {
+            while (true) {
                 const std::uint64_t entry_cycle = seen | kLowMask;
                 if (entry_cycle == ticket_cycle) {
                     // The entry is this ticket's: take its index and leave the
-                    // entry empty in the same cycle.
-                    slot.fetch_or(kIndexMask, std::memory_order_acq_rel);
+                    // entry empty in the same cycle. The word the OR returns is
+                    // not used: `seen` already holds the index.
+                    static_cast<void>(slot.fetch_or(kIndexMask, std::memory_order_acq_rel));
                     return static_cast<std::size_t>(seen & kIndexMask);
                 }
-                std::uint64_t replacement;
-                if ((seen | kEntries) != entry_cycle) {
+                const bool occupied = (seen | kEntries) != entry_cycle;
+                if (occupied) {
                     // It holds an index of another cycle: mark it unsafe, so
                     // no enqueue of this cycle's ticket fills the entry behind
                     // the head. Already unsafe: nothing to do.
-                    replacement = seen & ~kEntries;
-                    if (seen == replacement) {
+                    if (seen == (seen & ~kEntries)) {
                         return std::nullopt;
                     }
                 } else {
@@ -621,15 +625,15 @@ private:
                     // be about to fill it; look a few times, then move the
                     // entry to this cycle so that enqueue fails.
                     if (++spins <= kSpins) {
-                        if (spins > 1 && !held) {
+                        if ((spins > 1U) && !held) {
                             held = before(ticket, tail_.value.load(std::memory_order_acquire) & ~kFin);
                         }
-                        if (spins == 1 || *held) {
+                        if ((spins == 1U) || *held) {
                             break;  // look again from a fresh read
                         }
                     }
-                    replacement = ticket_cycle ^ ((~seen) & kEntries);
                 }
+                const std::uint64_t replacement = occupied ? (seen & ~kEntries) : (ticket_cycle ^ ((~seen) & kEntries));
                 if (!before(entry_cycle, ticket_cycle)) {
                     return std::nullopt;
                 }
@@ -664,7 +668,7 @@ private:
     Padded<std::atomic<std::int64_t>> threshold_;
     /// Next ticket an enqueue takes.
     Padded<std::atomic<std::uint64_t>> tail_;
-    std::atomic<std::uint64_t> entries_[2 * R];
+    std::array<std::atomic<std::uint64_t>, 2U * R> entries_;
 };
 
 }  // namespace detail
@@ -724,7 +728,7 @@ public:
         // No handle is alive, so every index on the allocated ring names a
         // slot that holds a pushed element nobody popped.
         while (const std::optional<std::size_t> index = allocated_.dequeue()) {
-            slots_[*index].value_.~T();
+            std::destroy_at(std::addressof(slots_[*index].value_));
         }
     }
 
@@ -755,7 +759,8 @@ public:
 
         ~Producer() {
             if (queue_ != nullptr) {
-                queue_->producers_.fetch_sub(1, std::memory_order_release);
+                // The count it was is of no use to a handle that ends.
+                static_cast<void>(queue_->producers_.fetch_sub(1, std::memory_order_release));
             }
         }
 
@@ -780,7 +785,6 @@ public:
             // be refused.
             const bool taken = queue.put(*index, value);
             assert(taken && "a bounded queue's allocated ring is never closed");
-            (void)taken;
             return PushStatus::Ok;
         }
 
@@ -808,7 +812,8 @@ public:
 
         ~Consumer() {
             if (queue_ != nullptr) {
-                queue_->consumers_.fetch_sub(1, std::memory_order_release);
+                // The count it was is of no use to a handle that ends.
+                static_cast<void>(queue_->consumers_.fetch_sub(1, std::memory_order_release));
             }
         }
 
@@ -871,7 +876,7 @@ private:
         // The enqueue was refused, so the index is still ours and the slot still
         // holds the element. Put it back where it came from.
         detail::give_back(value, std::move(stored));
-        stored.~T();
+        std::destroy_at(std::addressof(stored));
         [[maybe_unused]] const bool returned = free_.enqueue(index);
         assert(returned && "the free ring is never closed");
         return false;
@@ -903,9 +908,8 @@ private:
         // The index came off the allocated ring, so the slot holds a pushed
         // element and no other participant holds the slot until the enqueue below
         // hands it on.
-        T &stored = slots_[index].value_;
-        std::optional<T> value(std::move(stored));
-        stored.~T();
+        std::optional<T> value(std::move(slots_[index].value_));
+        std::destroy_at(std::addressof(slots_[index].value_));
         [[maybe_unused]] const bool returned = free_.enqueue(index);
         assert(returned && "the free ring is never closed");
         return value;
@@ -932,7 +936,7 @@ private:
     std::atomic<std::size_t> producers_{0};
     /// How many consumer handles are alive.
     std::atomic<std::size_t> consumers_{0};
-    detail::Slot<T> slots_[N];
+    std::array<detail::Slot<T>, N> slots_;
 };
 
 // ───────────────────────── Vyukov intrusive list ─────────────────────────
