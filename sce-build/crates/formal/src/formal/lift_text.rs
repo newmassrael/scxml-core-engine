@@ -683,6 +683,7 @@ mod tests {
                 "steps".to_string(),
                 Held::List {
                     elem: Box::new(shape),
+                    least: 0,
                     bound: 4,
                 },
             )],
@@ -806,6 +807,7 @@ mod tests {
                     "pre".to_string(),
                     Held::List {
                         elem: Box::new(identifier()),
+                        least: 0,
                         bound: 16,
                     },
                 ),
@@ -813,6 +815,7 @@ mod tests {
                     "build".to_string(),
                     Held::List {
                         elem: Box::new(Held::Text { bound: 64 }),
+                        least: 0,
                         bound: 16,
                     },
                 ),
@@ -1157,6 +1160,7 @@ mod tests {
                     "many".to_string(),
                     Held::List {
                         elem: text(),
+                        least: 0,
                         bound: 4,
                     },
                 ),

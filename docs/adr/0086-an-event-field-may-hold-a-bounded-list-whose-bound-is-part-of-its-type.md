@@ -1769,6 +1769,8 @@ the spelling's own tests.
     raising and a changed bound are not; each runtime's reader refuses one short with `tooFew`, its pointer and
     bound, on the shared table `tests/json_text/payload_refusal.json`, which gains `min` in its type descriptor;
     each writer's check refuses one short; the parser refuses each misplaced count; the goldens of the two codes.
+16. **The model (added 2027-01-02).** The model of a `sce-static` document holds such a list between its two counts,
+    and holds a send to the count the place does not prove, item 6's check (ADR 0156, D17).
 
 ### 16. No collection is unbounded, and the deployment chooses where each keeps its elements (amended 2026-11-28, accepted 2026-11-29)
 

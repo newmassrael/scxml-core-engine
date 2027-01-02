@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/adr/0115, D15: the tray of tray.scxml filled with one thing or two,
+     emptied, handed on and begun again from outside, in any order, and no
+     count of them: its properties assume the environment waits for it to
+     settle. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="exploration" name="tray_exploration">
+  <sce:machine src="tray.scxml"/>
+  <sce:outside>
+    <sce:event name="tray.filled">
+      <sce:value>{"things": [7]}</sce:value>
+      <sce:value>{"things": [7, 8]}</sce:value>
+    </sce:event>
+    <sce:event name="empty"/>
+    <sce:event name="hand"/>
+    <sce:event name="again"/>
+  </sce:outside>
+</scxml>

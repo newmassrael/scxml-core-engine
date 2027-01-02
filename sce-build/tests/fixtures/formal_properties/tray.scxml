@@ -1,0 +1,39 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/adr/0086, section 15: a tray filled with a list of a lower count,
+     emptied, and handed on by a send whose field states one. What the tray
+     holds states none, so the send holds the count as it runs: an empty tray
+     hands on nothing and the machine is told error.execution. Either way it
+     begins again with what it holds. Its properties are tray_properties.scxml.
+     -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" datamodel="sce-static" name="tray" initial="standing">
+  <sce:import kind="event-schema" src="tray_filled.scxml" as="Filled"/>
+  <sce:import kind="event-schema" src="tray_handed.scxml" as="Handed"/>
+  <datamodel>
+    <data id="held" sce:type="list&lt;uint8&gt;[2]" sce:direction="out"/>
+    <data id="given" sce:type="list&lt;uint8&gt;[4]" sce:direction="out"/>
+  </datamodel>
+  <state id="standing">
+    <transition event="tray.filled">
+      <assign location="held" expr="_event.data.things"/>
+    </transition>
+    <transition event="empty">
+      <sce:clear target="held"/>
+    </transition>
+    <transition event="hand">
+      <send event="tray.handed" target="#_internal">
+        <param name="things" expr="held"/>
+      </send>
+    </transition>
+    <transition event="tray.handed" target="handed">
+      <assign location="given" expr="_event.data.things"/>
+    </transition>
+    <transition event="error.execution" target="refused"/>
+  </state>
+  <state id="handed">
+    <transition event="again" target="standing"/>
+  </state>
+  <state id="refused">
+    <transition event="again" target="standing"/>
+  </state>
+</scxml>

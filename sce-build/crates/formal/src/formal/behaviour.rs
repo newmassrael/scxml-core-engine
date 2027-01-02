@@ -2387,6 +2387,7 @@ mod tests {
         assert_eq!(saved(&object, &printed("<<1>>")), None);
         let picked = Held::List {
             elem: Box::new(int(false, 8)),
+            least: 0,
             bound: 3,
         };
         assert_eq!(

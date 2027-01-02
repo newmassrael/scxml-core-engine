@@ -227,10 +227,12 @@ pub enum Held {
     Bytes {
         bound: u32,
     },
-    /// A list of `list<T>[bound]`, as the sequence of its elements, at most
-    /// `bound` of them (Values.tla's `IsList`).
+    /// A list of `list<T>[least..bound]`, as the sequence of its elements, at
+    /// least `least` of them (docs/adr/0086, section 15), 0 where its type
+    /// states no lower count, and at most `bound` (Values.tla's `IsList`).
     List {
         elem: Box<Held>,
+        least: u32,
         bound: u32,
     },
     /// A map of `map<K, V>[bound]` (docs/adr/0108, D1 and D2), as the
@@ -297,6 +299,7 @@ enum HeldKey<'a> {
     },
     List {
         elem: &'a Held,
+        least: u32,
         bound: u32,
     },
     Map {
@@ -346,8 +349,9 @@ impl Held {
             Held::Optional(held) => HeldKey::Optional(held),
             Held::Text { bound } => HeldKey::Text { bound: *bound },
             Held::Bytes { bound } => HeldKey::Bytes { bound: *bound },
-            Held::List { elem, bound } => HeldKey::List {
+            Held::List { elem, least, bound } => HeldKey::List {
                 elem,
+                least: *least,
                 bound: *bound,
             },
             Held::Map { key, value, bound } => HeldKey::Map {
@@ -447,6 +451,48 @@ impl Held {
         )
     }
 
+    /// Whether a value of this kind is a list, a map or a set that may hold
+    /// nothing, which one written no value starts as (docs/adr/0108, D1).
+    pub fn starts_empty(&self) -> bool {
+        match self {
+            Held::List { least, .. } => *least == 0,
+            Held::Map { .. } | Held::Set { .. } => true,
+            Held::Integer(_)
+            | Held::Decimal(_)
+            | Held::Boolean
+            | Held::Enum { .. }
+            | Held::Record { .. }
+            | Held::Union { .. }
+            | Held::Optional(_)
+            | Held::Text { .. }
+            | Held::Bytes { .. }
+            | Held::JsonObject { .. } => false,
+        }
+    }
+
+    /// Whether every value of this kind is, as the model holds it, one of the
+    /// kind `place`: the kind itself, or a list, an optional value, a text or
+    /// a byte string whose counts `place` admits (docs/adr/0086, section 5.1,
+    /// as [`crate::forge::value_type::fits`] decides it of two types). A value
+    /// that fits only as another value of the model, a `T` where `place` holds
+    /// an optional one, is none.
+    pub fn stands_as(&self, place: &Held) -> bool {
+        match (self, place) {
+            (
+                Held::List { elem, least, bound },
+                Held::List {
+                    elem: of,
+                    least: needed,
+                    bound: most,
+                },
+            ) => elem.stands_as(of) && needed <= least && bound <= most,
+            (Held::Optional(inner), Held::Optional(of)) => inner.stands_as(of),
+            (Held::Text { bound }, Held::Text { bound: most })
+            | (Held::Bytes { bound }, Held::Bytes { bound: most }) => bound <= most,
+            _ => self == place,
+        }
+    }
+
     /// The list, the map or the set a value of this kind is or holds, at any
     /// depth, in the words a refusal names it by; none for a kind that holds
     /// none.
@@ -483,7 +529,14 @@ impl Held {
             Held::Optional(inner) => format!("optional {}", inner.word()),
             Held::Text { bound } => format!("string[{bound}]"),
             Held::Bytes { bound } => format!("bytes[{bound}]"),
-            Held::List { elem, bound } => format!("list<{}>[{bound}]", elem.word()),
+            Held::List {
+                elem,
+                least: 0,
+                bound,
+            } => format!("list<{}>[{bound}]", elem.word()),
+            Held::List { elem, least, bound } => {
+                format!("list<{}>[{least}..{bound}]", elem.word())
+            }
             Held::Map { key, value, bound } => {
                 format!("map<{}, {}>[{bound}]", key.word(), value.word())
             }
@@ -665,11 +718,9 @@ pub fn held<B: BoundSlot>(ty: &TypeOf<B>, scope: &TypeScope) -> Result<Held, Unh
         // first put, and a set the sequence of its keys in that order.
         TypeOf::List { elem, max } => {
             let bound = counted(max.stated(), &LIST_COUNT)?;
-            if bound.min > 0 {
-                return Err(Unheld::Kind(LIST_OF_A_LOWER_COUNT));
-            }
             Ok(Held::List {
                 elem: Box::new(held(elem, scope)?),
+                least: bound.min,
                 bound: bound.max,
             })
         }
@@ -770,11 +821,6 @@ const SET_COUNT: Uncounted = Uncounted {
     unstated: "a set of no stated bound, which no place of the model holds",
     parameter: "a set of a bound parameter, which a generic document's instance fixes",
 };
-
-/// A list that starts at a lower count holds that many elements no statement
-/// appended (docs/adr/0086, section 15.2).
-const LIST_OF_A_LOWER_COUNT: &str =
-    "a list of a lower count, whose form (docs/adr/0156, D17) no translation writes yet";
 
 /// A map whose type names a comparison is walked in that comparison's order
 /// (docs/adr/0207, D1), and the model holds a map as the sequence of its
@@ -1121,6 +1167,50 @@ mod tests {
         assert_eq!(left_out.field("level"), Some(Some(Unheld::Real)));
         assert!(matches!(left_out.field("IF"), Some(Some(Unheld::Kind(_)))));
         assert_eq!(left_out.field("gone"), None);
+    }
+
+    /// docs/adr/0086, sections 5.1 and 15: a list is held between its two
+    /// counts, and stands in the place of another exactly where each of its
+    /// elements does and both its counts are within the place's. Turns red if
+    /// the lower count is no part of the kind, a list that states one starts
+    /// empty, or a list stands where the place asks more elements or admits
+    /// fewer.
+    #[test]
+    fn a_list_stands_where_its_counts_are_within_the_place_s() {
+        let list = |elem: u32, least: u32, bound: u32| Held::List {
+            elem: Box::new(Held::Text { bound: elem }),
+            least,
+            bound,
+        };
+        let declared = TypeOf::List {
+            elem: Box::new(TypeOf::Text { max: Bound::of(4) }),
+            max: Bound {
+                min: 2,
+                ..Bound::of(3)
+            },
+        };
+        assert_eq!(held(&declared, &TypeScope::default()), Ok(list(4, 2, 3)));
+        assert_eq!(list(4, 2, 3).word(), "list<string[4]>[2..3]");
+        assert_eq!(list(4, 0, 3).word(), "list<string[4]>[3]");
+        assert!(list(4, 0, 3).starts_empty() && !list(4, 2, 3).starts_empty());
+        for (place, stands) in [
+            (list(4, 2, 3), true),
+            (list(4, 0, 3), true),
+            (list(8, 1, 5), true),
+            (list(4, 3, 3), false),
+            (list(4, 2, 2), false),
+            (list(3, 2, 3), false),
+        ] {
+            assert_eq!(list(4, 2, 3).stands_as(&place), stands, "{place:?}");
+            let optional = |held: Held| Held::Optional(Box::new(held));
+            assert_eq!(
+                optional(list(4, 2, 3)).stands_as(&optional(place.clone())),
+                stands,
+                "optional {place:?}"
+            );
+        }
+        let optional = Held::Optional(Box::new(list(4, 2, 3)));
+        assert!(!list(4, 2, 3).stands_as(&optional), "written another way");
     }
 
     /// docs/adr/0207, D1: a map or a set whose type names a comparison is

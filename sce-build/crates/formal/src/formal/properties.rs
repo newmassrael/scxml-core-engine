@@ -9842,6 +9842,27 @@ mod tests {
         }
     }
 
+    /// docs/adr/0086, section 15 and docs/adr/0156, D17: the tray of tray.scxml
+    /// is filled from outside with a list of a lower count, given by each value
+    /// the exploration names, and the send that hands it on holds the count
+    /// the tray does not prove. Turns red if the event carries no data the
+    /// model holds, or the send writes the list with no check.
+    #[test]
+    fn a_tray_is_filled_and_handed_on_by_lists_of_a_lower_count() {
+        let tray = written_of("tray_properties.scxml", "tray_exploration.scxml");
+        let written = format!("{}{}", tray.text, tray.machine.flat);
+        for expected in [
+            "HoldsAtLeast(1, data.held)",
+            "[things |-> <<7>>]",
+            "[things |-> <<7, 8>>]",
+        ] {
+            assert!(
+                written.contains(expected),
+                "missing {expected:?} in\n{written}"
+            );
+        }
+    }
+
     /// docs/adr/0214, the amendment of 2026-12-09, S21: the desk
     /// teller_desk.scxml is told what its child answers by a target the child
     /// computes: the answer is an event of the desk's own table, and the

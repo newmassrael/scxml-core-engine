@@ -564,6 +564,10 @@ if [[ "$MODE" == whole || "$MODE" == fixtures ]]; then
     # decimals, read from any price on.
     judge_properties price_desk_properties.scxml price_desk_exploration.scxml 0 \
         "every property holds as judged"
+    # docs/adr/0086, section 15: a list of a lower count is filled from outside, and
+    # the send of one holds the count that what it sends does not prove.
+    judge_properties tray_properties.scxml tray_exploration.scxml 0 \
+        "every property holds as judged"
     # docs/adr/0214, S21: a child that computes the target it answers by, which
     # it declares to be its parent, is composed as one that writes it.
     judge_properties teller_desk_properties.scxml teller_desk_exploration.scxml 0 \

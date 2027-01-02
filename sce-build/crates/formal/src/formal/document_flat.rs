@@ -4648,6 +4648,7 @@ mod tests {
         assert_eq!(Held::Boolean.longest_sequence(), 0);
         let list = Held::List {
             elem: Box::new(Held::Text { bound: 3 }),
+            least: 0,
             bound: 12,
         };
         assert_eq!(list.longest_sequence(), 12);

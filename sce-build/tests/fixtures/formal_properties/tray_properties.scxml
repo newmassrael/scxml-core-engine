@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/adr/0115, D15 and docs/adr/0086, section 15: what the tray of
+     tray.scxml promises: what it hands on holds one thing at least (TRAY-1),
+     a hand is refused of an empty tray alone (TRAY-2), and from wherever it is
+     it can come to each (TRAY-3, TRAY-4), which a count of the events that
+     come would cut: the environment waits for it to settle, uncounted. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="properties" name="tray_properties">
+  <sce:machine src="tray.scxml"/>
+  <sce:assume>
+    <sce:arrival when="settled"/>
+  </sce:assume>
+  <sce:guarantee>
+    <sce:always req="TRAY-1" cond="!In('handed') || len(given) >= 1"/>
+    <sce:always req="TRAY-2" cond="!In('refused') || len(held) === 0"/>
+    <sce:possible req="TRAY-3" cond="In('handed')"/>
+    <sce:possible req="TRAY-4" cond="In('refused')"/>
+  </sce:guarantee>
+</scxml>

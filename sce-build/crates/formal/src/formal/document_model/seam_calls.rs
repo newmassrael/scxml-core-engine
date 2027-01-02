@@ -42,8 +42,8 @@ use crate::model::{Invoke, Param, UnsupportedInvokeInfo};
 use super::super::seam_model::{CallClause, CallContract, CallPlaces, CallReader};
 use super::super::static_terms::{self, Computation, Printed, Printer};
 use super::{
-    case_text, event_tag, expression_refusal, fitted, is_tla_identifier, of_one_form, record_type,
-    tla_string, Construct, Held, Role, TlaForm, Writer, NO_ORIGIN,
+    case_text, event_tag, expression_refusal, fitted, is_tla_identifier, record_type, tla_string,
+    Construct, Held, Role, TlaForm, Writer, NO_ORIGIN,
 };
 
 /// The part that the seams a document calls keep their contracts: each
@@ -1024,16 +1024,13 @@ impl<'m> Writer<'m> {
             // section 5.1), so the call takes the variable's value as it is.
             // Validation refuses any other argument where the call is
             // written; the model refuses one of a document it reads unread.
-            if let Held::List { bound, .. } = &held {
+            if matches!(held, Held::List { .. }) {
                 let named = text.trim();
                 let fits = self
                     .statics
                     .as_ref()
                     .and_then(|statics| statics.held.get(named))
-                    .is_some_and(|kind| {
-                        matches!(kind, Held::List { bound: of, .. } if of <= bound)
-                            && of_one_form(kind, &held)
-                    });
+                    .is_some_and(|kind| kind.stands_as(&held));
                 if fits {
                     types.push(format!("{name}: {}", held.snowcat()));
                     values.push((name.clone(), Computation::Data(named.to_string())));
@@ -1348,14 +1345,15 @@ impl<'m> Writer<'m> {
 
 /// The kind a parameter or a result of a seam's call is of, where a call's
 /// model holds a value of it: none for a type the model holds no form of, for
-/// a map or a set, and for a list of a collection or a collection inside a
-/// record, which no call of a seam explores a value of. A list of a count of
+/// a map or a set, for a list of a lower count, an array of a fixed length
+/// among them, which no variable proves, and for a list of a collection or a
+/// collection inside a record, which no call of a seam explores a value of. A list of a count of
 /// a value that holds none is the argument the chart gives by the list
 /// variable's name, which no outcome explores (docs/adr/0212, the order of
 /// work, step 6).
 fn modelled(held: Result<Held, static_terms::Unheld>) -> Option<Held> {
     held.ok().filter(|held| match held {
-        Held::List { elem, .. } => elem.collection().is_none(),
+        Held::List { elem, least, .. } => *least == 0 && elem.collection().is_none(),
         other => other.collection().is_none(),
     })
 }

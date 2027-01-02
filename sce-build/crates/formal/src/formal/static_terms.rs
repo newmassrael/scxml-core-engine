@@ -291,6 +291,9 @@ pub enum Computation {
     /// A byte string stored where `bytes[n]` is declared: it must fit the
     /// bound (Checked.tla's `StoreBytes`).
     StoreBytes(u32, Box<Computation>),
+    /// A list sent into a field that states a lower count the list's place
+    /// does not prove: it must hold as many (Checked.tla's `HoldsAtLeast`).
+    HoldsAtLeast(u32, Box<Computation>),
     /// A variable a `<foreach>` binds in its body, read there: its item, its
     /// index or the key of a map's entry, as the term the model's fold names
     /// it by, with its kind.
@@ -372,6 +375,7 @@ impl Computation {
             | Computation::Tag(inner, _)
             | Computation::StoreText(_, inner)
             | Computation::StoreBytes(_, inner)
+            | Computation::HoldsAtLeast(_, inner)
             | Computation::IntegerText(inner)
             | Computation::CoefficientText(_, inner)
             | Computation::TextTest { text: inner, .. }
@@ -483,6 +487,14 @@ impl Computation {
             // A text stored is held within the bound of the place it lands in.
             Computation::StoreText(bound, _) => Some(Held::Text { bound: *bound }),
             Computation::StoreBytes(bound, _) => Some(Held::Bytes { bound: *bound }),
+            Computation::HoldsAtLeast(least, list) => match list.held(reading)? {
+                Held::List { elem, bound, .. } => Some(Held::List {
+                    elem,
+                    least: *least,
+                    bound,
+                }),
+                _ => None,
+            },
             Computation::Coefficient(_, ty) | Computation::Decimal { ty, .. } => {
                 Some(Held::Decimal(*ty))
             }
@@ -2417,6 +2429,12 @@ impl<'n> Printer<'n> {
                     Printed::answered(format!("StoreBytes({bound}, {})", values[0]))
                 })
             }
+            Computation::HoldsAtLeast(least, inner) => {
+                let printed = self.print(inner, at);
+                self.sequence(vec![printed], |values| {
+                    Printed::answered(format!("HoldsAtLeast({least}, {})", values[0]))
+                })
+            }
             Computation::Absent => Printed::value("Absent".to_string()),
             Computation::Present(inner) => {
                 self.wrapped(inner, at, |value| format!("Present({value})"))
@@ -2793,7 +2811,7 @@ mod tests {
                 .parse_file_text(
                     r#"<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
                             version="1.0" datamodel="sce-static" initial="a">
-                        <sce:import kind="event-schema" src="event_counted.scxml" as="Counted"/>
+                        <sce:import kind="event-schema" src="schema_reading.scxml" as="Reading"/>
                         <state id="a"/>
                     </scxml>"#,
                     &path,
@@ -2801,18 +2819,18 @@ mod tests {
                 .expect("the document is valid")
         };
         let payloads = crate::forge::held_kinds::event_payloads(&model);
-        let left_out = payloads["counted.sent"]
+        let left_out = payloads["reading.taken"]
             .as_ref()
-            .expect_err("a list of a lower count");
+            .expect_err("a binary floating number");
         let (variables, unheld, states) = (BTreeMap::new(), BTreeSet::new(), BTreeSet::new());
         let (enums, algorithms) = (BTreeMap::new(), Callees::new());
         let types = TypeScope::default();
-        let fields = [("hops".to_string(), Held::Boolean)];
+        let fields = [("sensor".to_string(), Held::Boolean)];
         let held = Carried::Held(Payload {
             fields: &fields,
             record: "DocData1",
-            schema: "Counted",
-            identity: "Counted",
+            schema: "Reading",
+            identity: "Reading",
         });
         let read = |text: &str, payload: Option<Carried<'_>>| {
             let reading = Reading {
@@ -2835,8 +2853,7 @@ mod tests {
             read("_event.data", Some(Carried::LeftOut(left_out))),
             Err(why(
                 "`_event.data` is not held: the model holds none of the event's data, whose \
-                 field `kept` holds a list of a lower count, whose form (docs/adr/0156, D17) no \
-                 translation writes yet"
+                 field `value` holds a binary floating number, which the model holds no form of"
             ))
         );
     }
@@ -3045,6 +3062,7 @@ mod tests {
                     },
                 )],
             }),
+            least: 0,
             bound: 3,
         };
         for relation in [Relation::Equal, Relation::NotEqual] {
@@ -3065,6 +3083,7 @@ mod tests {
                 "tags".to_string(),
                 Held::List {
                     elem: Box::new(Held::Boolean),
+                    least: 0,
                     bound: 2,
                 },
             )],
@@ -3130,6 +3149,7 @@ mod tests {
                     "features".to_string(),
                     Held::List {
                         elem: Box::new(Held::Text { bound: 32 }),
+                        least: 0,
                         bound: 32,
                     },
                 ),

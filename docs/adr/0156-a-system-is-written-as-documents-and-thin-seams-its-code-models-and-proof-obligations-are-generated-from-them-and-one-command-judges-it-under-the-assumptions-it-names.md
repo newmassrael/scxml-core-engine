@@ -115,6 +115,7 @@
   waiting for ever.
 - Amended by: ADR 0214 (its amendment of 2026-12-11, D21): D6 as built, item 2, a text a map gives by `value` is
   written as the model holds a text, its code points, and no longer as a TLA+ string.
+- Amended 2027-01-02: D17's list of a lower count is held, where it was refused by name ("A list of a lower count").
 - Amended by: ADR 0162 (its step 9, 2027-01-02): D17's `Construct::Decimal` is lifted. A decimal is its coefficient, an
   integer, its operations those of `docs/formal/Decimal.tla`, which stands between `Checked.tla` and `Map.tla`; an
   exploration and a violation name one by its canonical text.
@@ -1620,7 +1621,16 @@ and two items are built otherwise than D17 wrote them.
 - **Built otherwise than D17 wrote it.** D17 writes a statement at a nested target (ADR 0108 D12); as built, a
   statement that writes a list, a map or a set held inside another value is refused by name, and only a `<data>` is
   written. D17's second encoding holds none of the three: `--jani` refuses each by its kind.
-- **Refused by name**, each lifted by its own step: a list of a lower count (ADR 0086, section 15); an append with
+- **A list of a lower count** (ADR 0086, section 15; written 2027-01-02, refused by name until then) is the same
+  sequence, held between its two counts: the type invariant asks both, a value the exploration names with too few
+  elements is refused as one with too many is, and a list stands in every place its type fits, its elements' bounds
+  among them (`Held::stands_as`, the rule of `value_type::fits`), where a place took only a list of its own type
+  before. No variable states a lower count (section 15, item 7), so a list a variable holds proves none, and the one
+  statement that may ask for more than the place proves is a send (item 6): the model holds the count as the send
+  runs (Checked.tla's `HoldsAtLeast`), and a list short of it fails `precondition`, the event not sent and
+  `error.execution` raised, as each lane's `holds_at_least` does. A seam's parameter of a lower count stays refused: a
+  call hands over a list variable, which proves none. The fixture's `tray.scxml` is judged under TLC to hold.
+- **Refused by name**, each lifted by its own step: an append with
   `on-full`, `limit` or `outcome` (ADR 0157 D4); a put with no key, of a value into a set, or with no `expr` into a
   map of values that are no list, map or set; an `outcome` that names no `<data>` of the standard enum; a host
   action's argument and a seam's parameter or result that holds a list, a map or a set; a send whose id the machine

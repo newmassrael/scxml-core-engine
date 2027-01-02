@@ -451,6 +451,7 @@ impl Translator<'_> {
                     }
                     let held = Held::List {
                         elem: Box::new(elem),
+                        least: 0,
                         bound: *len,
                     };
                     (held, values)
@@ -677,6 +678,7 @@ fn parameter_kind(ty: &AlgorithmValueType, scope: &TypeScope) -> Result<Held, St
             };
             Ok(Held::List {
                 elem: Box::new(kind_of(elem, scope)?),
+                least: 0,
                 bound,
             })
         }
@@ -709,6 +711,7 @@ fn built_kind(
     };
     Ok(Held::List {
         elem: Box::new(kind_of(elem, scope)?),
+        least: 0,
         bound,
     })
 }
@@ -1319,7 +1322,7 @@ impl<'b> Body<'b, '_> {
     ) -> Result<String, String> {
         let bound = match self.reading.variables.get(target) {
             Some(Held::Bytes { bound }) if self.locals.contains(target) => *bound,
-            Some(Held::List { elem, bound }) if self.locals.contains(target) => {
+            Some(Held::List { elem, bound, .. }) if self.locals.contains(target) => {
                 let (elem, bound) = ((**elem).clone(), *bound);
                 return self.list_append(target, &elem, bound, text, state, proven);
             }
@@ -2815,6 +2818,7 @@ mod tests {
                     signed: false,
                     bits: 16,
                 })),
+                least: 0,
                 bound: 4,
             })
         );

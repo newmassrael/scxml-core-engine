@@ -156,6 +156,13 @@ StoreText(n, t) == IF TextSize(t) <= n THEN Ok(t) ELSE Fail(CapacityExceeded)
 \* @type: (Int, Seq(Int)) => Ok(Seq(Int)) | Fail(Str) | Beyond(UNIT);
 StoreBytes(n, b) == IF Len(b) <= n THEN Ok(b) ELSE Fail(CapacityExceeded)
 
+\* A list sent into a field whose type states that it holds at least n
+\* elements (docs/adr/0086, section 15.6), which the type of the place it is
+\* read from does not prove: it must hold them, else the send fails
+\* precondition.
+\* @type: (Int, Seq(a)) => Ok(Seq(a)) | Fail(Str) | Beyond(UNIT);
+HoldsAtLeast(n, xs) == IF n <= Len(xs) THEN Ok(xs) ELSE Fail(Precondition)
+
 \* The byte of the byte string b at the index i, counted from 0, as every lane
 \* reads b[i]: out-of-range at an index outside it.
 \* @type: (Seq(Int), Int) => Ok(Int) | Fail(Str) | Beyond(UNIT);

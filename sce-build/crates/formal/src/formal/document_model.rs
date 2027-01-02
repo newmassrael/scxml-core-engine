@@ -1406,7 +1406,7 @@ impl TlaForm for Held {
             Held::Text { bound }
             | Held::Bytes { bound }
             | Held::JsonObject { bytes: bound, .. } => *bound,
-            Held::List { elem, bound } | Held::Set { key: elem, bound } => {
+            Held::List { elem, bound, .. } | Held::Set { key: elem, bound } => {
                 (*bound).max(elem.longest_sequence())
             }
             Held::Map { key, value, bound } => (*bound)
@@ -1471,11 +1471,14 @@ impl TlaForm for Held {
                 },
             ),
             Held::Optional(_) => "Absent".to_string(),
-            Held::Text { .. }
-            | Held::Bytes { .. }
-            | Held::List { .. }
-            | Held::Map { .. }
-            | Held::Set { .. } => "<<>>".to_string(),
+            // A list of a lower count holds as many of its element's start.
+            Held::List { elem, least, .. } => {
+                let held: Vec<String> = (0..*least).map(|_| elem.start()).collect();
+                format!("<<{}>>", held.join(", "))
+            }
+            Held::Text { .. } | Held::Bytes { .. } | Held::Map { .. } | Held::Set { .. } => {
+                "<<>>".to_string()
+            }
             Held::JsonObject { .. } => "JsonObjectOf(<<>>)".to_string(),
         }
     }
@@ -1545,12 +1548,17 @@ fn predicate_within(held: &Held, value: &str, depth: usize, names: &mut Printer<
         Held::JsonObject { bytes, members, .. } => {
             format!("IsJsonObject({value}, {bytes}, {members})")
         }
-        Held::List { elem, bound } => {
+        Held::List { elem, least, bound } => {
             let item = HeldPart::of(elem, format!("held_item{depth}"), depth, names);
-            defining(
+            let list = defining(
                 &[item.operator()],
                 &format!("IsList({value}, {bound}, {})", item.name),
-            )
+            );
+            if *least == 0 {
+                list
+            } else {
+                format!("({least} <= Len({value}) /\\ {list})")
+            }
         }
         Held::Map {
             key,
@@ -3098,6 +3106,39 @@ fn fitted(held: &Held, got: &Computed) -> Option<Computation> {
     fitted_value(held, &got.value, got.kind.as_ref(), &got.ty)
 }
 
+/// What `got` computes as a value of the field of kind `field` a `<send>`
+/// gives it to: [`fitted`], and the one value more a send may write, a list
+/// that fits the field but for the field's own lower count, which the send
+/// holds it to as it runs (docs/adr/0086, section 15.6, the rule of
+/// [`crate::forge::value_type::fits_but_for_count`]).
+fn sent_value(field: &Held, got: &Computed) -> Option<Computation> {
+    if let Some(value) = fitted(field, got) {
+        return Some(value);
+    }
+    let (list, optional) = match field {
+        Held::Optional(inner) => (&**inner, true),
+        other => (other, false),
+    };
+    let Held::List { elem, least, bound } = list else {
+        return None;
+    };
+    if got.value.may_be_absent() {
+        return None;
+    }
+    let of_no_lower_count = Held::List {
+        elem: elem.clone(),
+        least: 0,
+        bound: *bound,
+    };
+    let sent = fitted(&of_no_lower_count, got)?;
+    let held = Computation::HoldsAtLeast(*least, Box::new(sent));
+    Some(if optional {
+        Computation::Present(Box::new(held))
+    } else {
+        held
+    })
+}
+
 /// [`fitted`] of `value`, of the kind `kind` where it has one and of the
 /// type `ty`.
 pub(super) fn fitted_value(
@@ -3204,11 +3245,16 @@ pub(super) fn fitted_value(
             })
         }
         Held::Decimal(place) => super::decimal_terms::fitted(*place, value, kind, ty),
-        // A list, a map and a set are taken whole, from a place of exactly
-        // the kind or as the empty one (docs/adr/0108, D12 rule 4).
-        Held::List { .. } | Held::Map { .. } | Held::Set { .. } => {
-            (kind == Some(held)).then(|| value.clone())
-        }
+        // A list is taken whole from a place whose type fits this one's
+        // (docs/adr/0086, section 5.1): each element stands as it is, and the
+        // place proves both counts. None is checked here: a list a send makes
+        // is, where its field asks more than the place proves ([`sent_value`]).
+        Held::List { .. } => kind
+            .is_some_and(|kind| kind.stands_as(held))
+            .then(|| value.clone()),
+        // A map and a set are taken whole, from a place of exactly the kind
+        // or as the empty one (docs/adr/0108, D12 rule 4).
+        Held::Map { .. } | Held::Set { .. } => (kind == Some(held)).then(|| value.clone()),
         // A value of an enum or a union is taken from a value of the same
         // document, whatever alias names it, as every lane's judge takes it
         // ([`Held`]'s equality); one whose kind is not read (a literal, an
@@ -6210,7 +6256,7 @@ impl<'m> Writer<'m> {
                         held_data.push((variable, held.clone()));
                         // docs/adr/0108, D1: a list, a map and a set start
                         // empty, and one written no value is bound none.
-                        let starts_empty = held.is_collection()
+                        let starts_empty = held.starts_empty()
                             && variable.expr.trim().is_empty()
                             && variable.record_fields.is_empty()
                             && variable.src.is_empty()
@@ -7201,8 +7247,15 @@ impl<'m> Writer<'m> {
             // The saved form (docs/adr/0108, D8): a list the array of its
             // elements, a set the array of its keys and a map the array of
             // its entries, each a key and its value, in the order held.
-            Held::List { elem, bound } => {
+            Held::List { elem, least, bound } => {
                 let items = explored_items(held, value, *bound)?;
+                if items.len() < usize::try_from(*least).unwrap_or(usize::MAX) {
+                    return Err(format!(
+                        "{value} holds {}, fewer than the {least} of {}",
+                        items.len(),
+                        held.word()
+                    ));
+                }
                 let terms = items
                     .iter()
                     .map(|item| self.explored_term(elem, item))
@@ -8827,7 +8880,7 @@ impl<'m> Writer<'m> {
     ) -> Option<String> {
         let (id, held) = self.written_collection(place, action)?;
         let (elem, bound) = match held {
-            Held::List { elem, bound } => (elem, bound),
+            Held::List { elem, bound, .. } => (elem, bound),
             other => {
                 self.refuse(
                     place,
@@ -8925,7 +8978,7 @@ impl<'m> Writer<'m> {
                 );
                 return None;
             }
-            Some(kind) if written.is_empty() && kind.is_collection() => {
+            Some(kind) if written.is_empty() && kind.starts_empty() => {
                 Some(Computation::Empty((**kind).clone()))
             }
             Some(_) if written.is_empty() => {
@@ -9887,7 +9940,7 @@ impl<'m> Writer<'m> {
                         whole = false;
                         continue;
                     };
-                    match fitted(held, &got) {
+                    match sent_value(held, &got) {
                         Some(value) => {
                             self.forms.sent.push(SentField {
                                 event: name.to_string(),
@@ -15584,11 +15637,6 @@ DocSeamLedgerBytes4Optional == {Absent} \cup {Present(v) : v \in DocSeamLedgerBy
         format!("{}{}", written.text, written.flat)
     }
 
-    /// What D17 says of a kind the model holds no form of yet.
-    fn no_form(kind: &str) -> String {
-        format!("a <data> with {kind}, whose form (docs/adr/0156, D17) no translation writes yet")
-    }
-
     /// The effect of adding 3 to the `level` of [`STATIC_LEVEL`], raising
     /// `errors` where it fails.
     fn level_raised(errors: &str) -> String {
@@ -20253,29 +20301,42 @@ DocSeamLedgerBytes4Optional == {Absent} \cup {Present(v) : v \in DocSeamLedgerBy
     }
 
     /// docs/adr/0156, D17 and docs/adr/0086, section 15: a list of a lower
-    /// count holds elements no statement appended, which the model's empty
-    /// start is not, so a `<data>` whose record holds one is refused by that
-    /// kind. Turns red if such a list is held as one of no lower count.
+    /// count is the sequence of its elements, held between its two counts: the
+    /// record that holds one has a model, a place whose type it fits takes it
+    /// whole, one of a larger bound among them, and a send of a list whose
+    /// place states no count holds the field's as it runs. Turns red if the
+    /// lower count is no part of the type invariant, the list is refused by a
+    /// place that it fits, or the send makes no check, or makes one of a list
+    /// whose place proves the count.
     #[test]
-    fn a_list_of_a_lower_count_is_refused_by_its_kind() {
-        let found = refused(
-            &static_fixture(
-                r#"<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+    fn a_list_of_a_lower_count_is_held_between_its_counts() {
+        let text = both(&static_fixture(
+            r##"<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
                         version="1.0" datamodel="sce-static" initial="a">
                     <sce:import kind="event-schema" src="event_counted.scxml" as="Counted"/>
                     <datamodel>
-                        <data id="kept" sce:type="optional&lt;record:Counted&gt;" expr="null"/>
+                        <data id="whole" sce:type="optional&lt;record:Counted&gt;" expr="null"/>
+                        <data id="wide" sce:type="list&lt;uint8&gt;[4]"/>
+                        <data id="held" sce:type="list&lt;uint8&gt;[2]"/>
                     </datamodel>
-                    <state id="a"/>
-                </scxml>"#,
-            ),
-            Options::default(),
-        );
-        let expected = format!("the <data> `kept`: {}", no_form("a list of a lower count"));
-        assert!(
-            found.contains(&expected),
-            "missing {expected:?} in {found:#?}"
-        );
+                    <state id="a">
+                        <transition event="counted.sent" type="internal">
+                            <assign location="wide" expr="_event.data.kept"/>
+                            <assign location="held" expr="_event.data.kept"/>
+                        </transition>
+                        <transition event="go" type="internal">
+                            <send event="counted.sent" target="#_internal">
+                                <param name="kept" expr="held"/>
+                                <param name="hops" expr="3"/>
+                            </send>
+                        </transition>
+                    </state>
+                </scxml>"##,
+        ));
+        for expected in ["(1 <= Len(", "HoldsAtLeast(1, data.held)"] {
+            assert!(text.contains(expected), "missing {expected:?} in\n{text}");
+        }
+        assert_eq!(text.matches("HoldsAtLeast(").count(), 1, "{text}");
     }
 
     /// The refusals of a document that reads `read` into the number `n` as the
@@ -20300,97 +20361,28 @@ DocSeamLedgerBytes4Optional == {Absent} \cup {Present(v) : v \in DocSeamLedgerBy
         }
     }
 
-    /// docs/adr/0156, D17 and docs/adr/0086, section 15: the read of a field an
-    /// event's schema declares as a list of a lower count is refused by that
-    /// kind, as the `<data>` that holds one is, and the same two documents
-    /// with a list of no lower count have a model. Turns red if the refusal
-    /// says that the event has no such field, or if the list of no lower count
-    /// is refused with it.
-    #[test]
-    fn an_event_s_list_of_a_lower_count_is_refused_by_its_kind() {
-        let dir = tempfile::tempdir().expect("a directory of the documents");
-        let refusals = |list: &str| {
-            std::fs::write(
-                dir.path().join("items.scxml"),
-                format!(
-                    r#"<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
-                            version="1.0" sce:kind="event-schema" name="items"
-                            sce:event-name="items">
-                        <datamodel>
-                            <data id="items" sce:type="{list}" sce:direction="in"/>
-                        </datamodel>
-                    </scxml>"#
-                ),
-            )
-            .expect("the schema is written");
-            let path = dir.path().join("lower_ev.scxml");
-            let path = path.to_str().expect("a path of UTF-8");
-            let mut model = SCXMLParser::new()
-                .parse_file_text(
-                    r#"<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
-                            version="1.0" datamodel="sce-static" name="lower_ev" initial="a">
-                        <sce:import kind="event-schema" src="items.scxml" as="Items"/>
-                        <datamodel>
-                            <data id="n" sce:type="uint8" expr="0" sce:direction="out"/>
-                        </datamodel>
-                        <state id="a">
-                            <transition event="items" type="internal">
-                                <assign location="n" expr="len(_event.data.items)"/>
-                            </transition>
-                        </state>
-                    </scxml>"#,
-                    path,
-                )
-                .expect("the document is valid");
-            crate::analyzer::analyze(&mut model, path);
-            match write(&model, "lower_ev.scxml", Options::default()) {
-                Ok(_) => Vec::new(),
-                Err(FormalError::NoTranslation { refusals, .. }) => refusals,
-                Err(other) => panic!("{list}: {other:?}"),
-            }
-        };
-        let lower = refusals("list&lt;uint8&gt;[1..4]");
-        assert!(
-            matches!(lower.as_slice(), [said] if said.contains(
-                "`_event.data.items` holds a list of a lower count, whose form \
-                 (docs/adr/0156, D17) no translation writes yet"
-            )),
-            "{lower:#?}"
-        );
-        assert_eq!(refusals("list&lt;uint8&gt;[4]"), Vec::<String>::new());
-    }
-
     /// docs/adr/0156, D17: one field of no form leaves an event's data out of
     /// the model whole, so the read of any other field, and of the data as one
-    /// value, names the field that does and its kind. Turns red if a field
-    /// that has a form is refused as one the schema does not declare, or the
-    /// refusal names no cause.
+    /// value, names the field that does and its kind, while a list of a lower
+    /// count leaves none out (docs/adr/0086, section 15). Turns red if a field
+    /// that has a form is refused as one the schema does not declare, the
+    /// refusal names no cause, or an event whose list states a lower count is
+    /// left out.
     #[test]
     fn a_field_left_out_with_another_is_refused_by_the_other_s_kind() {
-        for (schema, event, read, cause) in [
-            (
-                "event_counted.scxml",
-                "counted.sent",
-                "_event.data.hops",
-                "`kept` holds a list of a lower count, whose form (docs/adr/0156, D17) no \
-                 translation writes yet",
-            ),
-            (
-                "schema_reading.scxml",
-                "reading.taken",
-                "_event.data.sensor",
-                "`value` holds a binary floating number, which the model holds no form of",
-            ),
-        ] {
-            let found = refusals_of_a_read(schema, event, read);
-            let expected = format!(
-                "`{read}` is not held: the model holds none of the event's data, whose field \
-                 {cause}"
-            );
-            assert!(
-                matches!(found.as_slice(), [said] if said.contains(&expected)),
-                "missing {expected:?} in {found:#?}"
-            );
+        let read = "_event.data.sensor";
+        let found = refusals_of_a_read("schema_reading.scxml", "reading.taken", read);
+        let expected = format!(
+            "`{read}` is not held: the model holds none of the event's data, whose field \
+             `value` holds a binary floating number, which the model holds no form of"
+        );
+        assert!(
+            matches!(found.as_slice(), [said] if said.contains(&expected)),
+            "missing {expected:?} in {found:#?}"
+        );
+        for read in ["_event.data.hops", "len(_event.data.kept)"] {
+            let found = refusals_of_a_read("event_counted.scxml", "counted.sent", read);
+            assert!(found.is_empty(), "{read}: {found:#?}");
         }
     }
 
@@ -20401,19 +20393,17 @@ DocSeamLedgerBytes4Optional == {Absent} \cup {Present(v) : v \in DocSeamLedgerBy
     /// event with no field named.
     #[test]
     fn an_event_whose_data_is_left_out_is_refused_by_the_field_where_it_is_made() {
-        let kept = "`kept` holds a list of a lower count, whose form (docs/adr/0156, D17) no \
-                    translation writes yet";
+        let kept = "`value` holds a binary floating number, which the model holds no form of";
         let sent = refused(
             &static_fixture(
                 r##"<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
                         version="1.0" datamodel="sce-static" initial="a">
-                    <sce:import kind="event-schema" src="event_counted.scxml" as="Counted"/>
-                    <datamodel><data id="held" sce:type="list&lt;uint8&gt;[2]"/></datamodel>
+                    <sce:import kind="event-schema" src="schema_reading.scxml" as="Reading"/>
                     <state id="a">
                         <transition event="go" type="internal">
-                            <send event="counted.sent" target="#_internal">
-                                <param name="kept" expr="held"/>
-                                <param name="hops" expr="3"/>
+                            <send event="reading.taken" target="#_internal">
+                                <param name="sensor" expr="3"/>
+                                <param name="value" expr="1.5"/>
                             </send>
                         </transition>
                     </state>
@@ -20422,18 +20412,18 @@ DocSeamLedgerBytes4Optional == {Absent} \cup {Present(v) : v \in DocSeamLedgerBy
             Options::default(),
         );
         let construct = Construct::SendUnheld {
-            event: "counted.sent".to_string(),
+            event: "reading.taken".to_string(),
             field: kept.to_string(),
         };
         assert_eq!(sent, [format!("transition 0 of state `a`: {construct}")]);
 
-        let outside = ["counted.sent".to_string()];
+        let outside = ["reading.taken".to_string()];
         let given = refused(
             &static_fixture(
                 r#"<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
                         version="1.0" datamodel="sce-static" initial="a">
-                    <sce:import kind="event-schema" src="event_counted.scxml" as="Counted"/>
-                    <state id="a"><transition event="counted.sent" target="b"/></state>
+                    <sce:import kind="event-schema" src="schema_reading.scxml" as="Reading"/>
+                    <state id="a"><transition event="reading.taken" target="b"/></state>
                     <final id="b"/>
                 </scxml>"#,
             ),
@@ -20443,7 +20433,7 @@ DocSeamLedgerBytes4Optional == {Absent} \cup {Present(v) : v \in DocSeamLedgerBy
             },
         );
         let construct = Construct::OutsideUnheld {
-            event: "counted.sent".to_string(),
+            event: "reading.taken".to_string(),
             field: kept.to_string(),
         };
         assert_eq!(
@@ -20451,22 +20441,36 @@ DocSeamLedgerBytes4Optional == {Absent} \cup {Present(v) : v \in DocSeamLedgerBy
             [format!("the events the environment gives: {construct}")]
         );
 
-        let completed = refused(
-            &static_fixture(
+        // A record a completion's payload is read as holds no such number, so
+        // the field left out is of a name TLA+ keeps.
+        let dir = tempfile::tempdir().expect("a directory of the documents");
+        std::fs::write(
+            dir.path().join("worded.scxml"),
+            r#"<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+                    version="1.0" sce:kind="event-schema" name="worded"
+                    sce:event-name="worded.sent">
+                <datamodel><data id="WITNESS" sce:type="uint8" sce:direction="in"/></datamodel>
+            </scxml>"#,
+        )
+        .expect("the schema is written");
+        let path = dir.path().join("verifying.scxml");
+        let path = path.to_str().expect("a path of UTF-8");
+        let mut verifying = SCXMLParser::new()
+            .parse_file_text(
                 r#"<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
                         version="1.0" datamodel="sce-static" initial="verifying">
                     <sce:import kind="event-schema" src="sce:std/host/cose_verify1_request.scxml"
                                 as="Verify1Request"/>
                     <sce:import kind="event-schema" src="sce:std/host/cose_verify1_result.scxml"
                                 as="Verify1Result"/>
-                    <sce:import kind="event-schema" src="event_counted.scxml" as="Counted"/>
+                    <sce:import kind="event-schema" src="worded.scxml" as="Worded"/>
                     <datamodel>
                         <data id="cose" sce:type="bytes[cose_signed=4352]" expr="''"/>
                     </datamodel>
                     <state id="verifying">
                         <invoke type="sce-host-cose-verify1" id="verify"
                                 sce:request="Verify1Request" sce:result="Verify1Result"
-                                sce:payload="Counted">
+                                sce:payload="Worded">
                             <param name="trust_set" expr="'device'"/>
                             <param name="cose" expr="cose"/>
                             <param name="external_aad" expr="''"/>
@@ -20475,15 +20479,17 @@ DocSeamLedgerBytes4Optional == {Absent} \cup {Present(v) : v \in DocSeamLedgerBy
                     </state>
                     <final id="done"/>
                 </scxml>"#,
-            ),
-            Options::default(),
-        );
+                path,
+            )
+            .expect("the document is valid");
+        crate::analyzer::analyze(&mut verifying, path);
+        let completed = refused(&verifying, Options::default());
         assert!(
             completed.iter().any(|said| {
                 said.contains(
                     "its completion `done.invoke.verify` carries no record of its result the \
-                     model holds, whose field `",
-                ) && said.contains("holds a list of a lower count, whose form")
+                     model holds, whose field ",
+                ) && said.contains("holds a record with a field whose name no record of TLA+ holds")
             }),
             "{completed:#?}"
         );
@@ -20582,6 +20588,13 @@ DocSeamLedgerBytes4Optional == {Absent} \cup {Present(v) : v \in DocSeamLedgerBy
         });
         let list = Held::List {
             elem: Box::new(number.clone()),
+            least: 0,
+            bound: 2,
+        };
+        // docs/adr/0086, section 15: one that states a lower count.
+        let counted = Held::List {
+            elem: Box::new(number.clone()),
+            least: 1,
             bound: 2,
         };
         let set = Held::Set {
@@ -20594,6 +20607,12 @@ DocSeamLedgerBytes4Optional == {Absent} \cup {Present(v) : v \in DocSeamLedgerBy
             bound: 2,
         };
         for (held, written, expected) in [
+            (&counted, "[4]", Ok("<<4>>")),
+            (
+                &counted,
+                "[]",
+                Err("[] holds 0, fewer than the 1 of list<uint8>[1..2]"),
+            ),
             (&list, "[4, 9]", Ok("<<4, 9>>")),
             (&list, "[]", Ok("<<>>")),
             (
@@ -21715,6 +21734,7 @@ DocSeamLedgerBytes4Optional == {Absent} \cup {Present(v) : v \in DocSeamLedgerBy
                 key: Box::new(text()),
                 value: Box::new(Held::List {
                     elem: Box::new(text()),
+                    least: 0,
                     bound: 2
                 }),
                 bound: 3
@@ -21728,6 +21748,7 @@ DocSeamLedgerBytes4Optional == {Absent} \cup {Present(v) : v \in DocSeamLedgerBy
         assert_eq!(
             read(&Held::List {
                 elem: Box::new(number()),
+                least: 0,
                 bound: 3
             }),
             "<<>>"
@@ -22312,11 +22333,16 @@ DocSeamLedgerBytes4Optional == {Absent} \cup {Present(v) : v \in DocSeamLedgerBy
             field("levels"),
             Some(Held::List {
                 elem: Box::new(level.clone()),
+                least: 0,
                 bound: 2,
             })
         );
         let item_level = match field("items") {
-            Some(Held::List { elem, bound: 3 }) => match *elem {
+            Some(Held::List {
+                elem,
+                least: 0,
+                bound: 3,
+            }) => match *elem {
                 Held::Record { fields, .. } => fields
                     .into_iter()
                     .find(|(name, _)| name == "level")
@@ -22813,6 +22839,7 @@ DocSeamLedgerBytes4Optional == {Absent} \cup {Present(v) : v \in DocSeamLedgerBy
         };
         let list = |record: Held| Held::List {
             elem: Box::new(record),
+            least: 0,
             bound: 4,
         };
         let here = list(tag("Tag", "/here/tag.scxml"));
@@ -22851,6 +22878,7 @@ DocSeamLedgerBytes4Optional == {Absent} \cup {Present(v) : v \in DocSeamLedgerBy
                 identity: "/here/line.scxml".to_string(),
                 fields: vec![("price".to_string(), Held::Optional(Box::new(held)))],
             }),
+            least: 0,
             bound: 2,
         };
         assert!(of_one_form(&decimal(9, 2), &decimal(5, 2)));
@@ -22941,6 +22969,7 @@ DocSeamLedgerBytes4Optional == {Absent} \cup {Present(v) : v \in DocSeamLedgerBy
         );
         let list = |union: Held| Held::List {
             elem: Box::new(union),
+            least: 0,
             bound: 2,
         };
         let mark = Computation::Data("mark".to_string());

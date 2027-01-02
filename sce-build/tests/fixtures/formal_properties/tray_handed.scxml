@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/adr/0086, section 15: what the tray of tray.scxml hands on, one thing
+     at least. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="event-schema" name="tray_handed" sce:event-name="tray.handed">
+  <datamodel>
+    <data id="things" sce:type="list&lt;uint8&gt;[1..3]" sce:direction="in"/>
+  </datamodel>
+</scxml>
