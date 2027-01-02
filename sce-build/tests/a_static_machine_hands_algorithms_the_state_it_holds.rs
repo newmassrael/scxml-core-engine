@@ -499,6 +499,38 @@ fn a_record_that_holds_text_is_handed_to_an_algorithm_by_every_backend() {
     }
 }
 
+/// What an algorithm answers is the adapter's own, so a Rust machine moves it:
+/// its records are built from the answer's fields, a text among them, and the
+/// list is moved into its variable, with nothing cloned on the way back.
+#[test]
+fn a_rust_machine_moves_what_an_algorithm_answers_into_its_state() {
+    let out_dir = tempdir().expect("tempdir");
+    let written = out_dir.path().to_str().expect("a UTF-8 path");
+    let (ok, out) = run(
+        &["generate", "-l", "rust", "-o", written],
+        TEXT_MACHINE,
+        &[],
+    );
+    assert!(ok, "Rust generates the machine:\n{out}");
+    let mut code = String::new();
+    rust_files(out_dir.path(), &mut code);
+    let code: String = code.chars().filter(|c| !c.is_whitespace()).collect();
+    assert!(
+        code.contains("self.v_slots.assign_moved(sce_list)?;"),
+        "the list `Retitled` answers is not moved into `slots`:\n{code}"
+    );
+    let (_, answered) = code
+        .split_once("r.into_iter().map(|r|")
+        .expect("the adapter builds the machine's records from the answer it owns");
+    let (answered, _) = answered
+        .split_once(".collect::<Vec<_>>()")
+        .expect("the records are collected");
+    assert!(
+        answered.contains("text:r.text") && !answered.contains(".clone()"),
+        "a field of the answer is cloned: {answered}"
+    );
+}
+
 /// [`TEXT_MACHINE`], whose question of the list also asks `Titled`, an algorithm that
 /// takes a text beside the list of records (the fixture's `slot_titled`).
 fn text_beside_list_machine() -> String {
