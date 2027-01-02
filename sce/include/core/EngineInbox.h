@@ -55,12 +55,12 @@ namespace SCE::Core {
 struct HostedSegmentAllocator {
     static constexpr ::SCE::Forge::Queue::Progress kProgress = ::SCE::Forge::Queue::Progress::Blocking;
 
-    void *allocate(std::size_t size, std::size_t align) noexcept {
-        return ::operator new(size, std::align_val_t(align), std::nothrow);
+    void *allocate(std::size_t size, std::size_t align) const noexcept {
+        return ::operator new(size, static_cast<std::align_val_t>(align), std::nothrow);
     }
 
-    void deallocate(void *block, std::size_t, std::size_t align) noexcept {
-        ::operator delete(block, std::align_val_t(align));
+    void deallocate(void *block, std::size_t, std::size_t align) const noexcept {
+        ::operator delete(block, static_cast<std::align_val_t>(align));
     }
 };
 
@@ -100,7 +100,7 @@ public:
             installed = std::make_shared<const std::function<void()>>(std::move(waker));
         }
         std::lock_guard<std::mutex> lock(mutex_);
-        waker_ = std::move(installed);
+        waker_ = installed;
     }
 
     /// Call what is installed, on the calling thread, outside the lock.
@@ -151,9 +151,9 @@ public:
     }
 
     EngineInboxState(const EngineInboxState &) = delete;
-    EngineInboxState &operator=(const EngineInboxState &) = delete;
+    EngineInboxState &operator=(const EngineInboxState &) & = delete;
     EngineInboxState(EngineInboxState &&) = delete;
-    EngineInboxState &operator=(EngineInboxState &&) = delete;
+    EngineInboxState &operator=(EngineInboxState &&) & = delete;
 
     /**
      * @brief Post @p input; whether the inbox took it
@@ -231,7 +231,7 @@ public:
      * The owner's. What other threads post while this runs waits for the next
      * boundary, so posters that never stop cannot hold the owner at this one.
      */
-    template <typename Apply> std::size_t drain(Apply &&apply) {
+    template <typename Apply> std::size_t drain(const Apply &apply) {
         Ring *ring = ring_.load(std::memory_order_acquire);
         if (ring == nullptr) {
             return 0;
@@ -240,7 +240,7 @@ public:
         if (due == 0) {
             return 0;
         }
-        for (;;) {
+        while (true) {
             // A consumer needs a slot of the domain, which posters in flight hold
             // only for the length of a push.
             if (auto consumer = ring->queue.consumer()) {
@@ -250,7 +250,8 @@ public:
                     if (!taken) {
                         break;
                     }
-                    held_.fetch_sub(1, std::memory_order_acq_rel);
+                    // The count before this one is of no use here.
+                    static_cast<void>(held_.fetch_sub(1, std::memory_order_acq_rel));
                     ++applied;
                     apply(std::move(**taken));
                 }
@@ -262,7 +263,7 @@ public:
 
     /// Open the inbox: posts are taken from now on. The owner's.
     void open() noexcept {
-        gate_.fetch_and(~CLOSED, std::memory_order_acq_rel);
+        static_cast<void>(gate_.fetch_and(~CLOSED, std::memory_order_acq_rel));
     }
 
     /**
@@ -273,7 +274,8 @@ public:
      * owner's.
      */
     void close() noexcept {
-        gate_.fetch_or(CLOSED, std::memory_order_acq_rel);
+        // The gate before this is of no use here: the loop below reads it anew.
+        static_cast<void>(gate_.fetch_or(CLOSED, std::memory_order_acq_rel));
         while ((gate_.load(std::memory_order_acquire) & ~CLOSED) != 0) {
             // A post in flight is a push, finished in a bounded number of its own
             // steps once it holds a place.
@@ -476,7 +478,7 @@ public:
 
     EngineInboxOwner(EngineInboxOwner &&) noexcept = default;
 
-    EngineInboxOwner &operator=(EngineInboxOwner &&other) noexcept {
+    EngineInboxOwner &operator=(EngineInboxOwner &&other) & noexcept {
         if (this != &other) {
             if (state_) {
                 state_->close();
@@ -487,7 +489,7 @@ public:
     }
 
     EngineInboxOwner(const EngineInboxOwner &) = delete;
-    EngineInboxOwner &operator=(const EngineInboxOwner &) = delete;
+    EngineInboxOwner &operator=(const EngineInboxOwner &) & = delete;
 
     /// A handle to this inbox, for any thread.
     EngineInbox<Input, Allocator> handle() const {

@@ -33,7 +33,7 @@ PY
 
 mutation_case "C++ leaves what the inbox holds unapplied where a run ends" <<'PY'
 edit("sce/include/static/StaticExecutionEngine.h",
-     "        inbox_.state().close();\n        drainInbox();\n",
+     "        inbox_.state().close();\n        static_cast<void>(drainInbox());\n",
      "        inbox_.state().close();\n")
 PY
 

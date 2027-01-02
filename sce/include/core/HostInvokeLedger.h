@@ -224,7 +224,7 @@ public:
     template <typename Deadlines, typename Now>
     std::optional<HostInvokeReport>
     start(const ::SCE::TreeInvokers &invokers, const ::SCE::HostInvokeRequest &request, const std::string &sessionId,
-          const std::optional<::SCE::SessionId::Incarnation> &incarnation, Deadlines &deadlines, Now &&nowUs) {
+          const std::optional<::SCE::SessionId::Incarnation> &incarnation, Deadlines &deadlines, const Now &nowUs) {
         const auto handler = invokers.handlers.find(request.processorType);
         if (handler == invokers.handlers.end()) {
             return std::nullopt;
@@ -255,8 +255,8 @@ public:
             // microseconds. Held at the clock's maximum: the largest deadline the
             // grammar admits would otherwise wrap into the past and fire at once.
             const uint64_t now = nowUs();
-            const uint64_t waitUs = *deadlineMs > UINT64_MAX / 1000 ? UINT64_MAX : *deadlineMs * 1000;
-            deadlineAtUs = waitUs > UINT64_MAX - now ? UINT64_MAX : now + waitUs;
+            const uint64_t waitUs = (*deadlineMs > (UINT64_MAX / 1000U)) ? UINT64_MAX : (*deadlineMs * 1000U);
+            deadlineAtUs = (waitUs > (UINT64_MAX - now)) ? UINT64_MAX : (now + waitUs);
         }
         return startRun(handler->second, std::move(started), sessionId, incarnation, deadlineAtUs, deadlines);
     }
@@ -278,10 +278,11 @@ public:
         static_assert(HostInvokeDeadlineSchedulerTrait<Deadlines>::value,
                       "a host-invoke ledger's scheduler arms, drops and answers a deadline by token");
         const auto running = started_.find(std::make_pair(processorType, invokeId));
-        if (running == started_.end() || running->second.token != token) {
+        if ((running == started_.end()) || (running->second.token != token)) {
             return std::nullopt;
         }
-        started_.erase(running);
+        // Each erase of a running start answers the one that follows, which nothing here reads.
+        static_cast<void>(started_.erase(running));
         deadlines.dropHostInvokeDeadline(token);
         return HostInvokeEnded{invokeId, token, failed, data, origin};
     }
@@ -312,7 +313,7 @@ public:
             return false;
         }
         const uint64_t token = running->second.token;
-        started_.erase(running);
+        static_cast<void>(started_.erase(running));
         deadlines.dropHostInvokeDeadline(token);
         return deliverCancel(invokers, processorType, invokeId, token);
     }
@@ -327,10 +328,10 @@ public:
      */
     HostInvokeReport expire(const ::SCE::TreeInvokers &invokers, const ::SCE::HostInvokeDeadline &deadline) {
         const auto running = started_.find(std::make_pair(deadline.processorType, deadline.invokeId));
-        if (running == started_.end() || running->second.token != deadline.token) {
+        if ((running == started_.end()) || (running->second.token != deadline.token)) {
             return std::monostate{};
         }
-        started_.erase(running);
+        static_cast<void>(started_.erase(running));
         if (!deliverCancel(invokers, deadline.processorType, deadline.invokeId, deadline.token)) {
             return std::monostate{};
         }
@@ -352,7 +353,7 @@ public:
     template <typename Deadlines, typename Report>
     void startRestored(const ::SCE::TreeInvokers &invokers, const std::string &sessionId,
                        const std::optional<::SCE::SessionId::Incarnation> &incarnation, Deadlines &deadlines,
-                       Report &&report) {
+                       const Report &report) {
         if (restored_.empty()) {
             return;
         }
@@ -390,7 +391,7 @@ public:
     /// Whether @p deadline belongs to a start that is running.
     bool holds(const ::SCE::HostInvokeDeadline &deadline) const {
         const auto started = started_.find(std::make_pair(deadline.processorType, deadline.invokeId));
-        return started != started_.end() && started->second.token == deadline.token;
+        return (started != started_.end()) && (started->second.token == deadline.token);
     }
 
     /**
@@ -405,7 +406,7 @@ public:
      * ledger next changes.
      */
     template <typename Deadlines, typename Now>
-    std::vector<RunningHostInvoke> running(const Deadlines &deadlines, Now &&nowUs) const {
+    std::vector<RunningHostInvoke> running(const Deadlines &deadlines, const Now &nowUs) const {
         static_assert(HostInvokeDeadlineSchedulerTrait<Deadlines>::value,
                       "a host-invoke ledger's scheduler arms, drops and answers a deadline by token");
         std::vector<RunningHostInvoke> listed;

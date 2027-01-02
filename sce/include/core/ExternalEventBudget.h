@@ -68,12 +68,21 @@ public:
     ExternalEventBudget(const ExternalEventBudget &other)
         : limit_(other.limit_.load(std::memory_order_relaxed)), cuts_(other.cuts_), head_(other.head_) {}
 
-    ExternalEventBudget &operator=(const ExternalEventBudget &other) {
+    ExternalEventBudget &operator=(const ExternalEventBudget &other) & {
         limit_.store(other.limit_.load(std::memory_order_relaxed), std::memory_order_relaxed);
         cuts_ = other.cuts_;
         head_ = other.head_;
         return *this;
     }
+
+    // A move is a copy: the atomic cannot be moved, and what is left behind stays whole.
+    ExternalEventBudget(ExternalEventBudget &&other) : ExternalEventBudget(other) {}
+
+    ExternalEventBudget &operator=(ExternalEventBudget &&other) & {
+        return *this = other;
+    }
+
+    ~ExternalEventBudget() = default;
 
     /// @brief The most external events one invocation may take
     uint32_t limit() const noexcept {

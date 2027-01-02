@@ -71,28 +71,25 @@ public:
         }
 
         Membership(Membership &&other) noexcept
-            : tree_(std::move(other.tree_)), sessionId_(std::move(other.sessionId_)), ticket_(other.ticket_) {
-            other.tree_.reset();
-        }
+            : tree_(std::move(other.tree_)), sessionId_(std::move(other.sessionId_)), ticket_(other.ticket_) {}
 
-        Membership &operator=(Membership &&other) noexcept {
+        Membership &operator=(Membership &&other) & noexcept {
             if (this != &other) {
                 leave();
                 tree_ = std::move(other.tree_);
                 sessionId_ = std::move(other.sessionId_);
                 ticket_ = other.ticket_;
-                other.tree_.reset();
             }
             return *this;
         }
 
         Membership(const Membership &) = delete;
-        Membership &operator=(const Membership &) = delete;
+        Membership &operator=(const Membership &) & = delete;
 
         /// Leave the directory; nothing for a membership that holds no entry.
         void leave() {
             if (tree_) {
-                tree_->remove(sessionId_, ticket_);
+                tree_->removeEntry(sessionId_, ticket_);
                 tree_.reset();
             }
         }
@@ -121,7 +118,7 @@ public:
         {
             std::unique_lock<std::shared_mutex> lock(mutex_);
             ticket = ++lastTicket_;
-            sessions_[sessionId] = Entry{ticket, std::move(shared)};
+            sessions_[sessionId] = Entry{ticket, shared};
         }
         return Membership(shared_from_this(), std::move(sessionId), ticket);
     }
@@ -156,11 +153,12 @@ private:
         std::shared_ptr<const EndingDoor> door;
     };
 
-    void remove(const std::string &sessionId, std::uint64_t ticket) {
+    void removeEntry(const std::string &sessionId, std::uint64_t ticket) {
         std::unique_lock<std::shared_mutex> lock(mutex_);
         const auto found = sessions_.find(sessionId);
-        if (found != sessions_.end() && found->second.ticket == ticket) {
-            sessions_.erase(found);
+        if ((found != sessions_.end()) && (found->second.ticket == ticket)) {
+            // The erase answers the entry that follows, which nothing here reads.
+            static_cast<void>(sessions_.erase(found));
         }
     }
 

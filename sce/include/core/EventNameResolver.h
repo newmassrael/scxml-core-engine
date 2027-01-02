@@ -50,9 +50,9 @@ namespace SCE::Core {
  * @tparam Lookup Callable taking a `const std::string &` and returning the
  *         `std::optional<Event>` of the document's own event of that name
  */
-template <typename Lookup> auto resolveArrivingEventName(std::string_view name, Lookup &&exact) {
+template <typename Lookup> auto resolveArrivingEventName(std::string_view name, const Lookup &exact) {
     std::string candidate(name);
-    for (;;) {
+    while (true) {
         if (auto event = exact(candidate)) {
             return event;
         }

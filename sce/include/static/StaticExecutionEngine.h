@@ -513,8 +513,8 @@ public:
          * when there is one (§scxml-5.10).
          */
         static EventWithMetadata platformError(Event e, ::SCE::Common::ErrorReason reason, const std::string &detail,
-                                               const std::string &sendId = "") {
-            return EventWithMetadata(e, ::SCE::Common::errorData(reason, detail), std::nullopt, sendId);
+                                               const std::string &failedSendId = "") {
+            return EventWithMetadata(e, ::SCE::Common::errorData(reason, detail), std::nullopt, failedSendId);
         }
     };
 
@@ -938,7 +938,7 @@ private:
      * @return what the event did — see EventOutcome
      */
     template <typename PostTransitionFn>
-    EventOutcome executeTransition(Event event, PostTransitionFn &&postTransition) {
+    EventOutcome executeTransition(Event event, const PostTransitionFn &postTransition) {
         const State oldState = currentState_;
         const Selection taken = selectAndTakeMicrostep(event);
         // docs/adr/0115, D4: the event step the caller opened when it took the
@@ -1571,15 +1571,24 @@ private:
         }
         drainingInbox_ = true;
 
-        struct Draining {
-            bool &flag;
+        class Draining {
+        public:
+            explicit Draining(bool &flag) : flag_(flag) {}
+
+            Draining(const Draining &) = delete;
+            Draining(Draining &&) = delete;
+            Draining &operator=(const Draining &) & = delete;
+            Draining &operator=(Draining &&) & = delete;
 
             ~Draining() {
-                flag = false;
+                flag_ = false;
             }
+
+        private:
+            bool &flag_;
         } draining{drainingInbox_};
 
-        return inbox_.state().drain([this](InboxInput &&input) { applyInboxInput(std::move(input)); });
+        return inbox_.state().drain([this](InboxInput &&input) { applyInboxInput(input); });
     }
 
     /**
@@ -1599,7 +1608,8 @@ private:
      */
     void applyHeldBeforeExternalEnqueue() {
         if (isRunning_) {
-            drainInbox();
+            // How many were applied is of no use here.
+            static_cast<void>(drainInbox());
         }
     }
 
@@ -1614,7 +1624,7 @@ private:
      * name is spelled when none is set.
      */
     void tellInboxPort([[maybe_unused]] const EventWithMetadata &event, [[maybe_unused]] bool posted,
-                       [[maybe_unused]] bool entered) {
+                       [[maybe_unused]] bool entered) const {
         if constexpr (HAS_INBOX_PORT) {
             if (this->inboxPort_) {
                 const std::string name =
@@ -1634,7 +1644,7 @@ private:
      */
     void closeInbox() {
         inbox_.state().close();
-        drainInbox();
+        static_cast<void>(drainInbox());
         // docs/adr/0084, D2 as amended at step 10: the session has ended, so it
         // leaves the tree's directory, after what its inbox held was applied; a post
         // that names it from now on is refused where it is posted.
@@ -1662,7 +1672,7 @@ private:
     }
 
     /// Apply one posted @p input by the operation a direct call on the owner makes.
-    void applyInboxInput(InboxInput &&input) {
+    void applyInboxInput(InboxInput &input) {
         if (const auto *external = std::get_if<InboxExternalEvent>(&input)) {
             raiseExternal(external->event);
             return;
@@ -1676,12 +1686,12 @@ private:
             // session was handed to that session's inbox when it was posted
             // (`Inbox::post`).
             const ::SCE::HostInvokeEnding &ending = ended->ending;
-            if (ending.done) {
-                (void)completeHostInvoke(ending.processorType, ending.invokeId, ending.token, ending.data,
-                                         ending.origin);
-            } else {
-                (void)failHostInvoke(ending.processorType, ending.invokeId, ending.token, ending.data, ending.origin);
-            }
+            // Whether the start still ran is the poster's question, answered when it posted.
+            [[maybe_unused]] const bool applied =
+                ending.done
+                    ? completeHostInvoke(ending.processorType, ending.invokeId, ending.token, ending.data,
+                                         ending.origin)
+                    : failHostInvoke(ending.processorType, ending.invokeId, ending.token, ending.data, ending.origin);
             return;
         }
         applyChildSessionInput(input);
@@ -2036,7 +2046,7 @@ public:
         applyHeldBeforeExternalEnqueue();
 
         SCE_LOG_DEBUG("AOT raiseExternal: Enqueuing external event with metadata (event={}, invokeId='{}')",
-                      static_cast<int>(eventWithMetadata.event), eventWithMetadata.invokeId);
+                      static_cast<std::int32_t>(eventWithMetadata.event), eventWithMetadata.invokeId);
 
         externalQueue_.raise(eventWithMetadata);
         tellInboxPort(eventWithMetadata, posted, true);
@@ -5218,7 +5228,7 @@ public:
      *         (caller should fall back to the external queue).
      */
     bool performMeshSend(const std::string &target, const std::string &eventName, const std::string &data,
-                         const std::string &sendId, const std::string &invokeId) {
+                         const std::string &sendId, const std::string &invokeId) const {
         if (onMeshSend_) {
             return onMeshSend_(target, eventName, data, sendId, invokeId);
         }

@@ -126,7 +126,7 @@ struct TraceFired {
     std::uint32_t index = 0;
 
     friend bool operator==(const TraceFired &a, const TraceFired &b) {
-        return std::string(a.source) == b.source && a.index == b.index;
+        return (std::string(a.source) == b.source) && (a.index == b.index);
     }
 
     friend bool operator!=(const TraceFired &a, const TraceFired &b) {
@@ -168,7 +168,8 @@ inline void appendTraceNames(std::string &out, const char *field, const std::vec
     out += ", ";
     appendTraceText(out, field);
     out += ": [";
-    for (std::size_t at = 0; at < names.size(); ++at) {
+    const std::size_t count = names.size();
+    for (std::size_t at = 0; at < count; ++at) {
         if (at > 0) {
             out += ", ";
         }
@@ -245,7 +246,8 @@ struct TraceStep {
                 detail::appendTraceJson(out, data);
             }
             out += ", \"fired\": [";
-            for (std::size_t at = 0; at < fired.size(); ++at) {
+            const std::size_t firedCount = fired.size();
+            for (std::size_t at = 0; at < firedCount; ++at) {
                 if (at > 0) {
                     out += ", ";
                 }
@@ -273,7 +275,8 @@ struct TraceStep {
         out += ", \"datamodel\": ";
         detail::appendTraceJson(out, datamodel);
         out += ", \"called\": [";
-        for (std::size_t at = 0; at < called.size(); ++at) {
+        const std::size_t calledCount = called.size();
+        for (std::size_t at = 0; at < calledCount; ++at) {
             if (at > 0) {
                 out += ", ";
             }
@@ -310,8 +313,9 @@ public:
         out += ",\n  \"lane\": ";
         detail::appendTraceText(out, TRACE_LANE);
         out += ",\n  \"steps\": [";
-        for (std::size_t at = 0; at < steps_.size(); ++at) {
-            out += at == 0 ? "\n    " : ",\n    ";
+        const std::size_t count = steps_.size();
+        for (std::size_t at = 0; at < count; ++at) {
+            out += (at == 0U) ? "\n    " : ",\n    ";
             out += steps_[at].toJson();
         }
         out += steps_.empty() ? "]\n}\n" : "\n  ]\n}\n";
@@ -366,11 +370,10 @@ public:
         if (!port_) {
             return;
         }
-        TraceStep step;
+        TraceStep &step = step_.emplace();
         step.kind = kind;
         step.event = std::move(event);
         step.data = std::move(data);
-        step_ = std::move(step);
     }
 
     /// The step's microstep takes the transition written `index`-th in the

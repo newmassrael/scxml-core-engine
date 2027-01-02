@@ -69,8 +69,8 @@ public:
      * @endcode
      */
     template <typename EventQueue, typename EventHandler, typename MicrostepBudget = AlwaysTakeMicrostep>
-    static void processInternalEventQueue(EventQueue &queue, EventHandler &&handler,
-                                          MicrostepBudget &&mayTakeMicrostep = MicrostepBudget{}) {
+    static void processInternalEventQueue(EventQueue &queue, const EventHandler &handler,
+                                          const MicrostepBudget &mayTakeMicrostep = MicrostepBudget{}) {
         static_assert(EventQueueAdapterTrait<EventQueue>::value,
                       "EventQueue must be an event queue adapter: hasEvents() convertible to bool, and popNext() "
                       "(EventQueueAdapterTrait)");

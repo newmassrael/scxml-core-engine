@@ -139,7 +139,7 @@ private:
         for (std::size_t id = 0U; id < StateCount; ++id) {
             if (::SCE::Engine::sce_set_contains(set, static_cast<::SCE::Engine::sce_state_id_t>(id))) {
                 // Each state is met once, and there is room for every one.
-                static_cast<void>(found.push(static_cast<State>(id)));
+                [[maybe_unused]] const bool pushed = found.push(static_cast<State>(id));
             }
         }
         return found;
