@@ -1840,8 +1840,14 @@ pub fn judge(m: &AlgorithmModel, imports: &Imports) -> Result<(), ForgeError> {
     // docs/adr/0165, D7 and its amendment of 2026-12-22: a graph of the body,
     // or a statement over one, by its name, as a statechart's is here.
     crate::forge::graph::algorithm_unlowered(m, LOWERED_DATAMODEL)?;
-    // docs/adr/0162, D12: an ECMAScript number is binary, so a decimal is refused
-    // by name, as a statechart that holds one is.
+    Ok(())
+}
+
+/// The refusal of a decimal this lowering meets (docs/adr/0162, D12): an
+/// ECMAScript number is binary, so one is refused by name, as a statechart that
+/// holds one is. The lowering's own and no judgement of the document, which the
+/// formal model reads too and holds a decimal in (D13).
+fn refuse_decimal(m: &AlgorithmModel) -> Result<(), ForgeError> {
     if let Some(site) = crate::forge::decimal_lanes::first_in_algorithm(m) {
         let why = crate::forge::value_type::decimal_unserved(
             &site.decimal.to_string(),
@@ -1868,6 +1874,7 @@ pub fn judge(m: &AlgorithmModel, imports: &Imports) -> Result<(), ForgeError> {
 /// judge proved their cases, and closes its end where the judge proved it
 /// unreached.
 pub(crate) fn lower(m: &AlgorithmModel, imports: &Imports) -> Result<String, ForgeError> {
+    refuse_decimal(m)?;
     let mut params = Vec::new();
     let mut iterable: HashSet<&str> = HashSet::new();
     let mut maps: HashMap<&str, MapHeld> = HashMap::new();

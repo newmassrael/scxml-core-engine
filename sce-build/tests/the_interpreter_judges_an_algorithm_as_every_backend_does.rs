@@ -21,7 +21,7 @@ use std::path::Path;
 use sce_build::forge::codegen_matrix::emitting_in_part;
 use sce_build::forge::diagnostic::{Diagnostic, DiagnosticCode, ToDiagnostics};
 use sce_build::forge::model::ForgeKind;
-use sce_build::forge::static_js::lower_algorithm_document;
+use sce_build::forge::static_js::{lower_algorithm_document, lower_file_set};
 use sce_build::generator::Language;
 use sce_build::{compile_forge_file, ForgeCompileOptions};
 
@@ -621,4 +621,63 @@ fn what_the_interpreter_alone_lacks_is_told_as_its_own() {
             interpreted.message
         );
     }
+}
+
+/// A decimal is a type ECMAScript has no number for (docs/adr/0162, D12), which
+/// the lowering says and no judge of the document: a statechart that holds none
+/// and calls an algorithm that does is refused where it calls it, and the
+/// algorithm's own document, which another lane takes, is told of no fault. Red
+/// where the refusal is a judgement of the algorithm, or stands in its document.
+#[test]
+fn a_decimal_an_algorithm_holds_is_refused_where_the_interpreter_calls_it() {
+    let dir = tempfile::tempdir().expect("a scratch directory");
+    let path = dir.path().join("probe_tenths.scxml");
+    std::fs::write(
+        &path,
+        algorithm(
+            "probe_tenths",
+            "",
+            r#"<sce:param name="n" type="uint8"/>"#,
+            r#"type="bool" may-fail="true""#,
+            r#"    <sce:var name="held" type="decimal(4, 1)" init="n"/>
+    <sce:return expr="held &gt; 2.5"/>"#,
+        ),
+    )
+    .expect("write the algorithm");
+    assert_eq!(told(&path, Some(Language::Rust)), None);
+    let caller = dir.path().join("probe_caller.scxml");
+    std::fs::write(
+        &caller,
+        r#"<?xml version="1.0" encoding="UTF-8"?>
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" datamodel="sce-static" name="probe_caller" initial="open">
+  <sce:import kind="algorithm" src="probe_tenths.scxml" as="Past"/>
+  <datamodel>
+    <data id="n" sce:type="uint8" expr="3"/>
+    <data id="past" sce:type="bool" expr="false"/>
+  </datamodel>
+  <state id="open">
+    <transition event="go" type="internal">
+      <assign location="past" expr="Past(n)"/>
+    </transition>
+  </state>
+</scxml>
+"#,
+    )
+    .expect("write the statechart");
+    let refusal = lower_file_set(caller.to_str().expect("a utf-8 path"), Vec::new())
+        .expect_err("ECMAScript has no decimal");
+    let why = refusal.error.to_string();
+    let record = refusal.error.to_diagnostics().remove(0);
+    assert!(
+        matches!(record.code, DiagnosticCode::GenerateUnsupportedFeature),
+        "{:?}: {why}",
+        record.code
+    );
+    assert!(why.contains("decimal(4, 1)"), "{why}");
+    assert!(
+        refusal.location.file.ends_with("probe_caller.scxml"),
+        "{}: {why}",
+        refusal.location.file
+    );
 }
