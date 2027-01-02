@@ -451,9 +451,11 @@ public:
     /// How many times each host-run `<invoke>` has started in this session, by its id
     /// and ordered by the id's bytes: a save writes it, so a restored machine numbers
     /// its starts on from it (docs/adr/0107, D4).
-    const std::map<std::string, uint64_t> &starts() const {
+    const std::map<std::string, uint64_t> &starts() const & {
         return starts_;
     }
+
+    const std::map<std::string, uint64_t> &starts() const && = delete;
 
     /// Number starts on from @p starts, the counts a saved state holds.
     void continueStartsFrom(std::map<std::string, uint64_t> starts) {

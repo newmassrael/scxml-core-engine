@@ -83,8 +83,8 @@ struct ScheduledRoute {
 
     /// Only a Kind::MeshPeer route carries `meshInvokeId`, so every other
     /// route is written with the three fields it has.
-    ScheduledRoute(Kind routeKind, std::string routeEventName = {}, std::string routeAddress = {},
-                   std::string routeMeshInvokeId = {})
+    explicit ScheduledRoute(Kind routeKind, std::string routeEventName = {}, std::string routeAddress = {},
+                            std::string routeMeshInvokeId = {})
         : kind(routeKind), eventName(std::move(routeEventName)), address(std::move(routeAddress)),
           meshInvokeId(std::move(routeMeshInvokeId)) {}
 

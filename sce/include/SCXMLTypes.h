@@ -75,9 +75,9 @@ struct ScriptArray {
 
     ScriptArray() = default;
 
-    ScriptArray(std::initializer_list<ScriptValue> init) : elements(init) {}
+    explicit ScriptArray(std::initializer_list<ScriptValue> init) : elements(init) {}
 
-    ScriptArray(const std::vector<ScriptValue> &elems) : elements(elems) {}
+    explicit ScriptArray(const std::vector<ScriptValue> &elems) : elements(elems) {}
 };
 
 /**
@@ -88,9 +88,9 @@ struct ScriptObject {
 
     ScriptObject() = default;
 
-    ScriptObject(std::initializer_list<std::pair<const std::string, ScriptValue>> init) : properties(init) {}
+    explicit ScriptObject(std::initializer_list<std::pair<const std::string, ScriptValue>> init) : properties(init) {}
 
-    ScriptObject(const std::unordered_map<std::string, ScriptValue> &props) : properties(props) {}
+    explicit ScriptObject(const std::unordered_map<std::string, ScriptValue> &props) : properties(props) {}
 };
 
 namespace SCE {
@@ -129,33 +129,45 @@ public:
     // Defined here like every other member: this header sits below every
     // library tier, and a constructor defined in the interpreter's library
     // made each tier that builds an Event depend on the interpreter.
-    Event(const std::string &name, const std::string &type = "internal") : name_(name), type_(type) {}
+    explicit Event(const std::string &name, const std::string &type = "internal") : name_(name), type_(type) {}
 
     virtual ~Event() = default;
 
-    const std::string &getName() const {
+    const std::string &getName() const & {
         return name_;
     }
 
-    const std::string &getType() const {
+    const std::string &getName() const && = delete;
+
+    const std::string &getType() const & {
         return type_;
     }
 
-    const std::string &getSendId() const {
+    const std::string &getType() const && = delete;
+
+    const std::string &getSendId() const & {
         return sendId_;
     }
 
-    const std::string &getOrigin() const {
+    const std::string &getSendId() const && = delete;
+
+    const std::string &getOrigin() const & {
         return origin_;
     }
 
-    const std::string &getOriginType() const {
+    const std::string &getOrigin() const && = delete;
+
+    const std::string &getOriginType() const & {
         return originType_;
     }
 
-    const std::string &getInvokeId() const {
+    const std::string &getOriginType() const && = delete;
+
+    const std::string &getInvokeId() const & {
         return invokeId_;
     }
+
+    const std::string &getInvokeId() const && = delete;
 
     void setSendId(const std::string &sendId) {
         sendId_ = sendId;
@@ -208,9 +220,11 @@ public:
         return typedData_.has_value();
     }
 
-    const std::optional<ScriptValue> &getTypedData() const {
+    const std::optional<ScriptValue> &getTypedData() const & {
         return typedData_;
     }
+
+    const std::optional<ScriptValue> &getTypedData() const && = delete;
 
 private:
     std::string name_;

@@ -301,9 +301,11 @@ public:
     }
 
     /// The steps kept, in the order the run took them.
-    const std::vector<TraceStep> &steps() const {
+    const std::vector<TraceStep> &steps() const & {
         return steps_;
     }
+
+    const std::vector<TraceStep> &steps() const && = delete;
 
     /// The run in the run trace format: its version, its lane and its steps,
     /// one step to a line.

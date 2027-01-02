@@ -58,7 +58,8 @@ struct EventMetadata {
     /**
      * @brief Construct minimal event metadata with name and data
      */
-    EventMetadata(const std::string &eventName, const std::string &eventData = {}) : name(eventName), data(eventData) {}
+    explicit EventMetadata(const std::string &eventName, const std::string &eventData = {})
+        : name(eventName), data(eventData) {}
 
     /**
      * @brief Construct full event metadata with all fields
