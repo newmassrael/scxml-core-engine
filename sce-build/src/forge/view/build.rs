@@ -1975,11 +1975,12 @@ impl Build<'_> {
                 }
                 ViewGroupOutput::Min(field) | ViewGroupOutput::Max(field) => {
                     // A minimum and a maximum compare by the one total comparison
-                    // of D2, which every type has, a floating one by totalOrder.
+                    // of D2, which every type has, a floating one by totalOrder;
+                    // each is one of the values, so it is stored as they are.
                     let judged = self.judge(
                         &scope,
                         &field.expr,
-                        Expected::Hint(InferredType::Unknown),
+                        Expected::Slot(InferredType::of_value(place)),
                         line,
                     )?;
                     self.compared(

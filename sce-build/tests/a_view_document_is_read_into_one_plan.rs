@@ -882,6 +882,95 @@ fn an_absent_value_is_first_under_asc_unless_the_order_says_otherwise() {
     }
 }
 
+/// The view `name` planned over the fixtures with each of `edits`, a file, what it
+/// says and what it says instead, made.
+fn planned_over(name: &str, edits: &[(&str, &str, &str)]) -> Result<ViewPlan, Located<ForgeError>> {
+    let dir = tempfile::tempdir().expect("a directory");
+    for file in std::fs::read_dir(fixture("")).expect("the fixtures") {
+        let file = file.expect("a file");
+        std::fs::copy(file.path(), dir.path().join(file.file_name())).expect("copied");
+    }
+    for (file, from, to) in edits {
+        let path = dir.path().join(file);
+        let text = std::fs::read_to_string(&path).expect("the fixture reads");
+        assert_eq!(text.matches(from).count(), 1, "{file} says {from} once");
+        std::fs::write(&path, text.replacen(from, to, 1)).expect("written");
+    }
+    let path = dir.path().join(name);
+    let text = std::fs::read_to_string(&path).expect("the view reads");
+    read_text(&text, &path)
+}
+
+/// docs/adr/0151, D1 and D2: a least and a greatest value are one of the values they are
+/// of, so the field that holds one takes its type. Red if the value is judged without
+/// the field: a field of another kind then reached the circuit of a lane.
+#[test]
+fn a_least_value_is_of_the_type_of_its_field() {
+    for ty in ["uint64", "bool", "string[8]"] {
+        let refusal = planned_over(
+            "floating_hours.scxml",
+            &[(
+                "hours_row.scxml",
+                "id=\"fewest\" sce:type=\"float32\"",
+                &format!("id=\"fewest\" sce:type=\"{ty}\""),
+            )],
+        )
+        .expect_err(ty);
+        let said = refusal.error.to_string();
+        assert_eq!(
+            refusal.error.to_diagnostics()[0].code,
+            DiagnosticCode::ExpressionTypeMismatch,
+            "{ty}: {said}"
+        );
+        assert_eq!(
+            refusal.location.line,
+            Some(row("floating_hours.scxml", "<sce:min")),
+            "{ty}: {said}"
+        );
+    }
+
+    // The right side of a left join may be absent, and its least with it.
+    let name_of = |field: &str| {
+        planned_over(
+            "floating_hours.scxml",
+            &[
+                (
+                    "floating_hours.scxml",
+                    "  <sce:table name=\"tasks\"",
+                    "  <sce:import kind=\"event-schema\" src=\"person.scxml\" as=\"Person\"/>\n  \
+                     <sce:table name=\"people\" \
+                     type=\"map&lt;uint64, record:Person&gt;[people_max=10]\" public=\"true\"/>\n  \
+                     <sce:table name=\"tasks\"",
+                ),
+                (
+                    "floating_hours.scxml",
+                    "<sce:from table=\"tasks\" as=\"t\"/>",
+                    "<sce:from table=\"tasks\" as=\"t\"/>\n    \
+                     <sce:join table=\"people\" as=\"a\" on=\"a.key === t.row.assignee\" \
+                     kind=\"left\"/>",
+                ),
+                (
+                    "floating_hours.scxml",
+                    "<sce:min name=\"fewest\" expr=\"t.row.hours\"/>",
+                    "<sce:min name=\"fewest\" expr=\"a.row.name\"/>",
+                ),
+                (
+                    "hours_row.scxml",
+                    "id=\"fewest\" sce:type=\"float32\"",
+                    &format!("id=\"fewest\" sce:type=\"{field}\""),
+                ),
+            ],
+        )
+    };
+    name_of("optional&lt;string[64]&gt;").unwrap_or_else(|e| panic!("it may be absent: {e:?}"));
+    let refusal = name_of("string[64]").expect_err("the field is never absent");
+    assert!(
+        refusal.error.to_string().contains("optional"),
+        "{}",
+        refusal.error
+    );
+}
+
 #[test]
 fn an_absent_term_on_a_value_never_absent_is_refused() {
     let (code, refusal) = refused("absent_on_a_value_never_absent.scxml");
