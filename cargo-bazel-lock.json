@@ -1,5 +1,5 @@
 {
-  "checksum": "b4289537e1cc6aea325f7d127c01abb40853a614104ea4825385672e029888c8",
+  "checksum": "df45371eeeb2a9c0f14a07a1d8d2cf21f870199dab4fd62df63bf9191fd3170c",
   "conditions": {
     "aarch64-linux-android": [],
     "aarch64-pc-windows-gnullvm": [],
@@ -16421,6 +16421,7 @@
           "alloc",
           "default",
           "grammar-text",
+          "message-text",
           "regexp",
           "std",
           "view-maintenance"
@@ -16595,10 +16596,6 @@
           {
             "id": "fixed_decimal 0.7.2",
             "target": "fixed_decimal"
-          },
-          {
-            "id": "icu_locale 2.2.0",
-            "target": "icu_locale"
           },
           {
             "id": "icu_locale_core 2.2.0",
@@ -18324,6 +18321,14 @@
           }
         ],
         "deps_dev": [
+          {
+            "id": "icu_properties 2.2.0",
+            "target": "icu_properties"
+          },
+          {
+            "id": "icu_provider 2.2.0",
+            "target": "icu_provider"
+          },
           {
             "id": "roxmltree 0.20.0",
             "target": "roxmltree"
@@ -26372,6 +26377,7 @@
     "ciborium 0.2.2",
     "env_logger 0.11.10",
     "half 2.7.1",
+    "icu_provider 2.2.0",
     "schemars 0.8.22"
   ],
   "workspace_members": {
