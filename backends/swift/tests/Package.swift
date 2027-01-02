@@ -97,6 +97,14 @@ let package = Package(
             name: "MaterializeTree",
             capability: .buildTool()
         ),
+        // The replay of a scenario of the properties judge (docs/adr/0115, D15; docs/adr/0261, D5), which
+        // the tests of two targets below give two machines with.
+        .target(
+            name: "ScenarioReplay",
+            dependencies: [
+                .product(name: "SceRuntime", package: "runtime")
+            ]
+        ),
         .target(
             name: "StaticMachines",
             dependencies: [
@@ -144,6 +152,7 @@ let package = Package(
             dependencies: [
                 "StaticDatamodelMachines",
                 "RuntimeSuiteRunner",
+                "ScenarioReplay",
                 .product(name: "SceRuntime", package: "runtime"),
                 .product(name: "SceForgeRuntime", package: "forge-runtime"),
                 .product(name: "SceHostFeatures", package: "host-features"),
@@ -163,6 +172,7 @@ let package = Package(
             name: "EcmaScriptMachinesTests",
             dependencies: [
                 "EcmaScriptMachines",
+                "ScenarioReplay",
                 .product(name: "SceRuntime", package: "runtime"),
                 .product(name: "SceLua", package: "runtime"),
             ]

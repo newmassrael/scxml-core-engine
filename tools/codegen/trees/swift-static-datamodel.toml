@@ -73,6 +73,15 @@ place = "backends/swift/tests/Generated/Sources/StaticDatamodelMachines"
 keep = ["*_sm.swift"]
 skip_unsupported = true
 
+# The placard of the properties judge's fixtures (docs/adr/0261), whose child is
+# the standard record list: AScenarioHandsAChildWhatAPeerSentItTests.swift
+# replays the scenarios whose input names that child (D5).
+# What it and the list import is the library's, which a sweep below reads.
+[[generation]]
+arguments = ["generate", "sce-build/tests/fixtures/formal_properties/placard.scxml", "-l", "swift", "-o", "{out}"]
+place = "backends/swift/tests/Generated/Sources/StaticDatamodelMachines"
+keep = ["*_sm.swift"]
+
 # The algorithms statechart_shape_crossing calls, which lie beside it and in
 # no directory a sweep below reads.
 [[generation]]

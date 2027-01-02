@@ -15,6 +15,7 @@ SWIFT_STATIC_DATAMODEL = json.decode(r"""
     "committed": false,
     "given": [
         "sce-build/kind-examples/**",
+        "sce-build/tests/fixtures/formal_properties/**",
         "sce-build/tests/fixtures/host_processor/**",
         "sce-build/tests/fixtures/instance/**",
         "sce-build/tests/fixtures/static_datamodel/**",
