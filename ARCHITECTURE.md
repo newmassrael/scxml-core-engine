@@ -988,6 +988,7 @@ element that reads one takes the crossing its engine has above.
 ### JSON Number Text (Single Source of Truth)
 
 Amended by: ADR 0163 (D9 and D13; step 3 of its order of work): every Rust writer delegates to the one crate `sce-json-text`, which writes a `float32` from its own shortest digits (`write_f32`), as C11's `sce_number_text_float32` does; `tests/json_text/float32_text.json` holds the cases, and the payload writers move onto them in step 4.
+Amended by: ADR 0162 (D9): a decimal is its canonical text, a JSON string and never a number.
 
 A finite 64-bit float written into JSON text, or into the text of an untyped
 `<param>`, is written the way ECMAScript's Number::toString writes it in radix
@@ -1044,6 +1045,15 @@ are not canonical (`"007"`, `"-0"`, `"+3"`), a minus sign on an unsigned field a
 a value past the width are refused on every engine. `scenarios/static_wire_wide.json`
 holds all of it, and `backends/rust/runtime/tests/a_64_bit_payload_field_is_read_from_the_text_of_its_digits.rs`
 the reader.
+
+A decimal (`decimal(P, S)`, docs/adr/0162, D9) is not written as a JSON number
+either, for the same reason: it crosses as its canonical text, a JSON string with
+every digit its scale names (`"2.50"` of a `decimal(9, 2)`), in each of those
+places and in the saved state. One module writes that text and reads it, and takes
+no other spelling and no JSON number: `sce_decimal::text`, on Rust, the one
+backend that holds a decimal. `backends/rust/decimal/tests/a_decimal_has_one_canonical_text.rs`
+and `backends/rust/runtime/tests/a_decimal_payload_field_is_read_from_its_canonical_text.rs`
+hold it.
 
 A number of a JSON value whose shape no document knows (`json_object`,
 docs/adr/0163, "Amendment (2026-12-25)") is no float, and goes through none: it

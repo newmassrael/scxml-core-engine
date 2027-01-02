@@ -14147,6 +14147,13 @@ deleting both the scale and the unit.
 (the conversion factor needs a unit to anchor against). An empty
 `sce:quantity=""` is rejected as a missing unit name.
 
+A field of a `decimal(P, S)` takes `sce:quantity` alone, and the unit
+checks below hold of it as of any number. `sce:scale` and `sce:offset`
+are refused on one (`validation/attribute-rule-violated`): a decimal
+holds its scale in its type, and the physical value they declare is
+computed in binary64, which would round what the type holds exactly
+(docs/adr/0162, D1).
+
 The type system threads the quantity through expression inference:
 binary arithmetic between two `Quantity`-typed operands carrying
 **different** unit tags surfaces as

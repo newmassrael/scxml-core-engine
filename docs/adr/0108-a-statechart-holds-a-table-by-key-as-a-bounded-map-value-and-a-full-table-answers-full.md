@@ -53,6 +53,9 @@
   Amended by: ADR 0223 (2026-12-11), D1 and D4: a record's field that holds a map takes a map variable and a map an
   algorithm returns whole, as a map variable does (D5); a field whose map holds a map or a set takes one only on a
   lane that does not name its map types, and is refused by name on Rust and C11 (D12 rule 6).
+  Amended by: ADR 0162 (2026-11-29), D2: `K` gains `decimal(P, S)`, whose equality is exact and whose every value is
+  bounded, so a record whose fields are decimals is a key too; the keys of one map are of one type, and are compared
+  by the integer of their digits. No lane lowers a map or a set of decimals yet, and each refuses one by name.
 - Date: 2026-11-19
 - Amends, once accepted (each amended document gains an "Amended by: ADR 0108" line in the landing that moves it):
   - `sce-build/src/forge/value_type.rs`'s grammar (docs/adr/0086, section 1): two constructors, `map<K, V>[B]` and
@@ -111,6 +114,7 @@ The consumer answered two questions on 2026-11-19 that shape the decision:
 ```text
 T ::= … | map<K, T>[B] | set<K>[B]
 K ::= uint8 | uint16 | uint32 | uint64 | int8 | int16 | int32 | int64 | bool
+    | decimal(P, S)             -- docs/adr/0162, D2
     | enum:<alias> | string[B] | bytes[B]
     | record:<alias>            -- every field of the record is itself a K
 ```

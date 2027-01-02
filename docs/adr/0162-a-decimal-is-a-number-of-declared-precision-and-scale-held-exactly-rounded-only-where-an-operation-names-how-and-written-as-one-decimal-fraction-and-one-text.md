@@ -9,7 +9,7 @@
   `<donedata>`, the page surface, a host's completion record and a field's default and retained initial value, which
   are its text whole; what no lowering holds yet is item 6 of "Decided while building step 5"; step 6, the CBOR
   form of a codec's entry; step 7, the record codec and the journal; step 8, the view; step 9, the model, a view's
-  decimals among it; and step 10, the message. Step 11 is not.
+  decimals among it; step 10, the message; and step 11, the documents.
 - Amended by: ADR 0156 D17 (2026-11-29): D13's model depends on ADR 0156 D17 (its order steps 2a to 2c), which
   translates the `sce-static` data model; `Construct::Decimal` is the arm D17's refusal table names, and step 9 lifts
   it after step 2c. A decimal's coefficient is an integer of D17, so one past TLC's integers is TLC's cut
@@ -1198,6 +1198,15 @@ The tests: `a_decimal_is_modelled_as_its_coefficient`, `a_decimal_machine_and_th
    a `decimal(10, 2)` is written with two digits, 1.00 too, so a catalog in English that writes `one` for it is refused,
    and one that writes `*` alone is whole (`a_plural_selector_has_a_variant_for_each_category_and_no_other`). With
    `maximumFractionDigits=0` it has both.
+
+## Decided while building step 11
+
+Each document "Amends" names was read against the code as it is built, and says what is built.
+
+1. **Every format of the saved state describes a decimal, and not format 4 alone.** A machine of any format may hold one
+   in a variable, and each of the five schemas states a value whole.
+2. **ADR 0108's `K` holds a decimal that no lane lowers a map of.** `map<decimal(9, 2), uint8>[4]` is a type, and a
+   lowering refuses it by name (item 6 of "Decided while building step 4"), so that record says both.
 
 ## Sources
 
