@@ -74,7 +74,7 @@ struct ScriptSessionFailure {
 };
 
 inline bool operator==(const ScriptSessionFailure &a, const ScriptSessionFailure &b) {
-    return a.stage == b.stage && a.message == b.message;
+    return (a.stage == b.stage) && (a.message == b.message);
 }
 
 inline bool operator!=(const ScriptSessionFailure &a, const ScriptSessionFailure &b) {

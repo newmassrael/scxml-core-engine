@@ -39,8 +39,10 @@ inline constexpr uint8_t kCommunicationReasonsFrom = 64;
 /// The `errorName` of an `error.*` event raised for `reason`: read from the
 /// code's value range, so a code and the event it is raised as cannot disagree.
 constexpr const char *errorName(ErrorReason reason) noexcept {
-    return ::SCE::Generated::ErrorReason::to_underlying(reason) < kCommunicationReasonsFrom ? "execution"
-                                                                                            : "communication";
+    return (static_cast<std::uint32_t>(::SCE::Generated::ErrorReason::to_underlying(reason)) <
+            static_cast<std::uint32_t>(kCommunicationReasonsFrom))
+               ? "execution"
+               : "communication";
 }
 
 /// The name of the event `reason` is raised as: `error.execution` or
@@ -61,7 +63,7 @@ inline std::string errorData(ErrorReason reason, std::string_view detail) {
     data += "\",\"reason\":\"";
     // A value no member names is not one the vocabulary declares; the enum
     // can hold it only through a cast, and the record then names no code.
-    data += name != nullptr ? name : "";
+    data += (name != nullptr) ? name : "";
     data += "\",\"detail\":";
     data += ::SCE::JsonText::quoted(detail);
     data += '}';

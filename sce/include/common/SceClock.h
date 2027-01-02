@@ -47,6 +47,11 @@ namespace SCE {
  */
 class ISceClock {
 public:
+    ISceClock() = default;
+    ISceClock(const ISceClock &) = default;
+    ISceClock(ISceClock &&) = default;
+    ISceClock &operator=(const ISceClock &) & = default;
+    ISceClock &operator=(ISceClock &&) & = default;
     virtual ~ISceClock() = default;
 
     /**
@@ -73,7 +78,7 @@ public:
  */
 class MonotonicClock : public ISceClock {
 public:
-    MonotonicClock() : origin_(std::chrono::steady_clock::now()) {}
+    MonotonicClock() : ISceClock(), origin_(std::chrono::steady_clock::now()) {}
 
     uint64_t elapsedUs() const override {
         auto delta = std::chrono::steady_clock::now() - origin_;
@@ -105,7 +110,7 @@ private:
 class ManualClock : public ISceClock {
 public:
     /// A clock that starts `startUs` microseconds after its origin.
-    explicit ManualClock(uint64_t startUs = 0) : nowUs_(startUs) {}
+    explicit ManualClock(uint64_t startUs = 0) : ISceClock(), nowUs_(startUs) {}
 
     uint64_t elapsedUs() const override {
         return nowUs_;
@@ -120,7 +125,7 @@ public:
      * largest rather than wrapped, which would be the same step backwards.
      */
     void advanceUs(uint64_t us) {
-        nowUs_ = us > UINT64_MAX - nowUs_ ? UINT64_MAX : nowUs_ + us;
+        nowUs_ = (us > (UINT64_MAX - nowUs_)) ? UINT64_MAX : (nowUs_ + us);
     }
 
 private:

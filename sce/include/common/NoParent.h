@@ -40,7 +40,7 @@ namespace SCE::Common {
  * null, and for this type it always is.
  */
 struct NoParent {
-    void raiseExternal(const ForwardedEvent &) {}
+    void raiseExternal(const ForwardedEvent &) const {}
 };
 
 /**

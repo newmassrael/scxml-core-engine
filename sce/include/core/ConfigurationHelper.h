@@ -36,10 +36,10 @@ namespace SCE::Core {
 /// `getStateName` / `getStateFromName` round trip is asserted at COMPILE time —
 /// so it needs a comparison the standard guarantees is available there.
 [[nodiscard]] constexpr bool constexprStrEq(const char *a, const char *b) noexcept {
-    if (a == nullptr || b == nullptr) {
+    if ((a == nullptr) || (b == nullptr)) {
         return a == b;
     }
-    while (*a != '\0' && *a == *b) {
+    while ((*a != '\0') && (*a == *b)) {
         ++a;
         ++b;
     }

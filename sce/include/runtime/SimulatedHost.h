@@ -43,7 +43,7 @@ enum class SimulatedHost {
  *         host declares that it only simulates the duties, and names the opt-in.
  */
 inline void requireHostPerforms(const char *machine, ActionRealization realization, SimulatedHost simulated) {
-    if (realization == ActionRealization::Simulates && simulated != SimulatedHost::Accept) {
+    if ((realization == ActionRealization::Simulates) && (simulated != SimulatedHost::Accept)) {
         throw std::invalid_argument(
             std::string("machine '") + machine +
             "' states host duties, and its host declares that it only simulates them "

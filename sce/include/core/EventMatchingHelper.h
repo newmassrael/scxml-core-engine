@@ -98,10 +98,10 @@ inline bool matchesEventDescriptor(const std::string &eventName, const std::stri
         // compared. Reducing rather than branching keeps the three equivalent
         // by construction.
         std::string prefix = token;
-        if (prefix.length() >= 2 && prefix.compare(prefix.length() - 2, 2, ".*") == 0) {
-            prefix.erase(prefix.length() - 2);
+        if ((prefix.length() >= 2U) && (prefix.compare(prefix.length() - 2U, 2U, ".*") == 0)) {
+            prefix.resize(prefix.length() - 2U);
         }
-        if (!prefix.empty() && prefix.back() == '.') {
+        if (!prefix.empty() && (prefix.back() == '.')) {
             prefix.pop_back();
         }
 
