@@ -57,6 +57,8 @@ mod a_send_content_is_read_by_its_data_model;
 mod a_send_idlocation_hands_a_distinct_id_for_each_execution;
 #[path = "../a_send_is_held_to_the_schema_its_receiver_reads.rs"]
 mod a_send_is_held_to_the_schema_its_receiver_reads;
+#[path = "../a_sorted_map_runs_on_the_interpreter_as_it_does_on_rust.rs"]
+mod a_sorted_map_runs_on_the_interpreter_as_it_does_on_rust;
 #[path = "../a_statechart_calls_the_forge_kinds_that_are_functions.rs"]
 mod a_statechart_calls_the_forge_kinds_that_are_functions;
 #[path = "../a_statechart_crosses_an_optional_enum_slot_of_a_call.rs"]
